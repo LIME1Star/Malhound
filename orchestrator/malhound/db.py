@@ -278,6 +278,19 @@ class Store:
             " ORDER BY created_at", (target_type, target_id)).fetchall()
         return [dict(r) for r in rows]
 
+    def add_runtime_event(self, run_id: int, ev: dict[str, Any]) -> int:
+        row_id = self.db.execute(
+            "INSERT INTO runtime_events"
+            " (run_id, ts, process, thread, category, operation, args,"
+            "  result, source, status)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (run_id, ev["ts"], ev.get("process"), ev.get("thread"),
+             ev["category"], ev["operation"], ev.get("args", "{}"),
+             ev.get("result"), ev.get("source", "frida"),
+             ev.get("status", "collected"))).lastrowid
+        self.db.commit()
+        return row_id
+
     # ---- jobs ----
 
     def job_create(self, kind: str, target_type: str, target_id: int) -> int:
