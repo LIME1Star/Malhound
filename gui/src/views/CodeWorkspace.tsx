@@ -296,6 +296,17 @@ export function CodeWorkspace({
     [fn, blockMap, cfg]
   );
 
+  // Persistent renames: a "label" note at a function's entry address
+  // replaces its sub_XXXXXXXX name everywhere in this workspace.
+  const labels = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of notes)
+      if (n.kind === "label") m.set(n.address.toLowerCase(), n.body);
+    return m;
+  }, [notes]);
+  const nameOf = (va: string) =>
+    labels.get(va.toLowerCase()) ?? subName(va);
+
   // Cross-references: call edges that cross the selected function's
   // boundary, grouped as callers (into it) and callees (out of it).
   const xrefs = useMemo(() => {
@@ -323,7 +334,7 @@ export function CodeWorkspace({
       ? all.filter(
           (x) =>
             x.va.toLowerCase().includes(f) ||
-            subName(x.va).toLowerCase().includes(f) ||
+            nameOf(x.va).toLowerCase().includes(f) ||
             x.kind.includes(f)
         )
       : all;
@@ -342,7 +353,12 @@ export function CodeWorkspace({
       text: `; kind: ${fn.kind}${fn.candidate ? "  (candidate)" : ""}`,
     });
     for (const c of xrefs.callers)
-      rows.push({ type: "hdr", text: `; CODE XREF from ${subName(c)}` });
+      rows.push({ type: "hdr", text: `; CODE XREF from ${nameOf(c)}` });
+    if (xrefs.callees.length)
+      rows.push({
+        type: "hdr",
+        text: `; calls: ${xrefs.callees.map(nameOf).join(", ")}`,
+      });
     rows.push({ type: "label", va: fn.va });
     const sorted = fn.blocks
       .slice()
@@ -502,7 +518,7 @@ export function CodeWorkspace({
                 title={f.note}
               >
                 <span className="fw-addr mono op-t">{hex8(f.va)}</span>
-                <span className="fw-name mono">{subName(f.va)}{f.candidate ? "*" : ""}</span>
+                <span className="fw-name mono">{nameOf(f.va)}{f.candidate ? "*" : ""}</span>
                 <span className="fw-kind">{f.kind}</span>
               </div>
             ))}
@@ -594,7 +610,7 @@ export function CodeWorkspace({
                     data-blk={r.va}
                     className={"lrow llabel mono" + (blkSel === r.va ? " blksel" : "")}
                   >
-                    {isFn ? subName(r.va) : locName(r.va)}:
+                    {isFn ? nameOf(r.va) : locName(r.va)}:
                   </div>
                 );
               }
