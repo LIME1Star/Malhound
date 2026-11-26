@@ -1,0 +1,72 @@
+# Windows packaging + smoke test (P4).
+# Builds the C core, freezes the orchestrator sidecar with PyInstaller,
+# stages the sidecar + core dll where tauri.conf.json expects them, builds
+# the Tauri NSIS bundle, and runs the smoke test against the FROZEN binary.
+name: windows-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build libmalhoundcore (C core)
+        run: |
+          cmake -S core-c -B core-c/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core-c/build --config Release
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install orchestrator + PyInstaller
+        run: |
+          pip install ./orchestrator pyinstaller
+
+      - name: Freeze orchestrator sidecar
+        run: |
+          pyinstaller scripts/malhound-orchestrator.spec --distpath dist-sidecar --workpath build-sidecar --noconfirm
+
+      - name: Smoke test the frozen sidecar
+        run: |
+          python scripts/smoke_test.py dist-sidecar/malhound-orchestrator.exe
+
+      - name: Stage sidecar + core dll for Tauri
+        shell: bash
+        run: |
+          mkdir -p gui/src-tauri/binaries/core
+          cp dist-sidecar/malhound-orchestrator.exe \
+             gui/src-tauri/binaries/malhound-orchestrator-x86_64-pc-windows-msvc.exe
+          cp core-c/build/Release/malhoundcore.dll gui/src-tauri/binaries/core/ 2>/dev/null \
+            || cp core-c/build/malhoundcore.dll gui/src-tauri/binaries/core/
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install GUI dependencies
+        run: npm ci
+        working-directory: gui
+
+      - name: Build Tauri NSIS bundle
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: gui
+          tagName: malhound-v__VERSION__
+          releaseName: "MALHOUND v__VERSION__"
+          releaseDraft: true
+
+      - name: Upload NSIS installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-nsis
+          path: gui/src-tauri/target/release/bundle/nsis/*.exe
