@@ -44,10 +44,12 @@ def detect_type(path: str | Path) -> str:
     """Type from file magic, never from the file name. Magic only says
     what the file claims to be, not that it is well formed."""
     with Path(path).open("rb") as f:
-        head = f.read(4)
+        head = f.read(24)
+    if head[:8] == b"!<arch>\n" and head[8:21] == b"debian-binary":
+        return "deb"
     if head[:2] == b"MZ":
         return "pe"
-    if head == b"\x7fELF":
+    if head[:4] == b"\x7fELF":
         return "elf"
     return "unknown"
 

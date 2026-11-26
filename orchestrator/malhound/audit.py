@@ -62,7 +62,7 @@ def _stage_state(stage: str, findings: list, present: set,
     """present: produced real results. ran_declined: the stage ran and
     said it could not analyse the file. missing: nothing recorded."""
     if stage == "structure":
-        if kinds & {"pe_structure", "elf_structure"}:
+        if kinds & {"pe_structure", "elf_structure", "deb_package"}:
             return "present"
         if kinds & DECLINE_KINDS:
             return "ran_declined"

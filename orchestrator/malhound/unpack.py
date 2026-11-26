@@ -41,6 +41,7 @@ _MAGICS = [
     (b"WANACRY!", "wanacry-container"),
     (b"Rar!", "rar"),
     (b"%PDF", "pdf"),
+    (b"!<arch>\n", "ar"),
 ]
 
 
@@ -60,6 +61,8 @@ def sniff(data: bytes) -> str:
                     return "data"
             if kind == "zip" and not zipfile.is_zipfile(io.BytesIO(data)):
                 return "data"
+            if kind == "ar" and data[8:21] == b"debian-binary":
+                return "deb"
             return kind
     return "data"
 
@@ -160,6 +163,152 @@ def _pe_summary(data: bytes) -> dict[str, Any]:
     }
 
 
+MAX_TAR_ENTRIES = 2048
+MAX_DEB_UNCOMPRESSED = 128 * 1024 * 1024
+INSTALL_SCRIPTS = {"preinst", "postinst", "prerm", "postrm", "config"}
+_SCRIPT_PATTERNS = [
+    ("download", re.compile(rb"\b(wget|curl|tftp|ftpget)\b")),
+    ("chmod_exec", re.compile(rb"chmod\s+(\+x|[0-7]*[1357][0-7]{0,2}\b)")),
+    ("tmp_path", re.compile(rb"/(tmp|dev/shm|var/tmp)/")),
+    ("persistence", re.compile(
+        rb"(crontab|/etc/cron|systemctl\s+enable|rc\.local|\.bashrc"
+        rb"|/etc/init\.d|ld\.so\.preload)")),
+    ("encoded_exec", re.compile(rb"base64\s+(-d|--decode)|\|\s*(ba)?sh\b")),
+    ("netcat", re.compile(rb"\b(nc|ncat|netcat)\b")),
+    ("ssh_keys", re.compile(rb"authorized_keys")),
+    ("delete_logs", re.compile(rb"(rm\s+-rf?\s+/var/log|history\s+-c)")),
+]
+
+
+def _ar_members(blob: bytes) -> tuple[list[tuple[str, bytes]], list[str]]:
+    """Parse a Debian ar archive. Bounds-checked; never extracts to disk."""
+    notes: list[str] = []
+    out: list[tuple[str, bytes]] = []
+    pos = 8
+    while pos + 60 <= len(blob) and len(out) < 16:
+        hdr = blob[pos:pos + 60]
+        if hdr[58:60] != b"`\n":
+            notes.append(f"ar: bad member header at {pos}; stopped")
+            break
+        name = hdr[0:16].decode("latin-1").strip().rstrip("/")
+        try:
+            size = int(hdr[48:58].decode("latin-1").strip())
+        except ValueError:
+            notes.append(f"ar: bad size field at {pos}; stopped")
+            break
+        body_start = pos + 60
+        if size < 0 or body_start + size > len(blob):
+            notes.append(f"ar: member {name} extends past end of file")
+            size = max(0, len(blob) - body_start)
+        out.append((name, blob[body_start:body_start + size]))
+        pos = body_start + size + (size & 1)
+    return out, notes
+
+
+def _decompress_member(name: str, body: bytes) -> tuple[bytes | None, str | None]:
+    import bz2
+    import gzip
+    import lzma
+    try:
+        if name.endswith(".gz"):
+            f = gzip.GzipFile(fileobj=io.BytesIO(body))
+        elif name.endswith(".xz"):
+            f = lzma.LZMAFile(io.BytesIO(body))
+        elif name.endswith(".bz2"):
+            f = bz2.BZ2File(io.BytesIO(body))
+        elif name.endswith(".tar"):
+            return body, None
+        elif name.endswith(".zst"):
+            return None, (f"{name}: zstd compression is not supported "
+                          "(not in the standard library); contents "
+                          "were NOT analysed")
+        else:
+            return None, f"{name}: unknown compression; not analysed"
+        data = f.read(MAX_DEB_UNCOMPRESSED + 1)
+    except Exception as exc:  # corrupt stream: report, never crash
+        return None, f"{name}: decompression failed ({exc})"
+    if len(data) > MAX_DEB_UNCOMPRESSED:
+        return None, (f"{name}: decompressed size over "
+                      f"{MAX_DEB_UNCOMPRESSED} bytes; not analysed "
+                      "(possible decompression bomb)")
+    return data, None
+
+
+def _tar_entries(tar_bytes: bytes, label: str):
+    """Yield (record, data|None). Regular files only are read; links,
+    devices and directories are recorded as metadata and never created.
+    Paths are recorded as stored but nothing is ever written to them."""
+    import tarfile
+    notes: list[str] = []
+    recs: list[dict] = []
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:")
+    except tarfile.TarError as exc:
+        return [], [f"{label}: tar unreadable ({exc})"]
+    try:
+        _walk_tar(tf, recs, notes, label)
+    except Exception as exc:  # corrupt tar mid-stream: keep what we got
+        notes.append(f"{label}: tar corrupt after {len(recs)} entries "
+                     f"({exc})")
+    return recs, notes
+
+
+def _walk_tar(tf, recs, notes, label):
+    total = 0
+    with tf:
+        for n, m in enumerate(tf):
+            if n >= MAX_TAR_ENTRIES:
+                notes.append(f"{label}: entry cap hit ({MAX_TAR_ENTRIES})")
+                break
+            path = m.name
+            unsafe = (path.startswith("/") or ".." in path.split("/")
+                      or "\x00" in path)
+            rec = {"path": path, "size": m.size, "mode": oct(m.mode),
+                   "unsafe_path": unsafe,
+                   "type": ("file" if m.isreg() else "dir" if m.isdir()
+                            else "symlink" if m.issym()
+                            else "hardlink" if m.islnk() else "special"),
+                   "data": None}
+            if m.issym() or m.islnk():
+                rec["link_target"] = m.linkname
+                if m.linkname.startswith("/") or ".." in \
+                        m.linkname.split("/"):
+                    rec["unsafe_link"] = True
+            if m.isreg():
+                if m.size > MAX_BLOB:
+                    notes.append(f"{label}: {path} over size cap; skipped")
+                elif total + m.size > MAX_DEB_UNCOMPRESSED:
+                    notes.append(f"{label}: total size cap hit; "
+                                 "remaining files skipped")
+                    recs.append(rec)
+                    break
+                else:
+                    f = tf.extractfile(m)
+                    if f is not None:
+                        rec["data"] = f.read(m.size)
+                        total += m.size
+            recs.append(rec)
+
+
+def _script_indicators(data: bytes) -> list[str]:
+    return [name for name, rx in _SCRIPT_PATTERNS if rx.search(data)]
+
+
+def _parse_control(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    key = None
+    for line in text.splitlines():
+        if line[:1] in (" ", "\t") and key:
+            continue
+        if ":" in line:
+            key, _, val = line.partition(":")
+            if key in ("Package", "Version", "Architecture", "Maintainer",
+                       "Depends", "Section", "Priority", "Description",
+                       "Homepage"):
+                out[key] = val.strip()
+    return out
+
+
 def _extract_zip(blob: bytes, passwords: list[str]) -> tuple[list[dict], list[str]]:
     """Return (entries, notes). Each entry: name, size, encrypted, data (or
     None), password (the verified one, or None). Extraction CRC-checks every
@@ -216,7 +365,7 @@ def unpack_bytes(root_name: str, data: bytes, outdir: Path | None,
             node["note"] = "over size cap; hashed only"
             limitations.append(f"{name}: over size cap")
             return node
-        if kind != "zip":
+        if kind not in ("zip", "deb"):
             # containers are not string-scanned: their bytes are just their
             # children's bytes, so IOCs would be double-attributed. Each
             # child is scanned at its own level instead.
@@ -238,6 +387,60 @@ def unpack_bytes(root_name: str, data: bytes, outdir: Path | None,
                             walk(f"{name}!{c['origin']}", c["data"], depth + 1))
                 except Exception as exc:  # parse failure is data, not crash
                     limitations.append(f"{name}: carve scan failed: {exc}")
+        elif kind == "elf":
+            stats["elfs"] = stats.get("elfs", 0) + 1
+            node["elf"] = _elf_summary(blob)
+        elif kind == "deb":
+            stats["archives"] += 1
+            members, notes = _ar_members(blob)
+            limitations.extend(f"{name}: {n}" for n in notes)
+            node["deb"] = {"members": [{"name": n, "size": len(b)}
+                                       for n, b in members]}
+            for mname, mbody in members:
+                if not mname.startswith(("control.tar", "data.tar")):
+                    continue
+                part = "control" if mname.startswith("control") else "data"
+                tar_bytes, why = _decompress_member(mname, mbody)
+                if tar_bytes is None:
+                    limitations.append(f"{name}: {why}")
+                    node["deb"].setdefault("not_analysed", []).append(
+                        {"member": mname, "reason": why})
+                    continue
+                recs, tnotes = _tar_entries(tar_bytes, f"{name}:{mname}")
+                limitations.extend(tnotes)
+                for r in recs:
+                    base = r["path"].removeprefix("./") or r["path"]
+                    if r["unsafe_path"]:
+                        limitations.append(
+                            f"{name}: {part} entry with unsafe path "
+                            f"{r['path']!r} (recorded, never written to it)")
+                    if r["data"] is None:
+                        if r["type"] in ("symlink", "hardlink", "special"):
+                            children.append({
+                                "name": f"{name}!{part}/{base}",
+                                "kind": r["type"], "depth": depth + 1,
+                                "size": 0, "archive_path": r["path"],
+                                "link_target": r.get("link_target"),
+                                "unsafe_link": r.get("unsafe_link", False)})
+                        continue
+                    if depth >= max_depth:
+                        limitations.append(
+                            f"{name}: depth limit; {base} not walked")
+                        continue
+                    child = walk(f"{name}!{part}/{base}", r["data"],
+                                 depth + 1)
+                    child["archive_path"] = r["path"]
+                    child["unsafe_path"] = r["unsafe_path"]
+                    child["mode"] = r["mode"]
+                    if part == "control":
+                        if base == "control":
+                            node["deb"]["control"] = _parse_control(
+                                r["data"].decode("utf-8", "replace"))
+                        if base in INSTALL_SCRIPTS:
+                            child["install_script"] = True
+                            child["script_indicators"] = \
+                                _script_indicators(r["data"])
+                    children.append(child)
         elif kind == "zip":
             stats["archives"] += 1
             entries, notes = _extract_zip(blob, passwords)
@@ -291,10 +494,24 @@ def unpack_bytes(root_name: str, data: bytes, outdir: Path | None,
         "passwords_verified": sorted({
             n.get("password_verified")
             for n in _flatten(tree) if n.get("password_verified")}),
-        "note": "All extraction is byte copying; nothing carved is executed "
-                "or emulated. Zip passwords were verified by the archive's "
+        "note": "All extraction is byte copying in memory or into flat, "
+                "sanitized file names; archive paths are never used as "
+                "write paths; links and devices are never created; "
+                "nothing is executed or emulated. Zip passwords were verified by the archive's "
                 "own CRC check, never assumed.",
     }
+
+
+def _elf_summary(blob: bytes) -> dict[str, Any]:
+    from .elf import parse_elf
+    e = parse_elf(blob)
+    if "class" not in e:
+        return {"status": e["status"]}
+    return {"status": e["status"], "machine": e["machine"],
+            "class": e["class"], "type": e["type"],
+            "stripped": e["stripped"], "needed": e["needed"],
+            "imports": len(e["imports"]),
+            "indicators": e["indicators"]}
 
 
 def _flatten(node: dict[str, Any]):

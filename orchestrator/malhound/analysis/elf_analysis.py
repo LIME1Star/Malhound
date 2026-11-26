@@ -107,6 +107,12 @@ def run_generic_analysis(store: Store, ctx: JobContext, sid: int,
                          data: bytes) -> None:
     """Unknown file type: no structure parser applies. Strings, IOCs and
     entropy are type-independent and still run."""
+    if data[:8] == b"!<arch>\n" and data[8:21] == b"debian-binary":
+        _deb_package(store, sid, data)
+        _strings_iocs_xor(store, ctx, sid, data)
+        store.set_sample_status(sid, "static_complete")
+        ctx.progress(1.0, "static analysis complete")
+        return
     store.add_finding(sid, "structure", "unsupported_file", {
         "status": "unknown_type",
         "anomalies": [{"severity": "info", "message":
@@ -122,3 +128,35 @@ def run_generic_analysis(store: Store, ctx: JobContext, sid: int,
                        "layout is known for this type."})
     store.set_sample_status(sid, "static_partial_unknown_type")
     ctx.progress(1.0, "static analysis complete")
+
+
+def _deb_package(store: Store, sid: int, data: bytes) -> None:
+    """Structure stage for a .deb: package metadata plus a flat inventory
+    of what is inside. Extraction is in-memory; nothing is executed."""
+    from ..unpack import _flatten, unpack_bytes
+    r = unpack_bytes(f"sample-{sid}", data, None)
+    nodes = list(_flatten(r["tree"]))[1:]
+    inv = []
+    for n in nodes:
+        row = {"name": n["name"], "kind": n["kind"], "size": n["size"],
+               "sha256": n.get("sha256")}
+        if n.get("elf"):
+            row["elf"] = n["elf"]
+        if n.get("install_script"):
+            row["install_script"] = True
+            row["script_indicators"] = n.get("script_indicators", [])
+        if n.get("unsafe_path") or n.get("unsafe_link"):
+            row["unsafe_path"] = True
+        inv.append(row)
+    deb = r["tree"].get("deb", {})
+    store.add_finding(sid, "structure", "deb_package", {
+        "control": deb.get("control", {}),
+        "members": deb.get("members", []),
+        "not_analysed": deb.get("not_analysed", []),
+        "contents": inv[:500],
+        "contents_total": len(inv),
+        "iocs_merged": r["iocs_merged"],
+        "limitations": r["limitations"],
+        "note": "Package contents are listed from static extraction. "
+                "Script indicators are pattern matches, not proof of "
+                "intent; scripts and binaries were never run."})
