@@ -22,6 +22,7 @@ Actions:
   stop_dynamic_run       {run_id}
   timeline               {run_id, category?, process?, keyword?}
   diff_runs              {run_id_a, run_id_b}   (multi-run differential)
+  compare_samples        {sample_ids?} | {investigation_id}  (cross-sample)
   export_report          {investigation_id, dest, format: html|json}
   list_jobs              {}
 """
@@ -427,6 +428,21 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "diff_runs":
             from .correlation.run_diff import diff_runs
             return diff_runs(store, payload["run_id_a"], payload["run_id_b"])
+        if action == "compare_samples":
+            from .correlation.sample_compare import compare_samples
+            ids = payload.get("sample_ids")
+            if not ids:
+                rows = store.db.execute(
+                    "SELECT id FROM samples WHERE investigation_id=?"
+                    " ORDER BY id",
+                    (payload["investigation_id"],)).fetchall()
+                ids = [r["id"] for r in rows]
+            if len(ids) < 2:
+                return {"available": False,
+                        "note": "cross-sample comparison needs at least "
+                                "two samples"}
+            return {"available": True,
+                    "comparison": compare_samples(store, ids)}
         if action == "set_address_note":
             store.set_address_note(payload["sample_id"], payload["address"],
                                    payload["kind"], payload.get("body", ""))
