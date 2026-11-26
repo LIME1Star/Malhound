@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "./lib/bridge";
 import { Finding, Sample } from "./lib/types";
-import { ContextBar } from "./views/ContextBar";
+import { MenuBar, ToolBar, NavBand, TabStrip } from "./views/Chrome";
 import { BinaryExplorer } from "./views/BinaryExplorer";
 import { ControlFlow } from "./views/ControlFlow";
 import { CodeWorkspace } from "./views/CodeWorkspace";
@@ -10,39 +10,22 @@ import { ReportWorkspace } from "./views/ReportWorkspace";
 import { BehavioralView } from "./views/BehavioralView";
 import { EvidenceView } from "./views/EvidenceView";
 import { InvestigationHome } from "./views/InvestigationHome";
-import { Icon, IconName } from "./icons";
+import { IconName } from "./icons";
 import logoMark from "./assets/logo-mark.png";
 
 // The eight PRD workspaces, in investigation order. Each is a thin view
 // over the orchestrator bridge; analysis logic lives in the C core and
 // Python orchestration layers.
-interface WsDef {
-  title: string;
-  icon: IconName;
-  group: number;
-}
-
-const WORKSPACES: WsDef[] = [
-  { title: "Investigation Home", icon: "home", group: 0 },
-  { title: "Binary Explorer", icon: "binary", group: 1 },
-  { title: "Disassembly", icon: "disasm", group: 1 },
-  { title: "Control Flow", icon: "graph", group: 1 },
-  { title: "Runtime Analysis", icon: "runtime", group: 2 },
-  { title: "Behavioral Analysis", icon: "behavior", group: 2 },
-  { title: "Evidence Explorer", icon: "evidence", group: 3 },
-  { title: "Report Viewer", icon: "report", group: 3 },
+const WORKSPACES: { title: string; icon: IconName }[] = [
+  { title: "Investigation Home", icon: "home" },
+  { title: "Binary Explorer", icon: "binary" },
+  { title: "Disassembly", icon: "disasm" },
+  { title: "Control Flow", icon: "graph" },
+  { title: "Runtime Analysis", icon: "runtime" },
+  { title: "Behavioral Analysis", icon: "behavior" },
+  { title: "Evidence Explorer", icon: "evidence" },
+  { title: "Report Viewer", icon: "report" },
 ];
-
-const WS_HINTS: Record<string, string> = {
-  "Investigation Home": "investigation status and orientation",
-  "Binary Explorer": "structured executable inspection",
-  Disassembly: "code, functions, and the control-flow graph",
-  "Control Flow": "graph navigation and block relationships",
-  "Runtime Analysis": "isolated execution, gated by verification",
-  "Behavioral Analysis": "hypotheses, evidence, conclusions",
-  "Evidence Explorer": "evidence investigation and traceability",
-  "Report Viewer": "investigation report",
-};
 
 export default function App() {
   // Fixture mode (static previews/tests) may seed the initial view.
@@ -72,88 +55,73 @@ export default function App() {
 
   useEffect(refresh, [refresh]);
 
-  let lastGroup = -1;
-
   return (
-    <div className="shell">
-      <nav className="rail">
-        <div className="rail-brand" title="MALHOUND">
-          <img src={logoMark} alt="MALHOUND" />
-        </div>
-        {WORKSPACES.map((w) => {
-          const sep = w.group !== lastGroup;
-          lastGroup = w.group;
-          return (
-            <React.Fragment key={w.title}>
-              {sep && <div className="rail-sep" />}
-              <button
-                className={`rail-btn ${w.title === ws ? "active" : ""}`}
-                onClick={() => setWs(w.title)}
-                title={`${w.title} - ${WS_HINTS[w.title]}`}
-              >
-                <Icon name={w.icon} size={18} />
-              </button>
-            </React.Fragment>
-          );
-        })}
-      </nav>
-      <div className="workarea">
-        <ContextBar
-          title={ws}
+    <div className="shell ida">
+      <div className="titleline">
+        <img src={logoMark} alt="" className="tl-logo" />
+        <span className="tl-name">MALHOUND</span>
+        <MenuBar
+          workspaces={WORKSPACES}
+          ws={ws}
+          onNav={setWs}
           sample={sample}
-          onSample={setSample}
-          invId={invId}
-          onInv={setInvId}
+          onRan={refresh}
         />
-        <main className="workspace">
-          {error && <div className="banner warn">orchestrator: {error}</div>}
-          {ws === "Investigation Home" && (
-            <InvestigationHome
-              invId={invId}
-              onSample={setSample}
-              onOpen={(w) => setWs(w)}
-            />
-          )}
-          {ws === "Binary Explorer" && (
-            <BinaryExplorer
-              sample={sample}
-              findings={findings}
-              onRan={refresh}
-            />
-          )}
-          {ws === "Disassembly" && (
-            <CodeWorkspace sample={sample} onRan={refresh} />
-          )}
-          {ws === "Control Flow" && (
-            <ControlFlow sample={sample} findings={findings} />
-          )}
-          {ws === "Behavioral Analysis" && (
-            <BehavioralView sample={sample} findings={findings} onRan={refresh} />
-          )}
-          {ws === "Evidence Explorer" && (
-            <EvidenceView sample={sample} findings={findings} onRan={refresh} />
-          )}
-          {ws === "Runtime Analysis" && <RuntimeWorkspace sample={sample} />}
-          {ws === "Report Viewer" && <ReportWorkspace sample={sample} />}
-        </main>
-        <footer className="statusbar">
-          <span className="sb-item sb-brand">MALHOUND</span>
-          {sample ? (
-            <>
-              <span className="sb-item">{sample.file_name}</span>
-              <span className="sb-item mono" title={sample.sha256}>
-                {sample.sha256.slice(0, 16)}…
-              </span>
-              <span className="sb-item">{findings.length} findings</span>
-            </>
-          ) : (
-            <span className="sb-item">no sample selected</span>
-          )}
-          <span className="sb-item sb-right">
-            static analysis never executes the sample
-          </span>
-        </footer>
       </div>
+      <ToolBar
+        sample={sample}
+        onSample={setSample}
+        invId={invId}
+        onInv={setInvId}
+        onRan={refresh}
+      />
+      <NavBand findings={findings} />
+      <TabStrip workspaces={WORKSPACES} ws={ws} onNav={setWs} />
+      <main className="workspace">
+        {error && <div className="banner warn">orchestrator: {error}</div>}
+        {ws === "Investigation Home" && (
+          <InvestigationHome
+            invId={invId}
+            sample={sample}
+            onSample={setSample}
+            onOpen={(w) => setWs(w)}
+          />
+        )}
+        {ws === "Binary Explorer" && (
+          <BinaryExplorer sample={sample} findings={findings} onRan={refresh} />
+        )}
+        {ws === "Disassembly" && (
+          <CodeWorkspace sample={sample} onRan={refresh} />
+        )}
+        {ws === "Control Flow" && (
+          <ControlFlow sample={sample} findings={findings} />
+        )}
+        {ws === "Behavioral Analysis" && (
+          <BehavioralView sample={sample} findings={findings} onRan={refresh} />
+        )}
+        {ws === "Evidence Explorer" && (
+          <EvidenceView sample={sample} findings={findings} onRan={refresh} />
+        )}
+        {ws === "Runtime Analysis" && <RuntimeWorkspace sample={sample} />}
+        {ws === "Report Viewer" && <ReportWorkspace sample={sample} />}
+      </main>
+      <footer className="statusbar">
+        <span className="sb-lamp" title="ready" />
+        {sample ? (
+          <>
+            <span className="sb-item">{sample.file_name}</span>
+            <span className="sb-item mono" title={sample.sha256}>
+              {sample.sha256.slice(0, 16)}…
+            </span>
+            <span className="sb-item">{findings.length} findings</span>
+          </>
+        ) : (
+          <span className="sb-item">no sample selected</span>
+        )}
+        <span className="sb-item sb-right">
+          static analysis never executes the sample
+        </span>
+      </footer>
     </div>
   );
 }

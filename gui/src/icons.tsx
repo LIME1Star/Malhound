@@ -15,7 +15,10 @@ export type IconName =
   | "export"
   | "refresh"
   | "chevron"
-  | "shield";
+  | "shield"
+  | "play"
+  | "layers"
+  | "type";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   home: (
@@ -87,6 +90,18 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   chevron: <path d="m6 4 4 4-4 4" />,
+  play: <path d="M6 4l8 5-8 5z" fill="currentColor" stroke="none" />,
+  layers: (
+    <>
+      <path d="M8 3l6 3-6 3-6-3z" />
+      <path d="M3 9.5l5 2.5 5-2.5" />
+    </>
+  ),
+  type: (
+    <>
+      <path d="M4 5h10M9 5v8M6.5 13h5" />
+    </>
+  ),
   shield: (
     <>
       <path d="M8 2.5 3.5 4.5v3c0 3 2 5 4.5 6 2.5-1 4.5-3 4.5-6v-3L8 2.5Z" />

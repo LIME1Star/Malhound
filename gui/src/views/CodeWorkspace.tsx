@@ -3,14 +3,13 @@ import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
 import { AnalysisActions } from "../ui";
 
-// Disassembly workspace: a serious reverse-engineering environment.
-// Left dock: function navigation. Center: the instruction listing with a
-// selected-instruction detail strip. Right: the control-flow graph with
-// real zoom controls. Splitters between the docks are draggable; graph
-// and listing stay in sync in both directions. All data comes from the
-// orchestrator's get_cfg artifact; cross-references shown here are the
-// artifact's own call edges grouped by function - presentation, not new
-// analysis.
+// Disassembly workspace, modeled on IDA Pro's disassembly view: a dense
+// functions window, a linear listing with segment:address lines, byte
+// columns, loc_ labels, branch arrows in the gutter, an IDA-style
+// function header with cross-reference comments, and the control-flow
+// graph in a docked pane. Splitters between the docks are draggable.
+// All data comes from the orchestrator's get_cfg artifact; the GUI adds
+// no analysis logic.
 
 interface Ins {
   va: string;
@@ -50,9 +49,59 @@ const NODE_W = 216;
 const LINE_H = 14;
 const HEAD_H = 22;
 const MAX_LINES = 7;
+const ROW_H = 17; // listing row height; gutter geometry depends on it
+const GUTTER_W = 56;
+const LANE_MAX = 7;
 
 function nodeHeight(b: Block): number {
   return HEAD_H + Math.min(b.instructions.length, MAX_LINES) * LINE_H + 8;
+}
+
+function hex8(va: string): string {
+  return parseInt(va, 16).toString(16).toUpperCase().padStart(8, "0");
+}
+function subName(va: string): string {
+  return "sub_" + hex8(va);
+}
+function locName(va: string): string {
+  return "loc_" + hex8(va);
+}
+function fmtBytes(b: string): string {
+  const pairs = (b ?? "").replace(/\s+/g, "").toUpperCase();
+  return (pairs.match(/../g) ?? []).join(" ").padEnd(23, " ");
+}
+
+const REGS = new Set([
+  "rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp",
+  "r8","r9","r10","r11","r12","r13","r14","r15",
+  "eax","ebx","ecx","edx","esi","edi","ebp","esp",
+  "r8d","r9d","r10d","r11d","r12d","r13d","r14d","r15d",
+  "ax","bx","cx","dx","al","bl","cl","dl","ah","bh","ch","dh",
+  "sil","dil","bpl","spl",
+]);
+
+// Syntax coloring for one operand string: registers blue, immediates
+// pink, size/ptr keywords teal, known branch/call targets cyan.
+function Ops({ text, targets }: { text: string; targets: Set<string> }) {
+  const out: React.ReactNode[] = [];
+  const re = /(0x[0-9a-fA-F]+|\[|\]|\+|-|\b(?:byte|word|dword|qword|ptr)\b|[a-zA-Z_][a-zA-Z0-9_]*|,|\s+|.)/g;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = re.exec(text))) {
+    const t = m[0];
+    let cls = "";
+    if (/^0x[0-9a-fA-F]+$/.test(t)) {
+      const norm = "0x" + parseInt(t, 16).toString(16);
+      cls = targets.has(norm) ? "op-t" : "op-n";
+    } else if (REGS.has(t.toLowerCase())) cls = "op-r";
+    else if (/^(byte|word|dword|qword|ptr)$/i.test(t)) cls = "op-k";
+    out.push(
+      <span key={k++} className={cls || undefined}>
+        {t}
+      </span>
+    );
+  }
+  return <>{out}</>;
 }
 
 // Layered layout: longest-path layering from the entry block, back edges
@@ -113,13 +162,13 @@ function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
 function edgeColor(t: string): string {
   switch (t) {
     case "cond_true":
-      return "#46b164";
+      return "#4ec97b";
     case "cond_false":
-      return "#e06c60";
+      return "#e0605f";
     case "call":
       return "#d3a040";
     default:
-      return "#8d9cae";
+      return "#6fa8dc";
   }
 }
 
@@ -161,6 +210,12 @@ function Splitter({ onDrag }: { onDrag: (dx: number) => void }) {
   );
 }
 
+// One row of the linear listing.
+type Row =
+  | { type: "hdr"; text: string }
+  | { type: "label"; va: string }
+  | { type: "ins"; ins: Ins; blk: string };
+
 export function CodeWorkspace({
   sample,
   onRan,
@@ -175,7 +230,7 @@ export function CodeWorkspace({
   const [blkSel, setBlkSel] = useState<string>("");
   const [insSel, setInsSel] = useState<Ins | null>(null);
   const [view, setView] = useState({ x: 20, y: 20, k: 1 });
-  const [leftW, setLeftW] = useState(272);
+  const [leftW, setLeftW] = useState(264);
   const [rightW, setRightW] = useState(560);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -193,16 +248,7 @@ export function CodeWorkspace({
           return;
         }
         setCfg(c);
-        const legible = [...c.functions]
-          .filter((f) => f.blocks.length >= 4 && f.blocks.length <= 24)
-          .sort((a, b) => b.blocks.length - a.blocks.length)[0];
-        const best =
-          c.functions[0] ??
-          legible ??
-          [...c.functions].sort(
-            (a, b) => b.blocks.length - a.blocks.length
-          )[0];
-        setFnSel((cur) => cur || best?.va || "");
+        setFnSel((cur) => cur || c.functions[0]?.va || "");
       })
       .catch((e) => setErr(String(e)));
   }, [sample?.id]);
@@ -220,8 +266,7 @@ export function CodeWorkspace({
   );
 
   // Cross-references: call edges that cross the selected function's
-  // boundary, grouped as callees (out of this function) and callers
-  // (into it). Pure presentation of artifact edges.
+  // boundary, grouped as callers (into it) and callees (out of it).
   const xrefs = useMemo(() => {
     if (!cfg || !fn) return { callees: [] as string[], callers: [] as string[] };
     const mine = new Set(fn.blocks);
@@ -237,31 +282,126 @@ export function CodeWorkspace({
       if (mine.has(e.from) && toFn && toFn !== fn.va) callees.add(toFn);
       if (mine.has(e.to) && fromFn && fromFn !== fn.va) callers.add(fromFn);
     }
-    return {
-      callees: [...callees].sort(),
-      callers: [...callers].sort(),
-    };
+    return { callees: [...callees].sort(), callers: [...callers].sort() };
   }, [cfg, fn]);
-
-  const fnInsCount = useMemo(
-    () =>
-      fn
-        ? fn.blocks.reduce(
-            (n, s) => n + (blockMap.get(s)?.instruction_count ?? 0),
-            0
-          )
-        : 0,
-    [fn, blockMap]
-  );
 
   const fns = useMemo(() => {
     const all = cfg?.functions ?? [];
     const f = filter.trim().toLowerCase();
     const list = f
-      ? all.filter((x) => x.va.toLowerCase().includes(f) || x.kind.includes(f))
+      ? all.filter(
+          (x) =>
+            x.va.toLowerCase().includes(f) ||
+            subName(x.va).toLowerCase().includes(f) ||
+            x.kind.includes(f)
+        )
       : all;
     return [...list].sort((a, b) => parseInt(a.va, 16) - parseInt(b.va, 16));
   }, [cfg, filter]);
+
+  // Flatten the selected function into listing rows (IDA function header,
+  // loc_ labels, instructions) and index them for the gutter arrows.
+  const { rows, rowOf } = useMemo(() => {
+    const rows: Row[] = [];
+    const rowOf = new Map<string, number>(); // va -> row index
+    if (!fn) return { rows, rowOf };
+    rows.push({ type: "hdr", text: "; =============== S U B R O U T I N E =======================================" });
+    rows.push({
+      type: "hdr",
+      text: `; kind: ${fn.kind}${fn.candidate ? "  (candidate)" : ""}`,
+    });
+    for (const c of xrefs.callers)
+      rows.push({ type: "hdr", text: `; CODE XREF from ${subName(c)}` });
+    rows.push({ type: "label", va: fn.va });
+    const sorted = fn.blocks
+      .slice()
+      .sort((a, b) => parseInt(a, 16) - parseInt(b, 16));
+    for (const start of sorted) {
+      const b = blockMap.get(start);
+      if (!b) continue;
+      if (start.toLowerCase() !== fn.va.toLowerCase())
+        rows.push({ type: "label", va: start });
+      for (const ins of b.instructions) {
+        rowOf.set(ins.va.toLowerCase(), rows.length);
+        rows.push({ type: "ins", ins, blk: start });
+      }
+    }
+    return { rows, rowOf };
+  }, [fn, blockMap, xrefs]);
+
+  // Gutter arrows for intra-function flow edges. Lane assignment is a
+  // greedy interval coloring, capped at LANE_MAX lanes.
+  const arrows = useMemo(() => {
+    if (!fn || !cfg) return { paths: [] as React.ReactNode[], height: 0 };
+    const mine = new Set(fn.blocks.map((b) => b.toLowerCase()));
+    const lastIns = (start: string) => {
+      const b = blockMap.get(start);
+      return b?.instructions[b.instructions.length - 1];
+    };
+    const ev: { s: number; t: number; type: string }[] = [];
+    for (const e of cfg.edges) {
+      if (!mine.has(e.from.toLowerCase()) || !mine.has(e.to.toLowerCase()))
+        continue;
+      if (e.type === "call") continue;
+      const src = lastIns(e.from);
+      if (!src) continue;
+      const si = rowOf.get(src.va.toLowerCase());
+      const ti = rowOf.get(
+        (blockMap.get(e.to)?.instructions[0]?.va ?? "").toLowerCase()
+      );
+      if (si == null || ti == null || si === ti) continue;
+      ev.push({ s: si, t: ti, type: e.type });
+    }
+    ev.sort((a, b) => Math.abs(b.t - b.s) - Math.abs(a.t - a.s));
+    const lanes: [number, number][] = [];
+    const paths: React.ReactNode[] = [];
+    for (const e of ev) {
+      const lo = Math.min(e.s, e.t);
+      const hi = Math.max(e.s, e.t);
+      let lane = -1;
+      for (let l = 0; l < lanes.length && l < LANE_MAX; l++) {
+        const [a, b] = lanes[l];
+        if (hi < a || lo > b) {
+          lane = l;
+          lanes[l] = [lo, hi];
+          break;
+        }
+      }
+      if (lane === -1) {
+        if (lanes.length >= LANE_MAX) continue;
+        lane = lanes.length;
+        lanes.push([lo, hi]);
+      }
+      const x = 7 + lane * 6.5;
+      const y1 = e.s * ROW_H + ROW_H / 2;
+      const y2 = e.t * ROW_H + ROW_H / 2;
+      const col = edgeColor(e.type);
+      paths.push(
+        <polyline
+          key={`${e.s}-${e.t}-${lane}`}
+          points={`${GUTTER_W - 4},${y1} ${x},${y1} ${x},${y2} ${GUTTER_W - 12},${y2}`}
+          fill="none"
+          stroke={col}
+          strokeWidth={1.3}
+          opacity={0.9}
+        />,
+        <polygon
+          key={`h${e.s}-${e.t}-${lane}`}
+          points={`${GUTTER_W - 12},${y2 - 3} ${GUTTER_W - 12},${y2 + 3} ${GUTTER_W - 5},${y2}`}
+          fill={col}
+        />
+      );
+    }
+    return { paths, height: rows.length * ROW_H };
+  }, [fn, cfg, blockMap, rowOf, rows.length]);
+
+  // All branch/call targets inside this function, for operand coloring.
+  const targets = useMemo(() => {
+    const s = new Set<string>();
+    for (const b of fn?.blocks ?? []) s.add(b.toLowerCase());
+    for (const f of cfg?.functions ?? []) s.add(f.va.toLowerCase());
+    return s;
+  }, [fn, cfg]);
 
   const fitGraph = useCallback(() => {
     if (!lay || !graphRef.current) return;
@@ -293,7 +433,7 @@ export function CodeWorkspace({
       <div className="empty">
         {err}.
         <span className="empty-hint">
-          Run "Recursive disasm" from the workspace toolbar first.
+          Run "Recursive disasm" from the toolbar first.
         </span>
       </div>
     );
@@ -305,12 +445,16 @@ export function CodeWorkspace({
     <div className="codews-wrap">
       <AnalysisActions sample={sample} only={["cfg"]} onRan={onRan} />
       <div className="codews">
-        {/* function navigation dock */}
+        {/* functions window */}
         <div className="code-left" style={{ width: leftW }}>
-          <div className="pane-title">Functions ({cfg.functions.length})</div>
+          <div className="fnwin-head">
+            <span className="fw-addr">Address</span>
+            <span className="fw-name">Function</span>
+            <span className="fw-kind">Kind</span>
+          </div>
           <input
             className="fnfilter"
-            placeholder="filter by address or kind…"
+            placeholder="filter…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -318,7 +462,7 @@ export function CodeWorkspace({
             {fns.slice(0, 3000).map((f) => (
               <div
                 key={f.va}
-                className={"fnrow" + (f.va === fnSel ? " sel" : "")}
+                className={"fnrow idarow" + (f.va === fnSel ? " sel" : "")}
                 onClick={() => {
                   setFnSel(f.va);
                   setBlkSel("");
@@ -326,9 +470,9 @@ export function CodeWorkspace({
                 }}
                 title={f.note}
               >
-                <span className="mono">{f.va}</span>
-                <span className="fnkind">{f.kind}</span>
-                {f.candidate && <span className="cand">cand</span>}
+                <span className="fw-addr mono op-t">{hex8(f.va)}</span>
+                <span className="fw-name mono">{subName(f.va)}{f.candidate ? "*" : ""}</span>
+                <span className="fw-kind">{f.kind}</span>
               </div>
             ))}
           </div>
@@ -336,9 +480,7 @@ export function CodeWorkspace({
             coverage {Math.round((cov.reached_fraction ?? 0) * 1000) / 10}% (
             {cov.reached_bytes}/{cov.executable_bytes} bytes)
             <div className="covbar">
-              <div
-                style={{ width: `${(cov.reached_fraction ?? 0) * 100}%` }}
-              />
+              <div style={{ width: `${(cov.reached_fraction ?? 0) * 100}%` }} />
             </div>
             <div className="note" style={{ marginTop: 6 }}>
               {cov.note}
@@ -346,102 +488,73 @@ export function CodeWorkspace({
           </div>
         </div>
 
-        <Splitter onDrag={(dx) => setLeftW((w) => Math.min(480, Math.max(180, w + dx)))} />
+        <Splitter onDrag={(dx) => setLeftW((w) => Math.min(480, Math.max(190, w + dx)))} />
 
-        {/* instruction listing */}
+        {/* linear listing */}
         <div className="code-mid">
-          <div className="fninfo">
-            <span className="mono fninfo-va">{fn?.va ?? "—"}</span>
-            <span className="chip">{fn?.kind}</span>
-            {fn?.candidate && <span className="chip warn">candidate</span>}
-            <span className="note">
-              {fn?.blocks.length ?? 0} blocks · {fnInsCount} instructions
-            </span>
-            {(xrefs.callers.length > 0 || xrefs.callees.length > 0) && (
-              <span className="fninfo-xrefs">
-                {xrefs.callers.length > 0 && (
-                  <span className="note">
-                    called by{" "}
-                    {xrefs.callers.slice(0, 4).map((c) => (
-                      <button
-                        key={c}
-                        className="xref mono"
-                        onClick={() => setFnSel(c)}
-                      >
-                        {c}
-                      </button>
-                    ))}
-                    {xrefs.callers.length > 4 &&
-                      ` +${xrefs.callers.length - 4}`}
+          <div className="inslist ida-list" ref={listRef}>
+            <svg
+              className="gutter"
+              width={GUTTER_W}
+              height={arrows.height}
+              style={{ minHeight: "100%" }}
+            >
+              {arrows.paths}
+            </svg>
+            {rows.map((r, idx) => {
+              if (r.type === "hdr")
+                return (
+                  <div key={idx} className="lrow lhdr mono">
+                    {r.text}
+                  </div>
+                );
+              if (r.type === "label") {
+                const isFn = r.va.toLowerCase() === fn?.va.toLowerCase();
+                return (
+                  <div
+                    key={idx}
+                    data-blk={r.va}
+                    className={"lrow llabel mono" + (blkSel === r.va ? " blksel" : "")}
+                  >
+                    {isFn ? subName(r.va) : locName(r.va)}:
+                  </div>
+                );
+              }
+              const i = r.ins;
+              const sel = insSel?.va === i.va;
+              return (
+                <div
+                  key={idx}
+                  className={
+                    "lrow lins mono" +
+                    (sel ? " inssel" : blkSel === r.blk ? " inblk" : "")
+                  }
+                  onClick={() => {
+                    setInsSel(i);
+                    setBlkSel(r.blk);
+                  }}
+                >
+                  <span className="lseg">text:</span>
+                  <span className="laddr">{hex8(i.va)}</span>
+                  <span className="lbytes">{fmtBytes(i.bytes)}</span>
+                  <span className="lmn">{i.mnemonic}</span>
+                  <span className="lop">
+                    <Ops text={i.operands} targets={targets} />
                   </span>
-                )}
-                {xrefs.callees.length > 0 && (
-                  <span className="note">
-                    calls{" "}
-                    {xrefs.callees.slice(0, 4).map((c) => (
-                      <button
-                        key={c}
-                        className="xref mono"
-                        onClick={() => setFnSel(c)}
-                      >
-                        {c}
-                      </button>
-                    ))}
-                    {xrefs.callees.length > 4 &&
-                      ` +${xrefs.callees.length - 4}`}
-                  </span>
-                )}
-              </span>
-            )}
-          </div>
-          <div className="inslist" ref={listRef}>
-            {fn &&
-              fn.blocks
-                .slice()
-                .sort((a, b) => parseInt(a, 16) - parseInt(b, 16))
-                .map((start) => {
-                  const b = blockMap.get(start);
-                  if (!b) return null;
-                  return (
-                    <div
-                      key={start}
-                      data-blk={start}
-                      className={"blk" + (blkSel === start ? " sel" : "")}
-                      onClick={() => setBlkSel(start)}
-                    >
-                      <div className="blkhead mono">{start}</div>
-                      {b.instructions.map((i) => (
-                        <div
-                          key={i.va}
-                          className={
-                            "insrow" + (insSel?.va === i.va ? " insel" : "")
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInsSel(i);
-                            setBlkSel(start);
-                          }}
-                        >
-                          <span className="insva mono">
-                            {i.va.replace("0x", "")}
-                          </span>
-                          <span className="insbytes mono">{i.bytes}</span>
-                          <span className="insmn mono">{i.mnemonic}</span>
-                          <span className="insop mono">{i.operands}</span>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })}
+                </div>
+              );
+            })}
           </div>
           {insSel && (
             <div className="insdetail">
-              <span className="mono insd-va">{insSel.va}</span>
-              <span className="mono insd-bytes">{insSel.bytes}</span>
+              <span className="mono insd-va">
+                text:{hex8(insSel.va)}
+              </span>
+              <span className="mono insd-bytes">{fmtBytes(insSel.bytes)}</span>
               <span className="mono insd-text">
                 {insSel.mnemonic} {insSel.operands}
               </span>
-              <span className="note">block {blkSel}</span>
+              <span className="note">{locName(blkSel)}</span>
             </div>
           )}
         </div>
@@ -454,7 +567,7 @@ export function CodeWorkspace({
         <div className="code-right" style={{ width: rightW }} ref={graphRef}>
           <div className="graphbar">
             <span className="pane-title" style={{ border: 0, padding: 0 }}>
-              Control-flow graph — {fn ? `${fn.blocks.length} blocks` : ""}
+              Graph view — {fn ? `${fn.blocks.length} blocks` : ""}
             </span>
             <div className="graphctl">
               <button className="tb-btn" onClick={() => zoom(0.8)} title="Zoom out">
@@ -492,9 +605,9 @@ export function CodeWorkspace({
             >
               <defs>
                 {[
-                  ["t", "#46b164"],
-                  ["f", "#e06c60"],
-                  ["j", "#8d9cae"],
+                  ["t", "#4ec97b"],
+                  ["f", "#e0605f"],
+                  ["j", "#6fa8dc"],
                   ["c", "#d3a040"],
                 ].map(([id, col]) => (
                   <marker
@@ -504,7 +617,7 @@ export function CodeWorkspace({
                     refX="9"
                     refY="5"
                     markerWidth="7"
-                    markerHeight="7"
+                    markerHeight={7}
                     orient="auto-start-reverse"
                   >
                     <path d="M 0 0 L 10 5 L 0 10 z" fill={col} />
@@ -562,11 +675,11 @@ export function CodeWorkspace({
                       <rect
                         width={NODE_W}
                         height={p.h}
-                        rx={5}
+                        rx={2}
                         className="grect"
                       />
                       <text x={9} y={15} className="ghead mono">
-                        {start} · {b.instruction_count} ins
+                        {locName(start)}
                       </text>
                       {b.instructions.slice(0, MAX_LINES).map((ins, j) => (
                         <text

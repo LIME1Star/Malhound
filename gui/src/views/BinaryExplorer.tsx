@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { Finding } from "../lib/types";
+import { Finding, Sample } from "../lib/types";
+import { AnalysisActions } from "../ui";
 import { Icon } from "../icons";
 
 function latest(findings: Finding[], kind: string) {
@@ -66,7 +67,7 @@ function DllGroup({ dll, functions, filter }: {
   );
 }
 
-export function BinaryExplorer({ findings }: { findings: Finding[] }) {
+export function BinaryExplorer({ sample, findings, onRan }: { sample: Sample | null; findings: Finding[]; onRan?: () => void }) {
   const [impFilter, setImpFilter] = useState("");
   const structure = latest(findings, "pe_structure");
   const deep = latest(findings, "pe_deep");
@@ -91,6 +92,8 @@ export function BinaryExplorer({ findings }: { findings: Finding[] }) {
 
   return (
     <>
+      <AnalysisActions sample={sample} only={["static", "deep", "strdec"]} onRan={onRan} />
+      <div className="ws-padded">
       {missing.length > 0 && (
         <div className="banner warn">
           Not yet run for this sample: {missing.join(", ")}. Missing stages
@@ -315,6 +318,7 @@ export function BinaryExplorer({ findings }: { findings: Finding[] }) {
           </div>
         </>
       )}
+    </div>
     </>
   );
 }
