@@ -42,8 +42,8 @@ def test_emulation_recovers_xor_decoded_string(tmp_path):
     pe = make_pe_with_code(tmp_path / "stub.exe", code, [])
     out = emulate_range(pe.read_bytes(), 0x1000)
     assert out["ran"] is True
-    assert out["stop_reason"] in ("reached ret (end of stub)",
-                                  "emulation window exhausted") or "ret" in out["stop_reason"]
+    assert out["stop_reason"] == "reached ret (end of stub)"
+    assert out["instructions_executed"] > 0
     values = [r["value"] for r in out["recovered"]]
     assert any("https://c2.hidden.example/beacon" in v for v in values), values
     rec = [r for r in out["recovered"] if "beacon" in r["value"]][0]

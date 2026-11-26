@@ -21,7 +21,8 @@ from __future__ import annotations
 import string as _string
 from typing import Any
 
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_MODE_64, UcError
+from unicorn import (Uc, UC_ARCH_X86, UC_MODE_32, UC_MODE_64, UcError,
+                     UC_HOOK_CODE)
 from unicorn.x86_const import UC_X86_REG_RIP, UC_X86_REG_EIP
 
 from .core import parse_pe
@@ -91,15 +92,36 @@ def emulate_range(data: bytes, start_rva: int, *,
         uc.mem_write(r["va"], bytes(r["bytes"]))
     uc.mem_map(STACK_VA, STACK_SIZE)
     sp = STACK_VA + STACK_SIZE - 0x100
-    if is64:
-        uc.reg_write(0x0000002B, sp)  # UC_X86_REG_RSP value differs; use id below
-    from unicorn.x86_const import (UC_X86_REG_RSP, UC_X86_REG_ESP)
+    # Scratch buffers for pointer registers: stubs entered mid-function
+    # expect arguments/counters in registers; seeding each pointer register
+    # with its own mapped buffer lets self-contained dereference loops run
+    # instead of dying on the first unmapped read. Writes to scratch are
+    # tracked and extracted like any other recovered buffer.
+    SCRATCH_VA = 0x00200000
+    SCRATCH_SLOTS = 16
+    SCRATCH_SLOT_SIZE = 0x2000
+    uc.mem_map(SCRATCH_VA, SCRATCH_SLOTS * SCRATCH_SLOT_SIZE)
+    from unicorn.x86_const import (
+        UC_X86_REG_RSP, UC_X86_REG_ESP, UC_X86_REG_RIP, UC_X86_REG_EIP,
+        UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_RBX,
+        UC_X86_REG_RSI, UC_X86_REG_RDI, UC_X86_REG_R8, UC_X86_REG_R9,
+        UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EBX,
+        UC_X86_REG_ESI, UC_X86_REG_EDI)
+    ptr_regs64 = [UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX,
+                  UC_X86_REG_RBX, UC_X86_REG_RSI, UC_X86_REG_RDI,
+                  UC_X86_REG_R8, UC_X86_REG_R9]
+    ptr_regs32 = [UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_EDX,
+                  UC_X86_REG_EBX, UC_X86_REG_ESI, UC_X86_REG_EDI]
+    for i, reg in enumerate(ptr_regs64 if is64 else ptr_regs32):
+        uc.reg_write(reg, SCRATCH_VA + i * SCRATCH_SLOT_SIZE)
     uc.reg_write(UC_X86_REG_RSP if is64 else UC_X86_REG_ESP, sp)
     uc.reg_write(UC_X86_REG_RIP if is64 else UC_X86_REG_EIP, start_va)
 
     snapshot_before: dict[str, bytes] = {
         r["name"]: uc.mem_read(r["va"], len(r["bytes"])) for r in image.regions
     }
+    snapshot_before["scratch"] = uc.mem_read(
+        SCRATCH_VA, SCRATCH_SLOTS * SCRATCH_SLOT_SIZE)
 
     counts = {"n": 0}
     stop = {"reason": None}
@@ -115,7 +137,7 @@ def emulate_range(data: bytes, start_rva: int, *,
             stop["reason"] = "reached ret (end of stub)"
             uc_.emu_stop()
 
-    uc.hook_add(1, hook)  # UC_HOOK_CODE
+    uc.hook_add(UC_HOOK_CODE, hook)
 
     import time
     t0 = time.time()
@@ -162,6 +184,28 @@ def emulate_range(data: bytes, start_rva: int, *,
         recovered.append({"value": s,
                           "va": f"0x{STACK_VA + off:x}",
                           "section": "stack"})
+    # And the scratch buffers seeded into pointer registers.
+    scratch_after = bytes(uc.mem_read(
+        SCRATCH_VA, SCRATCH_SLOTS * SCRATCH_SLOT_SIZE))
+    scratch_before = bytes(snapshot_before["scratch"])
+    if scratch_after != scratch_before:
+        n = len(scratch_after)
+        i = 0
+        while i < n:
+            if scratch_after[i] != scratch_before[i]:
+                j = i
+                while j < n and scratch_after[j] != scratch_before[j]:
+                    j += 1
+                span = scratch_after[max(0, i - 16):min(n, j + 64)]
+                for s, off in _extract_ascii(span):
+                    recovered.append({
+                        "value": s,
+                        "va": f"0x{SCRATCH_VA + max(0, i - 16) + off:x}",
+                        "section": "scratch",
+                    })
+                i = j
+            else:
+                i += 1
 
     out.update({
         "ran": True,
