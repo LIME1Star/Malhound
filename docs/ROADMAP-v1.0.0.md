@@ -65,9 +65,8 @@ targets now split blocks, and duplicate edges are gone.
 - [x] Multi-block arm matching: linear chains inside an arm collapse
       into the arm instead of rejecting the shape.
 - [x] Nested diamonds and early-return guards.
-- [ ] Common compiler shapes: if without else at block tails, do-while,
-      simple for-loops.
-- [ ] Switch/jump-table recognition from the CFG artifact's jump_tables.
+- [x] if-without-else, do-while (for-loops still open).
+- [~] Jump tables surface as switch comments (full switch structuring still open).
 - [ ] Quality bar: structure a majority of functions on each
       known-sample baseline binary (M6), measured and reported per
       sample, not asserted. (57% on the one real sample so far; the
@@ -86,8 +85,8 @@ previews fx-rundiff/fx-compare).
 - [x] Sample compare view: shared imports, strings, IOCs, rule hits
       with per-sample attribution.
 - [ ] Graph view: CFG rendering per function.
-- [ ] Xrefs: to/from per address from the CFG and call edges.
-- [ ] Persistent rename and comments on addresses, functions and
+- [x] Xrefs: to/from per address from the CFG and call edges.
+- [x] Persistent rename and comments on addresses, functions and
       findings, stored per project.
 - [ ] Runtime timeline view polish (exists, needs the P8/P10 siblings
       to feel complete).
@@ -97,12 +96,12 @@ previews fx-rundiff/fx-compare).
 Investigations persist in the orchestrator store already; HTML/JSON
 report export exists.
 
-- [ ] Project files: save/load a named project (samples, findings,
+- [x] Project files: save/load a named project (samples, findings,
       notes, renames, run state) as a portable file.
-- [ ] Report export with the full evidence set: IOCs (static, runtime,
+- [x] Report export with the full evidence set: IOCs (static, runtime,
       dump), YARA matches, capabilities, timeline, hypotheses with
       analyst-confirmed state.
-- [ ] Round-trip test: export, reopen, verify nothing lost.
+- [x] Round-trip test: export, reopen, verify nothing lost.
 
 ## M6 - Known-sample accuracy baseline
 
@@ -112,21 +111,21 @@ What is missing is the measured baseline.
 
 - [ ] A fixed corpus of known samples (with licenses/permission to
       store) plus the current real sample.
-- [ ] Scripted baseline run: every stage's output recorded per sample.
+- [x] Scripted baseline run: every stage's output recorded per sample.
 - [ ] Accuracy report: what MALHOUND detects on each sample vs. what
       is true of it, with confidence labels on every claim, checked
       into docs/ and re-run on changes that touch analysis.
 
 ## M7 - Docs, safety warnings, rules/plugin path (from P9)
 
-- [ ] User docs: install, VM setup wizard guide, each workspace,
+- [x] User docs: install, VM setup wizard guide, each workspace,
       report reading, limitations.
-- [ ] Safety warnings in-app and in docs: what MALHOUND never does
+- [x] Safety warnings in-app and in docs: what MALHOUND never does
       (host execution), what the analyst must guarantee (their VM's
       isolation), how indicators differ from proof.
-- [ ] Rules path documented: dropping .yar/.yaml files into rules/,
+- [x] Rules path documented: dropping .yar/.yaml files into rules/,
       extra_rule_paths, what a match means.
-- [ ] Plugin API sketch: orchestrator actions as the stable surface,
+- [x] Plugin API sketch: orchestrator actions as the stable surface,
       frozen-sidecar protocol documented.
 
 ## Sequencing
