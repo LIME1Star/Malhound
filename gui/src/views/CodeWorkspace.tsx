@@ -16,6 +16,7 @@ interface Ins {
   bytes: string;
   mnemonic: string;
   operands: string;
+  callee?: string;
 }
 interface Block {
   start: string;
@@ -280,7 +281,13 @@ export function CodeWorkspace({
           return;
         }
         setCfg(c);
-        setFnSel((cur) => cur || c.functions[0]?.va || "");
+        setFnSel(
+          (cur) =>
+            cur ||
+            (window as any).__MALHOUND_FIXTURE__?.initialFn ||
+            c.functions[0]?.va ||
+            ""
+        );
       })
       .catch((e) => setErr(String(e)));
   }, [sample?.id]);
@@ -644,6 +651,11 @@ export function CodeWorkspace({
                   <span className="lop">
                     <Ops text={i.operands} targets={targets} />
                   </span>
+                  {i.callee && (
+                    <span style={{ color: "#6a9955", marginLeft: 12 }}>
+                      ; {i.callee}
+                    </span>
+                  )}
                   {notes.some(
                     (n) =>
                       n.address.toLowerCase() === i.va.toLowerCase() &&

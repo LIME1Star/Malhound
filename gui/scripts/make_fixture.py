@@ -208,6 +208,12 @@ def main() -> None:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Disassembly",
              "initialMidTab": "pseudoc"}, default=str) + ";")
+    if os.environ.get("MH_FIXTURE_FN"):
+        with open(os.path.join(DIST, "fd-disasm.js"), "w") as fh:
+            fh.write(pfx + json.dumps(
+                {**f, "initialWorkspace": "Disassembly",
+                 "initialFn": os.environ["MH_FIXTURE_FN"]},
+                default=str) + ";")
     with open(os.path.join(DIST, "fx-pseudoc.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-pseudoc.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "
