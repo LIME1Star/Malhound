@@ -21,6 +21,7 @@ Actions:
   request_dynamic_run    {sample_id, vm_name, allow_contained_network}
   stop_dynamic_run       {run_id}
   timeline               {run_id, category?, process?, keyword?}
+  diff_runs              {run_id_a, run_id_b}   (multi-run differential)
   export_report          {investigation_id, dest, format: html|json}
   list_jobs              {}
 """
@@ -423,6 +424,9 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "link_run_evidence":
             from .correlation.dynamic_links import link_run_evidence
             return {"links": link_run_evidence(store, payload["run_id"])}
+        if action == "diff_runs":
+            from .correlation.run_diff import diff_runs
+            return diff_runs(store, payload["run_id_a"], payload["run_id_b"])
         if action == "set_address_note":
             store.set_address_note(payload["sample_id"], payload["address"],
                                    payload["kind"], payload.get("body", ""))
