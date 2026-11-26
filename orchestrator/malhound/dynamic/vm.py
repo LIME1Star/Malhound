@@ -48,6 +48,9 @@ class VMProfile:
     clean_snapshot: str = "clean"
     allow_contained_network: bool = False  # analyst opt-in for host-only net
     guest_os_must_be_windows: bool = True
+    guest_user: str = ""        # guest-control credentials; empty fails
+    guest_password: str = ""    # closed any step that needs guest access
+    frida_address: str = ""     # e.g. 192.168.56.10:27042 (contained net)
 
 
 class VMVerificationError(Exception):
@@ -94,20 +97,33 @@ class VirtualBoxProvider:
                    (not profile.guest_os_must_be_windows) or "windows" in ostype,
                    f"guest OS type: {info.get('ostype', 'unknown')}")
 
-        report.add("snapshot_present",
-                   info.get("currentsnapshotname") is not None
-                   or "snapshotname" in info,
-                   "a snapshot exists to restore the clean state"
-                   if "snapshotname" in info or "currentsnapshotname" in info
-                   else "no snapshot found; create a clean snapshot first")
+        # Fail closed: only a snapshot whose name matches the profile's
+        # declared clean snapshot proves restorability.
+        snaps = self._snapshot_names(profile.name)
+        report.add(
+            "snapshot_present",
+            profile.clean_snapshot in snaps,
+            f"clean snapshot '{profile.clean_snapshot}' found among: "
+            + (", ".join(snaps) if snaps else "none")
+            if profile.clean_snapshot in snaps
+            else f"snapshots present: {', '.join(snaps) or 'none'}; none "
+                 f"named '{profile.clean_snapshot}' - cannot prove a "
+                 "restorable clean state")
 
+        # Fail closed: an unreadable clipboard/drag-and-drop mode is not
+        # evidence of being disabled.
         clipboard = info.get("clipboard", "").lower()
-        report.add("clipboard_disabled", clipboard in ("disabled", ""),
-                   f"clipboard mode: {clipboard or 'unset'}")
-
+        report.add(
+            "clipboard_disabled", clipboard == "disabled",
+            f"clipboard mode: {clipboard}" if clipboard == "disabled"
+            else f"clipboard mode: {clipboard or 'unreadable'}; only "
+                 "'disabled' passes")
         dnd = info.get("draganddrop", "").lower()
-        report.add("drag_and_drop_disabled", dnd in ("disabled", ""),
-                   f"drag-and-drop mode: {dnd or 'unset'}")
+        report.add(
+            "drag_and_drop_disabled", dnd == "disabled",
+            f"drag-and-drop mode: {dnd}" if dnd == "disabled"
+            else f"drag-and-drop mode: {dnd or 'unreadable'}; only "
+                 "'disabled' passes")
 
         shared = [k for k in info if k.startswith("SharedFolder")]
         report.add("no_shared_folders", not shared,
@@ -132,12 +148,76 @@ class VirtualBoxProvider:
                   + "; networking is disabled by default and a contained "
                     "network requires explicit analyst configuration"))
 
-        ga = info.get("additionsrundir", None)
-        report.add("guest_additions_no_host_fs", True,
-                   "guest additions runtime dir noted; no host filesystem "
-                   "access channel is configured by MALHOUND")
+        # Real logic, not a hardcoded pass: without shared folders the
+        # guest has no guest-initiated path to the host filesystem.
+        # Guest control (used to deliver the sample) is host-initiated
+        # and authenticated; it does not give the guest host access.
+        report.add(
+            "guest_additions_no_host_fs", not shared,
+            "no shared folders; the guest has no host-filesystem channel"
+            if not shared
+            else "shared folders give the guest host-filesystem access")
 
         return report
+
+    def _snapshot_names(self, vm: str) -> list[str]:
+        if not self.exe:
+            return []
+        proc = subprocess.run(
+            [self.exe, "snapshot", vm, "list", "--machinereadable"],
+            capture_output=True, text=True, timeout=30)
+        if proc.returncode != 0:
+            return []
+        names = []
+        for line in proc.stdout.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                if k.strip().lower().startswith("snapshotname"):
+                    names.append(v.strip().strip('"'))
+        return names
+
+    # ---- VM control (all fail closed; every failure raises) ----
+
+    def _run(self, args: list[str], timeout: int = 60) -> str:
+        if not self.exe:
+            raise VMVerificationError("VBoxManage unavailable.")
+        proc = subprocess.run([self.exe] + args,
+                              capture_output=True, text=True,
+                              timeout=timeout)
+        if proc.returncode != 0:
+            raise VMVerificationError(
+                f"VBoxManage {' '.join(args[:2])} failed: "
+                f"{proc.stderr.strip()}")
+        return proc.stdout
+
+    def start(self, profile: VMProfile) -> None:
+        """Start the VM headless. Only called after the gate passed."""
+        self._run(["startvm", profile.name, "--type", "headless"], 60)
+
+    def poweroff(self, name: str) -> None:
+        self._run(["controlvm", name, "poweroff"], 60)
+
+    def guest_copy(self, profile: VMProfile, host_path: str,
+                   guest_path: str) -> None:
+        """Deliver a file into the guest via VirtualBox guest control
+        (host-initiated, authenticated; no shared folders involved)."""
+        if not profile.guest_user:
+            raise VMVerificationError(
+                "no guest credentials in the VM profile; cannot deliver "
+                "the sample without them, and shared folders are refused")
+        self._run(["guestcontrol", profile.name, "copyto", host_path,
+                   guest_path, "--username", profile.guest_user,
+                   "--password", profile.guest_password], 300)
+
+    def guest_exec(self, profile: VMProfile, exe: str,
+                   args: list[str]) -> None:
+        if not profile.guest_user:
+            raise VMVerificationError(
+                "no guest credentials in the VM profile; cannot start the "
+                "in-guest collector")
+        self._run(["guestcontrol", profile.name, "run", "--exe", exe,
+                   "--username", profile.guest_user,
+                   "--password", profile.guest_password, "--"] + args, 120)
 
     def restore_snapshot(self, profile: VMProfile) -> None:
         if not self.exe:
