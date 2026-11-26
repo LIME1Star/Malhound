@@ -230,3 +230,22 @@ def test_seeding_report_structure(tmp_path):
     assert out["seeding"]["enabled"] is True
     assert "linear_candidates" in out["seeding"]
     assert "note" in out["seeding"]
+
+
+def test_seed_landing_mid_block_does_not_double_cover(tmp_path):
+    # Block A spans 0x401000..0x401010; a prologue seed at 0x401030 jumps
+    # into A's middle. Coverage must count those bytes once.
+    b = bytearray(b"\xcc" * 0x60)
+    b[0x00:0x0E] = b"\x90" * 14        # 0x401000: nops (block A body)
+    b[0x0E] = 0xC3                     # 0x40100e: ret
+    b[0x30] = 0x55                     # 0x401030: push ebp (prologue seed)
+    b[0x31:0x33] = b"\x8B\xEC"         # mov ebp, esp
+    b[0x33:0x38] = b"\xE9\xD0\xFF\xFF\xFF"  # jmp 0x401008 (mid-block A)
+    pe = make_pe_with_code(tmp_path / "mid.exe", bytes(b), [])
+    out = recursive_disassemble(pe.read_bytes())
+    cov = out["coverage"]
+    assert cov["reached_bytes"] <= cov["executable_bytes"]
+    assert 0 < cov["reached_fraction"] <= 1.0
+    holders = [blk for blk in out["blocks"]
+               if int(blk["start"], 16) <= 0x401009 <= int(blk["end"], 16)]
+    assert len(holders) == 1

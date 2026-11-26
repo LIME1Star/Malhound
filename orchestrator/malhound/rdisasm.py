@@ -82,6 +82,7 @@ class CFGBuilder:
         self.jump_tables: list[dict[str, Any]] = []
         self.limitations: list[str] = []
         self.visited_block_starts: set[int] = set()
+        self.covered_bytes: set[int] = set()
 
     # -- helpers ------------------------------------------------------
 
@@ -275,6 +276,8 @@ class CFGBuilder:
             block_insns = []
             cur = va
             while True:
+                if cur in self.covered_bytes and cur != va:
+                    break  # ran into already-covered code mid-stream
                 ins = self._disasm_one(cur)
                 if ins is None:
                     if block_insns:
@@ -334,6 +337,8 @@ class CFGBuilder:
             if not block_insns:
                 continue
             visited_block_starts.add(va)
+            self.covered_bytes.update(
+                range(va, block_insns[-1].address + block_insns[-1].size))
             self.blocks[va] = {
                 "start": f"0x{va:x}",
                 "end": f"0x{block_insns[-1].address:x}",
@@ -351,11 +356,7 @@ class CFGBuilder:
                 self.functions[owner]["blocks"].append(f"0x{va:x}")
 
     def reached_bytes(self) -> set[int]:
-        reached: set[int] = set()
-        for b in self.blocks.values():
-            reached.update(range(int(b["start"], 16),
-                                 int(b["end"], 16) + 1))
-        return reached
+        return self.covered_bytes
 
     def _find_owner(self, block_va: int) -> int | None:
         """Nearest function start at or below the block; approximation for
@@ -461,19 +462,17 @@ def recursive_disassemble(data: bytes,
         builder.descend([(v, "linear_seed", True) for v in seeds])
     out["seeding"] = seeding
 
-    # Coverage: reached vs unreached bytes per executable region.
-    reached: dict[int, int] = {}
+    # Coverage: reached vs unreached bytes per executable region, counted
+    # from covered bytes so overlapping blocks never double-count.
+    reached: dict[str, int] = {}
     total_exec = 0
+    cov = builder.covered_bytes
     for r in image.regions:
         if not r["exec"]:
             continue
+        lo, hi = r["va"], r["va"] + len(r["bytes"])
         total_exec += len(r["bytes"])
-        for bva, b in builder.blocks.items():
-            lo, hi = r["va"], r["va"] + len(r["bytes"])
-            start = _hx(b["start"])
-            if lo <= start < hi:
-                span = _hx(b["end"]) - start
-                reached[r["name"]] = reached.get(r["name"], 0) + span
+        reached[r["name"]] = sum(1 for b in range(lo, hi) if b in cov)
     reached_total = sum(reached.values())
     out["coverage"] = {
         "executable_bytes": total_exec,
