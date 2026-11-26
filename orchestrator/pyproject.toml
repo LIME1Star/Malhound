@@ -9,6 +9,8 @@ description = "MALHOUND orchestration layer: analysis jobs, static analysis, cor
 requires-python = ">=3.10"
 dependencies = [
     "capstone>=5.0",
+    "pyyaml>=6.0",
+    "unicorn>=2.0",
 ]
 
 [project.optional-dependencies]
