@@ -5,6 +5,9 @@ import { SamplePicker } from "./views/SamplePicker";
 import { BinaryExplorer } from "./views/BinaryExplorer";
 import { ControlFlow } from "./views/ControlFlow";
 import { CodeWorkspace } from "./views/CodeWorkspace";
+import { RuntimeWorkspace } from "./views/RuntimeWorkspace";
+import { ReportWorkspace } from "./views/ReportWorkspace";
+import logoLockup from "./assets/logo-lockup.png";
 import { StringsView } from "./views/StringsView";
 import { CapabilitiesView } from "./views/CapabilitiesView";
 
@@ -54,7 +57,7 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="logo">MALHOUND</div>
+        <img className="logoimg" src={logoLockup} alt="MALHOUND" />
         <div className="tagline">Hunt the behavior. Understand the binary.</div>
         <nav className="nav">
           {WORKSPACES.map((w) => (
@@ -87,9 +90,8 @@ export default function App() {
         {ws === "Evidence Explorer" && (
           <StringsView findings={byStage("strings")} />
         )}
-        {(ws === "Runtime Analysis" || ws === "Report Viewer") && (
-          <Placeholder name={ws} />
-        )}
+        {ws === "Runtime Analysis" && <RuntimeWorkspace sample={sample} />}
+        {ws === "Report Viewer" && <ReportWorkspace sample={sample} />}
       </main>
     </div>
   );
@@ -147,51 +149,3 @@ function InvestigationHome() {
   );
 }
 
-function Disassembly({ findings }: { findings: Finding[] }) {
-  const summary = findings.filter((f) => f.kind === "disassembly_summary");
-  if (!summary.length)
-    return (
-      <>
-        <h1>Disassembly</h1>
-        <div className="empty">
-          No linear disassembly yet. Run "static pipeline" from the sample
-          bar, or use Control Flow for the recursive CFG.
-        </div>
-      </>
-    );
-  const d = summary[summary.length - 1].data;
-  return (
-    <>
-      <h1>Disassembly</h1>
-      <div className="card">
-        <h3>Linear sweep summary</h3>
-        <table><tbody>
-          <tr><td>functions (heuristic)</td><td>{d.functions?.length ?? d.function_count ?? "—"}</td></tr>
-          <tr><td>basic blocks</td><td>{d.basic_blocks?.length ?? d.block_count ?? "—"}</td></tr>
-        </tbody></table>
-        {(d.limitations ?? []).map((l: string, i: number) => (
-          <div key={i} className="warn">{l}</div>
-        ))}
-        <p className="note">
-          The linear sweep is a listing aid with 99%+ .text coverage on
-          unobfuscated code; the recursive CFG (Control Flow workspace) is
-          the structural view.
-        </p>
-      </div>
-    </>
-  );
-}
-
-function Placeholder({ name }: { name: string }) {
-  return (
-    <>
-      <h1>{name}</h1>
-      <div className="empty">Workspace scaffold.</div>
-      <p className="note">
-        Uncertainty and collection limitations are always shown: indicators
-        are never presented as proof, and failed stages are listed, not
-        hidden.
-      </p>
-    </>
-  );
-}
