@@ -42,6 +42,10 @@ from .emulate import emulate_range, find_decode_stub_candidates
 from .pedeep import deep_analyze
 from .report.report import export_json, render_html
 from .rdisasm import recursive_disassemble
+from .rules import (build_feature_bundle, capa_match, default_rule_dirs,
+                    load_capa_rules, parse_yara_rules, yara_match)
+from .strings import extract_strings
+from .strdec import xor_single_byte
 
 
 def _store(payload: dict[str, Any]) -> Store:
@@ -109,6 +113,46 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                               {k: v for k, v in out.items() if k != "recovered"}
                               | {"recovered_preview": out["recovered"][:20]})
             return out
+        if action == "run_rules":
+            sid = payload["sample_id"]
+            data = sample_bytes(store, sid)
+            from .core import parse_pe
+            parsed = parse_pe(data)
+            if not parsed.is_pe:
+                return {"yara": [], "capabilities": [],
+                        "note": "not a PE; rules skipped"}
+            pe_info = parsed.structure
+            pe_deep = deep_analyze(data)
+            strings_result = {"strings": [
+                {"text": es.value, "offset": es.offset}
+                for es in extract_strings(data)]}
+            recoveries = [
+                {"method": "xor_decode", "value": v}
+                for v, _key, _off in xor_single_byte(data)]
+            repo = Path(__file__).resolve().parents[2]
+            yara_paths, capa_paths = default_rule_dirs(repo)
+            extra = payload.get("extra_rule_paths", [])
+            yara_rules = []
+            for p in list(yara_paths) + [Path(e) for e in extra
+                                         if str(e).endswith(".yar")]:
+                yara_rules.extend(parse_yara_rules(p.read_text()))
+            yhits = yara_match(data, yara_rules)
+            bundle = build_feature_bundle(pe_info, pe_deep, strings_result,
+                                          recoveries, yara_matches=yhits)
+            capa_rules = load_capa_rules(
+                list(capa_paths) + [Path(e) for e in extra
+                                    if str(e).endswith((".yaml", ".yml"))])
+            chits = capa_match(bundle, capa_rules)
+            store.add_finding(sid, "rules", "yara_matches",
+                              {"matches": yhits,
+                               "rules_loaded": len(yara_rules)})
+            store.add_finding(sid, "rules", "capabilities",
+                              {"capabilities": chits,
+                               "rules_loaded": len(capa_rules)})
+            return {"yara": [{"rule": h["rule"], "tags": h["tags"]}
+                             for h in yhits],
+                    "capabilities": [{"capability": c["capability"],
+                                      "attck": c["attck"]} for c in chits]}
         if action == "correlate":
             return {"created_hypotheses": correlate_sample(
                 store, payload["sample_id"])}

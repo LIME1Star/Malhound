@@ -1,0 +1,79 @@
+# MALHOUND default capability rules (capalite).
+# Capability = what the sample can do, with the evidence that said so.
+
+name: inject into remote process
+namespace: process/inject
+description: Imports the classic remote-injection API triad.
+attck: [T1055.001]
+features:
+  and:
+    - api: kernel32.VirtualAllocEx
+    - api: kernel32.WriteProcessMemory
+    - or:
+      - api: kernel32.CreateRemoteThread
+      - api: ntdll.NtCreateThreadEx
+---
+name: resolve APIs dynamically
+namespace: linking/dynamic
+description: Loads libraries and resolves exports at runtime, common for API hiding.
+attck: [T1027.007]
+features:
+  and:
+    - api: kernel32.LoadLibraryA
+    - api: kernel32.GetProcAddress
+---
+name: decode strings with XOR
+namespace: data-manipulation/encoding/xor
+description: XOR-decoded strings were recovered from the binary.
+attck: [T1027]
+features:
+  characteristic: xor-decoded-strings
+---
+name: build strings on the stack
+namespace: data-manipulation/string/stack
+description: Stack-constructed strings recovered; used to defeat static string scans.
+attck: [T1027]
+features:
+  characteristic: stack-strings
+---
+name: unpack or decrypt code via stub loop
+namespace: anti-analysis/packing
+description: A decode-stub loop exists and micro-emulation recovered its output.
+attck: [T1027.002]
+features:
+  characteristic: emulation-recovered-strings
+---
+name: run code before the entry point
+namespace: execution/tls
+description: TLS callbacks execute before the main entry point.
+attck: [T1055]
+features:
+  characteristic: tls-callbacks
+---
+name: carry appended overlay data
+namespace: anti-analysis/overlay
+description: Extra data appended after the PE image (config, payload, or junk).
+attck: [T1027.001]
+features:
+  characteristic: overlay
+---
+name: is a .NET assembly
+namespace: runtime/dotnet
+description: Managed binary; native disassembly results do not apply to IL code.
+attck: []
+features:
+  characteristic: dotnet
+---
+name: persist via Run key
+namespace: persistence/registry
+description: References the Run/RunOnce autorun registry keys.
+attck: [T1060, T1547.001]
+features:
+  string: '(?i)CurrentVersion\\Run'
+---
+name: reference an embedded PE
+namespace: payload/embedded
+description: Contains a second embedded PE image.
+attck: [T1027.009]
+features:
+  characteristic: yara:embedded_pe
