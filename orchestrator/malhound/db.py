@@ -354,3 +354,19 @@ class Store:
         rows = self.db.execute(
             "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def reap_interrupted_jobs(self) -> int:
+        """Mark jobs still pending/running from a process that is gone.
+
+        Job workers live and die with their process; when the app closes
+        mid-job, the rows would otherwise show as live work forever. On
+        open they become 'interrupted' with an honest detail, never
+        silently deleted. Returns how many were reaped."""
+        cur = self.db.execute(
+            "UPDATE jobs SET status='interrupted', ended_at=?, "
+            "detail='the previous process exited before this job "
+            "finished; it did not run to completion and its partial "
+            "output, if any, is not marked as a result' "
+            "WHERE status IN ('pending','running')", (time.time(),))
+        self.db.commit()
+        return int(cur.rowcount)

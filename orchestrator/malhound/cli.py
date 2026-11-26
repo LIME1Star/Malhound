@@ -58,7 +58,12 @@ from .strdec import xor_single_byte
 def _store(payload: dict[str, Any]) -> Store:
     data_dir = payload.pop("data_dir", None) or os.environ.get(
         "MALHOUND_DATA", str(Path.home() / ".malhound"))
-    return Store(data_dir)
+    store = Store(data_dir)
+    # A new process means any job still marked pending/running belonged
+    # to a process that is gone; mark those rows interrupted honestly
+    # instead of letting the status board show them as live work.
+    store.reap_interrupted_jobs()
+    return store
 
 
 def _job_static(store, ctx, payload):

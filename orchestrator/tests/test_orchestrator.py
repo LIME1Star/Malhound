@@ -227,3 +227,22 @@ def test_hypotheses_and_evidence(store, pe_file):
     assert store.hypotheses_for(sid)[0]["state"] == "confirmed"
     store.add_annotation("hypothesis", hid, "verified in sandbox")
     assert store.annotations_for("hypothesis", hid)[0]["body"] == "verified in sandbox"
+
+
+def test_interrupted_jobs_are_reaped_on_open(tmp_path):
+    store = Store(tmp_path / "data")
+    jid = store.job_create("static", "sample", 1)
+    store.job_update(jid, status="running")
+    jid2 = store.job_create("dynamic", "sample", 1)
+    store.close()  # process exits with live-looking jobs
+
+    reopened = Store(tmp_path / "data")
+    n = reopened.reap_interrupted_jobs()
+    assert n == 2
+    rows = {j["id"]: j for j in reopened.jobs()}
+    assert rows[jid]["status"] == "interrupted"
+    assert rows[jid2]["status"] == "interrupted"
+    assert rows[jid]["ended_at"] is not None
+    assert "exited" in rows[jid]["detail"]
+    assert reopened.reap_interrupted_jobs() == 0  # idempotent
+    reopened.close()
