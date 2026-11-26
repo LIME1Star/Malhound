@@ -1,0 +1,310 @@
+"""SQLite persistence for investigations, samples, findings, runtime events,
+hypotheses, evidence items, annotations and jobs.
+
+One database file per MALHOUND data directory; original samples live on the
+filesystem under samples/ and are never modified after import. SQLite rows
+store metadata and indexed findings; large artifacts (structure JSON,
+disassembly listings) live under artifacts/ and are referenced by path.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, Iterable
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS investigations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    investigation_id INTEGER NOT NULL REFERENCES investigations(id) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    md5 TEXT NOT NULL,
+    sha1 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    file_name TEXT NOT NULL,
+    stored_path TEXT NOT NULL,
+    imported_at REAL NOT NULL,
+    detected_type TEXT NOT NULL DEFAULT 'unknown',
+    analysis_status TEXT NOT NULL DEFAULT 'imported',
+    UNIQUE (investigation_id, sha256)
+);
+CREATE TABLE IF NOT EXISTS findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,            -- structure | imports | strings | entropy | disasm | ...
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL,             -- JSON payload
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_findings_sample ON findings(sample_id, stage);
+CREATE TABLE IF NOT EXISTS runtime_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+    ts REAL NOT NULL,
+    process TEXT,
+    thread TEXT,
+    category TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    args TEXT NOT NULL DEFAULT '{}',   -- JSON
+    result TEXT,
+    source TEXT NOT NULL DEFAULT 'frida',
+    status TEXT NOT NULL DEFAULT 'collected'  -- collected | partial | error
+);
+CREATE INDEX IF NOT EXISTS idx_events_run ON runtime_events(run_id, ts);
+CREATE TABLE IF NOT EXISTS analysis_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+    vm_profile TEXT NOT NULL,
+    started_at REAL,
+    ended_at REAL,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | running | stopped | completed | failed | refused
+    isolation_report TEXT NOT NULL DEFAULT '{}',  -- JSON: what was verified
+    limitations TEXT NOT NULL DEFAULT '[]'        -- JSON: collection gaps
+);
+CREATE TABLE IF NOT EXISTS hypotheses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    explanation TEXT NOT NULL,
+    source TEXT NOT NULL,            -- static | dynamic | correlated
+    confidence TEXT NOT NULL,        -- low | medium | high, with basis below
+    confidence_basis TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'proposed',  -- proposed | confirmed | rejected | needs_investigation
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hypothesis_id INTEGER NOT NULL REFERENCES hypotheses(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL,         -- supporting | contradicting | missing
+    ref_type TEXT NOT NULL,          -- finding | runtime_event | import | string | section
+    ref_id INTEGER,
+    ref_detail TEXT NOT NULL DEFAULT '{}',  -- JSON snapshot of the referenced fact
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_hyp ON evidence(hypothesis_id);
+CREATE TABLE IF NOT EXISTS annotations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_type TEXT NOT NULL,       -- investigation | sample | hypothesis | evidence | address
+    target_id INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | running | completed | failed | canceled
+    progress REAL NOT NULL DEFAULT 0,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    ended_at REAL
+);
+"""
+
+
+class Store:
+    def __init__(self, data_dir: str | Path):
+        self.root = Path(data_dir)
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / "samples").mkdir(exist_ok=True)
+        (self.root / "artifacts").mkdir(exist_ok=True)
+        self.db = sqlite3.connect(self.root / "malhound.db", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+
+    def close(self) -> None:
+        self.db.close()
+
+    # ---- investigations ----
+
+    def create_investigation(self, name: str) -> int:
+        cur = self.db.execute(
+            "INSERT INTO investigations (name, created_at) VALUES (?, ?)",
+            (name, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def rename_investigation(self, inv_id: int, name: str) -> None:
+        self.db.execute("UPDATE investigations SET name=? WHERE id=?", (name, inv_id))
+        self.db.commit()
+
+    def delete_investigation(self, inv_id: int) -> None:
+        paths = [r["stored_path"] for r in self.db.execute(
+            "SELECT stored_path FROM samples WHERE investigation_id=?", (inv_id,))]
+        self.db.execute("DELETE FROM investigations WHERE id=?", (inv_id,))
+        self.db.commit()
+        for p in paths:
+            Path(p).unlink(missing_ok=True)
+
+    def list_investigations(self) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM investigations ORDER BY created_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- samples ----
+
+    def find_sample_by_hash(self, inv_id: int, sha256: str) -> dict[str, Any] | None:
+        row = self.db.execute(
+            "SELECT * FROM samples WHERE investigation_id=? AND sha256=?",
+            (inv_id, sha256)).fetchone()
+        return dict(row) if row else None
+
+    def add_sample(self, inv_id: int, *, sha256: str, md5: str, sha1: str,
+                   size: int, file_name: str, stored_path: str,
+                   detected_type: str) -> int:
+        cur = self.db.execute(
+            """INSERT INTO samples
+               (investigation_id, sha256, md5, sha1, size, file_name,
+                stored_path, imported_at, detected_type)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (inv_id, sha256, md5, sha1, size, file_name, stored_path,
+             time.time(), detected_type))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def get_sample(self, sample_id: int) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM samples WHERE id=?", (sample_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_samples(self, inv_id: int) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM samples WHERE investigation_id=? ORDER BY imported_at DESC",
+            (inv_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_sample_status(self, sample_id: int, status: str) -> None:
+        self.db.execute("UPDATE samples SET analysis_status=? WHERE id=?",
+                        (status, sample_id))
+        self.db.commit()
+
+    # ---- findings ----
+
+    def add_finding(self, sample_id: int, stage: str, kind: str,
+                    data: Any) -> int:
+        cur = self.db.execute(
+            "INSERT INTO findings (sample_id, stage, kind, data, created_at)"
+            " VALUES (?,?,?,?,?)",
+            (sample_id, stage, kind, json.dumps(data), time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def findings_for(self, sample_id: int, stage: str | None = None) -> list[dict[str, Any]]:
+        if stage:
+            rows = self.db.execute(
+                "SELECT * FROM findings WHERE sample_id=? AND stage=? ORDER BY id",
+                (sample_id, stage)).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM findings WHERE sample_id=? ORDER BY id",
+                (sample_id,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["data"] = json.loads(d["data"])
+            out.append(d)
+        return out
+
+    # ---- hypotheses / evidence / annotations ----
+
+    def add_hypothesis(self, sample_id: int, *, kind: str, explanation: str,
+                       source: str, confidence: str, confidence_basis: str) -> int:
+        cur = self.db.execute(
+            """INSERT INTO hypotheses
+               (sample_id, kind, explanation, source, confidence,
+                confidence_basis, created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (sample_id, kind, explanation, source, confidence,
+             confidence_basis, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def set_hypothesis_state(self, hyp_id: int, state: str) -> None:
+        if state not in ("proposed", "confirmed", "rejected", "needs_investigation"):
+            raise ValueError(f"bad hypothesis state: {state}")
+        self.db.execute("UPDATE hypotheses SET state=? WHERE id=?", (state, hyp_id))
+        self.db.commit()
+
+    def add_evidence(self, hyp_id: int, *, direction: str, ref_type: str,
+                     ref_id: int | None, detail: Any) -> int:
+        if direction not in ("supporting", "contradicting", "missing"):
+            raise ValueError(f"bad evidence direction: {direction}")
+        cur = self.db.execute(
+            """INSERT INTO evidence
+               (hypothesis_id, direction, ref_type, ref_id, ref_detail, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (hyp_id, direction, ref_type, ref_id,
+             json.dumps(detail), time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def hypotheses_for(self, sample_id: int) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM hypotheses WHERE sample_id=? ORDER BY id",
+            (sample_id,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            ev = self.db.execute(
+                "SELECT * FROM evidence WHERE hypothesis_id=? ORDER BY id",
+                (d["id"],)).fetchall()
+            d["evidence"] = [
+                {**dict(e), "ref_detail": json.loads(e["ref_detail"])} for e in ev]
+            out.append(d)
+        return out
+
+    def add_annotation(self, target_type: str, target_id: int, body: str) -> int:
+        cur = self.db.execute(
+            "INSERT INTO annotations (target_type, target_id, body, created_at)"
+            " VALUES (?,?,?,?)",
+            (target_type, target_id, body, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def annotations_for(self, target_type: str, target_id: int) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM annotations WHERE target_type=? AND target_id=?"
+            " ORDER BY created_at", (target_type, target_id)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- jobs ----
+
+    def job_create(self, kind: str, target_type: str, target_id: int) -> int:
+        cur = self.db.execute(
+            "INSERT INTO jobs (kind, target_type, target_id, created_at)"
+            " VALUES (?,?,?,?)", (kind, target_type, target_id, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def job_update(self, job_id: int, *, status: str | None = None,
+                   progress: float | None = None, detail: str | None = None) -> None:
+        sets, vals = [], []
+        if status is not None:
+            sets.append("status=?"); vals.append(status)
+            if status in ("completed", "failed", "canceled"):
+                sets.append("ended_at=?"); vals.append(time.time())
+        if progress is not None:
+            sets.append("progress=?"); vals.append(progress)
+        if detail is not None:
+            sets.append("detail=?"); vals.append(detail)
+        if not sets:
+            return
+        vals.append(job_id)
+        self.db.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE id=?", vals)
+        self.db.commit()
+
+    def jobs(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
