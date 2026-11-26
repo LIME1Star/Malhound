@@ -38,7 +38,9 @@ from .analysis.static_analysis import run_static_analysis
 from .correlation.engine import correlate_sample
 from .dynamic.run import DynamicRunner
 from .dynamic.vm import VMProfile
+from .pedeep import deep_analyze
 from .report.report import export_json, render_html
+from .rdisasm import recursive_disassemble
 
 
 def _store(payload: dict[str, Any]) -> Store:
@@ -77,6 +79,24 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             return {"functions": len(out["functions"]),
                     "basic_blocks": len(out["basic_blocks"]),
                     "limitations": out["limitations"]}
+        if action == "run_recursive_disasm":
+            sid = payload["sample_id"]
+            out = recursive_disassemble(sample_bytes(store, sid))
+            blocks = out.pop("blocks")
+            edges = out.pop("edges")
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            art.write_text(json.dumps({"blocks": blocks, "edges": edges}))
+            store.add_finding(sid, "disasm", "cfg_summary",
+                              {**out, "artifact": art.name})
+            return {"functions": len(out["functions"]),
+                    "blocks": len(blocks), "edges": len(edges),
+                    "coverage": out["coverage"],
+                    "jump_tables": len(out["jump_tables"])}
+        if action == "run_deep_pe":
+            sid = payload["sample_id"]
+            out = deep_analyze(sample_bytes(store, sid))
+            store.add_finding(sid, "structure", "pe_deep", out)
+            return out
         if action == "correlate":
             return {"created_hypotheses": correlate_sample(
                 store, payload["sample_id"])}

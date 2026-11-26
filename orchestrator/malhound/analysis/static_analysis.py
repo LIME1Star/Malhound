@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..core import parse_pe
 from ..db import Store
 from ..jobs import JobContext
+from ..pedeep import deep_analyze
 from ..samples import sample_bytes
 from ..strings import extract_strings
 
@@ -80,6 +81,13 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
         "sections": ent.get("sections", []),
         "explanation": ent.get("explanation"),
     })
+
+    # Stage 5: deep PE profile (overlay, Rich, imphash, cert, TLS, .NET,
+    # debug dir, resources).
+    ctx.progress(0.93, "deep PE profile")
+    deep = deep_analyze(data)
+    deep.pop("parse_status", None)
+    store.add_finding(sample_id, "structure", "pe_deep", deep)
 
     store.set_sample_status(sample_id, "static_complete")
     ctx.progress(1.0, "static analysis complete")
