@@ -255,6 +255,9 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                 })
             return {"investigation": inv, "samples": out_samples,
                     "jobs": store.jobs(20)}
+        if action == "list_annotations":
+            return store.annotations_for(payload["target_type"],
+                                         int(payload["target_id"]))
         if action == "verify_vm":
             profile = VMProfile(
                 name=payload.get("vm_name", ""),

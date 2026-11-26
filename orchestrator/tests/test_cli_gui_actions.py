@@ -127,3 +127,20 @@ def test_investigation_overview(data_env):
 def test_investigation_overview_unknown_investigation(data_env):
     out = cli.dispatch("investigation_overview", {"investigation_id": 4242})
     assert "error" in out
+
+
+def test_list_annotations(data_env):
+    inv = cli.dispatch("create_investigation", {"name": "ann"})
+    inv = inv["id"] if isinstance(inv, dict) else inv
+    pe = make_min_pe(data_env / "a.exe")
+    sid = cli.dispatch("import_sample",
+                       {"investigation_id": inv, "path": str(pe)})["sample_id"]
+    cli.dispatch("add_annotation",
+                 {"target_type": "sample", "target_id": sid,
+                  "body": "packed .rsrc, watch for self-extraction"})
+    out = cli.dispatch("list_annotations",
+                       {"target_type": "sample", "target_id": sid})
+    assert len(out) == 1
+    assert "self-extraction" in out[0]["body"]
+    assert cli.dispatch("list_annotations",
+                        {"target_type": "finding", "target_id": 1}) == []
