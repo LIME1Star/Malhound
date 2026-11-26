@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from ..core import parse_pe
 from ..db import Store
-from ..iocs import extract_iocs
+from ..iocs import exclude_filenames, extract_iocs
 from ..jobs import JobContext
 from ..pedeep import deep_analyze
 from ..samples import sample_bytes
@@ -80,12 +80,23 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
     # like an indicator is not evidence it was used at runtime.
     from ..memanalysis import _IOC_CATEGORIES
     raw_iocs = extract_iocs([s.value for s in strings])
+    # Import module names (kernel32.dll etc.) sit in the string table of
+    # nearly every PE; reporting them as filename indicators is noise.
+    # They are still visible as imports and in the string table itself.
+    exclude_filenames(raw_iocs, {
+        str(d.get("dll", ""))
+        for d in (result.structure.get("imports", [])
+                  + result.structure.get("delay_imports", []))
+        if d.get("dll")
+    })
     store.add_finding(sample_id, "iocs", "static_iocs",
                       {"iocs": {cat: raw_iocs.get(cat, [])
                                 for cat in _IOC_CATEGORIES},
                        "note": "extracted from static strings; a string "
                                "that looks like an indicator is not "
-                               "evidence it was used at runtime"})
+                               "evidence it was used at runtime; import "
+                               "module names are excluded from filename "
+                               "candidates"})
     ctx.check_canceled()
 
     # Stage 4: entropy summary.

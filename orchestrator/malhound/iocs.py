@@ -89,6 +89,19 @@ def extract_iocs(strings: list[str]) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in sorted(found.items())}
 
 
+def exclude_filenames(iocs: dict[str, list[str]],
+                      excluded: set[str]) -> dict[str, list[str]]:
+    """Drop filename candidates whose lowercase form is in `excluded`.
+
+    Used to keep import module names (kernel32.dll etc.) out of the
+    filename category: they are import metadata, not dropped-file
+    indicators, and stay visible as imports and strings."""
+    lowered = {e.lower() for e in excluded}
+    iocs["filenames"] = [f for f in iocs.get("filenames", [])
+                         if f.lower() not in lowered]
+    return iocs
+
+
 def merge_iocs(
     per_file: dict[str, dict[str, list[str]]],
 ) -> dict[str, list[dict]]:

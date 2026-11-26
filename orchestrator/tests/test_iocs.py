@@ -1,4 +1,4 @@
-from malhound.iocs import extract_iocs, merge_iocs
+from malhound.iocs import exclude_filenames, extract_iocs, merge_iocs
 
 WANNACRY_BTC = "115p7UMMngoj1pMvkpHijcRdfJNXj6LrLn"
 
@@ -62,3 +62,12 @@ def test_merge_keeps_sources():
 def test_example_domains_dropped():
     out = extract_iocs(["see example.com for details"])
     assert "domains" not in out
+
+
+def test_exclude_filenames_drops_import_names_case_insensitive():
+    iocs = extract_iocs(["kernel32.dll", "drops update-agent.exe",
+                         "KERNEL32.dll again"])
+    kept = exclude_filenames(iocs, {"KERNEL32.dll"})
+    assert "kernel32.dll" not in kept["filenames"]
+    assert "KERNEL32.dll" not in kept["filenames"]
+    assert "update-agent.exe" in kept["filenames"]
