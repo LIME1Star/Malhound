@@ -1,0 +1,47 @@
+// Typed bridge to the orchestrator through the Tauri command layer.
+// The GUI carries no analysis logic; every call is JSON in / JSON out.
+import { invoke } from "@tauri-apps/api/core";
+
+interface BridgeResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+export async function call<T>(action: string, payload: object): Promise<T> {
+  const res = await invoke<BridgeResult>("orchestrator_call", {
+    action,
+    payload: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(res.stderr || `call ${action} failed`);
+  return JSON.parse(res.stdout) as T;
+}
+
+export const api = {
+  createInvestigation: (name: string) =>
+    call<{ id: number }>("create_investigation", { name }),
+  listInvestigations: () => call<any[]>("list_investigations", {}),
+  importSample: (investigation_id: number, path: string) =>
+    call<{ sample_id: number }>("import_sample", { investigation_id, path }),
+  runStatic: (sample_id: number) =>
+    call<any>("run_static_analysis", { sample_id }),
+  runDisasm: (sample_id: number) =>
+    call<any>("run_disassembly", { sample_id }),
+  correlate: (sample_id: number) =>
+    call<{ created_hypotheses: number[] }>("correlate", { sample_id }),
+  hypotheses: (sample_id: number) =>
+    call<any[]>("get_hypotheses", { sample_id }),
+  setHypothesisState: (hypothesis_id: number, state: string) =>
+    call("set_hypothesis_state", { hypothesis_id, state }),
+  addAnnotation: (target_type: string, target_id: number, body: string) =>
+    call("add_annotation", { target_type, target_id, body }),
+  requestDynamicRun: (sample_id: number, vm_name: string) =>
+    call<any>("request_dynamic_run", { sample_id, vm_name }),
+  stopDynamicRun: (run_id: number) =>
+    call("stop_dynamic_run", { run_id }),
+  timeline: (run_id: number, filters: object = {}) =>
+    call<any[]>("timeline", { run_id, ...filters }),
+  exportReport: (investigation_id: number, dest: string, format: string) =>
+    call("export_report", { investigation_id, dest, format }),
+  jobs: () => call<any[]>("list_jobs", {}),
+};

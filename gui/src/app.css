@@ -1,0 +1,61 @@
+:root {
+  --bg: #0b0f14;
+  --panel: #121820;
+  --line: #232d38;
+  --text: #c9d4de;
+  --bright: #e8eef4;
+  --accent: #b8c4d0;
+  --brand: #7d8ea3;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --bad: #f85149;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+}
+.shell { display: grid; grid-template-columns: 240px 1fr; height: 100vh; }
+.sidebar {
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  padding: 1rem;
+  overflow-y: auto;
+}
+.logo { color: var(--bright); letter-spacing: .2em; font-weight: 700;
+  margin-bottom: .2rem; }
+.tagline { font-size: .7rem; color: var(--brand); margin-bottom: 1.5rem; }
+.nav button {
+  display: block; width: 100%; text-align: left; background: none;
+  border: none; color: var(--text); padding: .45rem .6rem;
+  border-radius: 6px; cursor: pointer; font: inherit; font-size: .82rem;
+}
+.nav button.active { background: #1c2632; color: var(--bright); }
+.nav button:hover { background: #1a2330; }
+.main { padding: 1.25rem 1.5rem; overflow-y: auto; }
+h1 { font-size: 1.1rem; color: var(--bright); }
+.card {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 1rem; margin: .75rem 0;
+}
+table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+td, th { border-bottom: 1px solid var(--line); padding: .35rem .5rem;
+  text-align: left; }
+.mono { color: #79c0ff; }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+.ok { color: var(--ok); }
+button.act {
+  background: #1c2632; border: 1px solid var(--line); color: var(--bright);
+  padding: .4rem .8rem; border-radius: 6px; cursor: pointer; font: inherit;
+}
+button.act:hover { border-color: var(--brand); }
+input, select {
+  background: #0d1319; border: 1px solid var(--line); color: var(--text);
+  padding: .4rem .6rem; border-radius: 6px; font: inherit;
+}
+.empty { color: var(--brand); padding: 2rem; text-align: center;
+  border: 1px dashed var(--line); border-radius: 8px; }
+.note { font-size: .75rem; color: var(--brand); }
