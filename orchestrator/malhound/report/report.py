@@ -42,22 +42,70 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                 "dynamic analysis: never run; no runtime evidence exists")
         hypotheses = store.hypotheses_for(s["id"])
         annotations = store.annotations_for("sample", s["id"])
+        iocs: dict[str, list[str]] = {}
+        iocs_note = None
+        yara: list[str] = []
+        for f in findings:
+            if f["kind"] in ("static_iocs", "runtime_iocs"):
+                for cat, values in f["data"].get("iocs", {}).items():
+                    cur = iocs.setdefault(cat, [])
+                    for v in values:
+                        if v not in cur:
+                            cur.append(v)
+                iocs_note = f["data"].get("note", iocs_note)
+            elif f["kind"] in ("yara_matches", "dump_yara_matches"):
+                for m in f["data"].get("matches", []):
+                    if m["rule"] not in yara:
+                        yara.append(m["rule"])
         samples.append({
             "identity": {k: s[k] for k in
                          ("sha256", "md5", "sha1", "size", "file_name",
                           "detected_type", "imported_at", "analysis_status")},
             "static_findings": findings,
+            # consolidated section lists only categories with values;
+            # the raw findings keep every category, empty ones included
+            "iocs": {k: sorted(v) for k, v in sorted(iocs.items()) if v},
+            "iocs_note": iocs_note,
+            "yara_rules": sorted(yara),
             "runtime_runs": [dict(r) for r in runs],
             "hypotheses": hypotheses,
             "analyst_annotations": annotations,
             "failed_or_unavailable_stages": failed_or_missing,
         })
+    timeline: list[dict[str, Any]] = []
+    for sm in samples:
+        ident = sm["identity"]
+        timeline.append({
+            "ts": ident["imported_at"], "kind": "sample_imported",
+            "detail": f"{ident['file_name']} imported "
+                      f"(sha256 {ident['sha256'][:16]}...)"})
+        for f in sm["static_findings"]:
+            timeline.append({
+                "ts": f["created_at"], "kind": "finding",
+                "detail": f"{ident['file_name']}: {f['stage']}/{f['kind']}"})
+        for r in sm["runtime_runs"]:
+            if r.get("started_at"):
+                timeline.append({
+                    "ts": r["started_at"], "kind": "run_started",
+                    "detail": f"{ident['file_name']}: run {r['id']} on "
+                              f"{r['vm_profile']}"})
+            if r.get("ended_at"):
+                timeline.append({
+                    "ts": r["ended_at"], "kind": "run_ended",
+                    "detail": f"{ident['file_name']}: run {r['id']} "
+                              f"-> {r['status']}"})
+        for a in sm["analyst_annotations"]:
+            timeline.append({
+                "ts": a["created_at"], "kind": "analyst_annotation",
+                "detail": f"{ident['file_name']}: {a['body'][:80]}"})
+    timeline.sort(key=lambda e: (e["ts"] is None, e["ts"] or 0))
     return {
         "tool": "MALHOUND",
         "report_kind": "investigation",
         "generated_at": time.time(),
         "investigation": inv,
         "samples": samples,
+        "timeline": timeline,
         "provenance_note": (
             "Sections marked as findings, events and hypotheses are "
             "tool-generated observations and inferences. Sections marked "
@@ -121,6 +169,22 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                 p.append(f"<li class='warn'>{_esc(m)}</li>")
             p.append("</ul>")
 
+        if s["iocs"]:
+            p.append("<h3>Indicators of compromise (tool-generated)</h3>")
+            if s.get("iocs_note"):
+                p.append(f"<p class='warn'>{_esc(s['iocs_note'])}</p>")
+            p.append("<table><tr><th>Category</th><th>Values</th></tr>")
+            for cat, values in s["iocs"].items():
+                p.append(f"<tr><td>{_esc(cat)}</td><td><code>"
+                         + "<br>".join(_esc(v) for v in values)
+                         + "</code></td></tr>")
+            p.append("</table>")
+        if s["yara_rules"]:
+            p.append("<h3>YARA rule matches (tool-generated)</h3><ul>")
+            for rule in s["yara_rules"]:
+                p.append(f"<li><code>{_esc(rule)}</code></li>")
+            p.append("</ul>")
+
         p.append("<h3>Static findings (tool-generated)</h3>")
         for f in s["static_findings"]:
             if f["kind"] == "pe_structure":
@@ -180,6 +244,16 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                 p.append(f"<li class='analyst'>{_esc(a['body'])}</li>")
             p.append("</ul>")
         p.append("</div>")
+    if data["timeline"]:
+        p.append("<div class='card'><h2>Timeline</h2><table>"
+                 "<tr><th>Time</th><th>Kind</th><th>Event</th></tr>")
+        for e in data["timeline"]:
+            ts = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["ts"]))
+                  if e["ts"] else "unknown")
+            cls = " class='analyst'" if e["kind"] == "analyst_annotation" else ""
+            p.append(f"<tr{cls}><td>{_esc(ts)}</td><td>{_esc(e['kind'])}</td>"
+                     f"<td>{_esc(e['detail'])}</td></tr>")
+        p.append("</table></div>")
     p.append("</body></html>")
     with open(dest, "w") as f:
         f.write("\n".join(p))

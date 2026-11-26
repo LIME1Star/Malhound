@@ -456,3 +456,35 @@ def test_stop_run_runtime_iocs_recorded_even_without_profile(store, tmp_path):
            if f["kind"] == "runtime_iocs"]
     assert len(fnd) == 1
     assert "http://badsrv.example/" in fnd[0]["data"]["iocs"]["urls"]
+
+
+def test_report_has_ioc_yara_timeline_sections(tmp_path):
+    import time
+    from malhound.db import Store
+    from malhound.report.report import build_report_data, render_html
+    from malhound.samples import import_sample
+    from tests.test_orchestrator import make_min_pe
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("rep")
+    sid = import_sample(store, inv, make_min_pe(tmp_path / "a.exe"))
+    store.add_finding(sid, "iocs", "static_iocs", {
+        "iocs": {"urls": ["http://bad.example/x"], "ipv4": []},
+        "note": "extracted from static strings"})
+    store.add_finding(sid, "rules", "yara_matches", {
+        "matches": [{"rule": "generic_mutex", "tags": []}]})
+    data = build_report_data(store, inv)
+    sm = data["samples"][0]
+    assert sm["iocs"] == {"urls": ["http://bad.example/x"]}  # empties dropped
+    assert sm["yara_rules"] == ["generic_mutex"]
+    kinds = [e["kind"] for e in data["timeline"]]
+    assert "sample_imported" in kinds and kinds.count("finding") == 2
+    assert data["timeline"] == sorted(
+        data["timeline"], key=lambda e: (e["ts"] is None, e["ts"] or 0))
+    dest = str(tmp_path / "r.html")
+    render_html(store, inv, dest)
+    html = open(dest).read()
+    assert "Indicators of compromise" in html
+    assert "http://bad.example/x" in html
+    assert "generic_mutex" in html
+    assert "<h2>Timeline</h2>" in html
+    store.close()
