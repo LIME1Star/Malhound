@@ -1,22 +1,34 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
+import { AnalysisActions } from "../ui";
+import { Icon } from "../icons";
 
-// Investigation Home: a real overview of the current investigation -
-// samples and their state, what analysis has produced, what is missing,
-// recent orchestrator activity, and analyst annotations. Everything comes
-// from the investigation_overview action; gaps are shown, never hidden.
+// Investigation Home: orientation, not a dashboard. A per-sample pipeline
+// status board (which stages actually produced results, which failed,
+// which never ran), the evidence gaps the orchestrator itself reports,
+// and the hypothesis review queue. Every number and chip is derived from
+// the investigation_overview action and the jobs table - nothing padded.
+
+// Stage order mirrors report._STAGE_ORDER in the orchestrator.
+const STAGES = [
+  "structure",
+  "imports",
+  "exports",
+  "strings",
+  "entropy",
+  "disasm",
+  "dynamic",
+  "correlation",
+];
 
 interface OverviewSample {
   identity: {
     id: number;
     sha256: string;
-    md5: string;
-    sha1: string;
-    size: number;
     file_name: string;
+    size: number;
     detected_type: string;
-    imported_at: number;
     analysis_status: string;
   };
   finding_counts: Record<string, number>;
@@ -26,10 +38,20 @@ interface OverviewSample {
   gaps: string[];
 }
 
+interface Job {
+  id: number;
+  kind: string;
+  target_type: string;
+  target_id: number;
+  status: string;
+  detail: string;
+  created_at: number;
+}
+
 interface Overview {
   investigation: any;
   samples: OverviewSample[];
-  jobs: any[];
+  jobs: Job[];
 }
 
 function fmtSize(n: number): string {
@@ -38,298 +60,300 @@ function fmtSize(n: number): string {
   return `${n} B`;
 }
 
+function timeAgo(ts: number): string {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
 export function InvestigationHome({
   invId,
+  sample,
   onSample,
   onOpen,
 }: {
   invId: number | null;
+  sample: Sample | null;
   onSample: (s: Sample | null) => void;
   onOpen: (ws: string) => void;
 }) {
-  const [investigations, setInvestigations] = useState<any[]>([]);
   const [ov, setOv] = useState<Overview | null>(null);
-  const [name, setName] = useState("");
-  const [error, setError] = useState("");
+  const [hypo, setHypo] = useState<any[]>([]);
+  const [importPath, setImportPath] = useState("");
+  const [importing, setImporting] = useState(false);
 
-  const loadInvestigations = useCallback(
-    () => api.listInvestigations().then(setInvestigations).catch(() => {}),
-    []
-  );
-  useEffect(() => {
-    loadInvestigations();
-  }, [loadInvestigations]);
+  const load = useCallback(() => {
+    if (!invId) return;
+    api.investigationOverview(invId).then(setOv).catch(() => {});
+  }, [invId]);
+  useEffect(load, [load]);
 
+  // Hypothesis review queue for the selected sample (proposed only).
   useEffect(() => {
-    if (invId === null) {
-      setOv(null);
+    if (!sample) {
+      setHypo([]);
       return;
     }
     api
-      .investigationOverview(invId)
-      .then(setOv)
-      .catch((e) => setError(String(e)));
-  }, [invId]);
+      .hypotheses(sample.id)
+      .then((hs: any[]) =>
+        setHypo(hs.filter((h) => h.status === "proposed"))
+      )
+      .catch(() => setHypo([]));
+  }, [sample?.id]);
 
-  if (investigations.length === 0)
-    return (
-      <>
-        <div className="card">
-          <h3>New investigation</h3>
-          <div className="row">
-            <input
-              placeholder="investigation name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <button
-              className="act primary"
-              onClick={() =>
-                name && api.createInvestigation(name).then(loadInvestigations)
-              }
-            >
-              Create
-            </button>
-          </div>
-        </div>
-        <div className="empty">
-          No investigations yet.
-          <span className="empty-hint">
-            Create one, then import a PE sample from the header. Importing
-            never executes the sample.
-          </span>
-        </div>
-      </>
-    );
+  const failedBySample = useMemo(() => {
+    const m = new Map<number, Job[]>();
+    for (const j of ov?.jobs ?? []) {
+      if (j.status !== "failed" || j.target_type !== "sample") continue;
+      const arr = m.get(j.target_id) ?? [];
+      arr.push(j);
+      m.set(j.target_id, arr);
+    }
+    return m;
+  }, [ov]);
 
-  if (!ov) return <div className="empty">Loading overview…</div>;
-  if (ov.investigation?.error || (ov as any).error)
-    return <div className="empty">Investigation not found.</div>;
-
-  const inv = ov.investigation;
-  const totalFindings = ov.samples.reduce(
-    (n, s) => n + Object.values(s.finding_counts).reduce((a, b) => a + b, 0),
-    0
-  );
-  const gapCount = ov.samples.reduce((n, s) => n + s.gaps.length, 0);
-
-  const openSample = (s: OverviewSample, ws: string) => {
+  const pick = (os: OverviewSample) =>
     onSample({
-      id: s.identity.id,
-      investigation_id: invId!,
-      sha256: s.identity.sha256,
-      file_name: s.identity.file_name,
-      size: s.identity.size,
-      analysis_status: s.identity.analysis_status,
+      id: os.identity.id,
+      investigation_id: invId ?? 0,
+      sha256: os.identity.sha256,
+      file_name: os.identity.file_name,
+      size: os.identity.size,
+      analysis_status: os.identity.analysis_status,
     });
-    onOpen(ws);
-  };
+
+  const attention = (ov?.samples ?? []).filter(
+    (s) => s.gaps.length > 0 || (failedBySample.get(s.identity.id) ?? []).length > 0
+  );
 
   return (
     <>
-      {error && <div className="banner warn">{error}</div>}
-
-      <div className="ovstats">
-        <div className="ovstat">
-          <div className="ovstat-num">{ov.samples.length}</div>
-          <div className="ovstat-lbl">samples</div>
-        </div>
-        <div className="ovstat">
-          <div className="ovstat-num">{totalFindings}</div>
-          <div className="ovstat-lbl">findings</div>
-        </div>
-        <div className="ovstat">
-          <div className="ovstat-num">
-            {ov.samples.reduce((n, s) => n + s.hypothesis_count, 0)}
-          </div>
-          <div className="ovstat-lbl">hypotheses</div>
-        </div>
-        <div className="ovstat">
-          <div className="ovstat-num">{ov.samples.reduce((n, s) => n + s.run_count, 0)}</div>
-          <div className="ovstat-lbl">runtime runs</div>
-        </div>
-        <div className={`ovstat ${gapCount ? "attn" : ""}`}>
-          <div className="ovstat-num">{gapCount}</div>
-          <div className="ovstat-lbl">open gaps</div>
-        </div>
-      </div>
-
-      <div className="card">
-        <h3>
-          {inv.name}{" "}
-          <span className={`chip ${inv.status === "open" ? "info" : ""}`}>
-            {inv.status}
-          </span>
-        </h3>
-        <div className="note">
-          Created {new Date(inv.created_at * 1000).toLocaleString()}
-          {" · "}
-          {investigations.length} investigation
-          {investigations.length === 1 ? "" : "s"} in this workspace
-        </div>
-      </div>
-
-      <div className="seclabel">Samples</div>
-      {ov.samples.length === 0 ? (
-        <div className="empty">
-          No samples imported.
-          <span className="empty-hint">
-            Use the import field in the header. Importing never executes the
-            sample.
-          </span>
-        </div>
-      ) : (
-        <div className="card" style={{ padding: 0 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>sample</th>
-                <th>type</th>
-                <th>size</th>
-                <th>sha-256</th>
-                <th>status</th>
-                <th>findings</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {ov.samples.map((s) => (
-                <tr key={s.identity.id}>
-                  <td>{s.identity.file_name}</td>
-                  <td className="mono">{s.identity.detected_type}</td>
-                  <td>{fmtSize(s.identity.size)}</td>
-                  <td className="mono" title={s.identity.sha256}>
-                    {s.identity.sha256.slice(0, 16)}…
-                  </td>
-                  <td>
-                    <span
-                      className={`chip ${
-                        s.identity.analysis_status === "static_complete"
-                          ? "ok"
-                          : "warn"
-                      }`}
-                    >
-                      {s.identity.analysis_status}
-                    </span>
-                  </td>
-                  <td>
-                    {Object.values(s.finding_counts).reduce((a, b) => a + b, 0)}
-                  </td>
-                  <td style={{ whiteSpace: "nowrap" }}>
-                    <button
-                      className="act"
-                      onClick={() => openSample(s, "Binary Explorer")}
-                    >
-                      Explore
-                    </button>{" "}
-                    <button
-                      className="act"
-                      onClick={() => openSample(s, "Disassembly")}
-                    >
-                      Disassemble
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {ov.samples.some((s) => s.gaps.length > 0) && (
-        <>
-          <div className="seclabel">Needs attention</div>
-          <div className="card">
-            {ov.samples
-              .filter((s) => s.gaps.length > 0)
-              .map((s) => (
-                <div key={s.identity.id} style={{ marginBottom: 10 }}>
-                  <div className="note" style={{ marginBottom: 4 }}>
-                    <b style={{ color: "var(--text)" }}>
-                      {s.identity.file_name}
-                    </b>
-                  </div>
-                  {s.gaps.map((g, i) => (
-                    <div key={i} className="warn" style={{ fontSize: 12.5, padding: "1px 0" }}>
-                      · {g}
-                    </div>
-                  ))}
-                </div>
-              ))}
-            <div className="note">
-              Gaps are stages that produced no results. They are shown so an
-              unfinished analysis is never mistaken for a clean one.
+      <AnalysisActions
+        sample={sample}
+        onRan={load}
+        extra={
+          <>
+            <input
+              className="import-path"
+              placeholder="path to sample on this machine…"
+              value={importPath}
+              onChange={(e) => setImportPath(e.target.value)}
+            />
+            <button
+              className="tb-btn"
+              disabled={!invId || !importPath.trim() || importing}
+              title="Import the file as a sample. Importing copies bytes; it never executes them."
+              onClick={() => {
+                if (!invId || !importPath.trim()) return;
+                setImporting(true);
+                api
+                  .importSample(invId, importPath.trim())
+                  .then(() => {
+                    setImportPath("");
+                    load();
+                  })
+                  .catch(() => {})
+                  .finally(() => setImporting(false));
+              }}
+            >
+              {importing ? "Importing…" : "Import sample"}
+            </button>
+            <span className="tb-sep" />
+          </>
+        }
+      />
+      <div className="ws-body">
+        <div className="home-grid">
+          <div className="home-main">
+            <div className="col-h">
+              <Icon name="binary" size={13} /> sample status board
+              {ov?.investigation && (
+                <span className="muted" style={{ fontWeight: 400 }}>
+                  {ov.investigation.name}
+                </span>
+              )}
             </div>
-          </div>
-        </>
-      )}
-
-      <div className="seclabel">Recent analysis activity</div>
-      <div className="card" style={{ padding: 0 }}>
-        {ov.jobs.length === 0 ? (
-          <div className="empty" style={{ border: 0, margin: 0 }}>
-            No analysis jobs recorded yet.
-          </div>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>job</th>
-                <th>target</th>
-                <th>status</th>
-                <th>updated</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ov.jobs.slice(0, 12).map((j) => (
-                <tr key={j.id}>
-                  <td>{j.kind}</td>
-                  <td className="mono">
-                    {j.target_type} #{j.target_id}
-                  </td>
-                  <td>
-                    <span
-                      className={`chip ${
-                        j.status === "done"
-                          ? "ok"
-                          : j.status === "failed"
-                          ? "bad"
-                          : "warn"
-                      }`}
-                    >
-                      {j.status}
+            {(ov?.samples ?? []).map((s) => {
+              const idn = s.identity;
+              const failed = failedBySample.get(idn.id) ?? [];
+              const totalFindings = Object.values(s.finding_counts).reduce(
+                (a, b) => a + b,
+                0
+              );
+              return (
+                <div
+                  key={idn.id}
+                  className={
+                    "board-row" + (sample?.id === idn.id ? " on" : "")
+                  }
+                  onClick={() => pick(s)}
+                >
+                  <div className="board-head">
+                    <span className="board-name mono">{idn.file_name}</span>
+                    <span className="muted">{idn.detected_type}</span>
+                    <span className="muted">{fmtSize(idn.size)}</span>
+                    <span className={"status-chip st-" + idn.analysis_status}>
+                      {idn.analysis_status}
                     </span>
-                  </td>
-                  <td className="note">
-                    {j.updated_at
-                      ? new Date(j.updated_at * 1000).toLocaleString()
-                      : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {ov.samples.some((s) => s.annotations.length > 0) && (
-        <>
-          <div className="seclabel">Analyst annotations</div>
-          <div className="card">
-            {ov.samples.flatMap((s) =>
-              s.annotations.map((a: any) => (
-                <div key={a.id} className="caprow">
-                  <div className="note">
-                    {s.identity.file_name} ·{" "}
-                    {new Date(a.created_at * 1000).toLocaleString()}
+                    <span className="sp" />
+                    <span className="muted">{totalFindings} findings</span>
+                    <span className="muted">
+                      {s.hypothesis_count} hypotheses
+                    </span>
+                    <span className="muted">{s.run_count} runs</span>
                   </div>
-                  <div>{a.body}</div>
+                  <div className="stage-chips">
+                    {STAGES.map((st) => {
+                      const done =
+                        st === "dynamic"
+                          ? s.run_count > 0
+                          : (s.finding_counts[st] ?? 0) > 0;
+                      const isFail = failed.some(
+                        (j) =>
+                          j.kind.includes(st) ||
+                          (st === "disasm" && j.kind.includes("disasm")) ||
+                          (st === "correlation" && j.kind.includes("correlat"))
+                      );
+                      return (
+                        <span
+                          key={st}
+                          className={
+                            "stage " +
+                            (isFail ? "st-fail" : done ? "st-done" : "st-none")
+                          }
+                          title={
+                            isFail
+                              ? "a job for this stage failed"
+                              : done
+                              ? "results recorded"
+                              : "no results"
+                          }
+                        >
+                          {st}
+                        </span>
+                      );
+                    })}
+                    <span
+                      className={
+                        "stage " +
+                        (s.annotations.length > 0 ? "st-done" : "st-none")
+                      }
+                      title={`${s.annotations.length} annotations`}
+                    >
+                      annotate
+                    </span>
+                  </div>
+                  {failed.length > 0 && (
+                    <div className="board-fail">
+                      failed:{" "}
+                      {failed
+                        .map((j) => j.kind)
+                        .filter((v, i, a) => a.indexOf(v) === i)
+                        .join(", ")}
+                    </div>
+                  )}
+                  {sample?.id === idn.id && s.gaps.length > 0 && (
+                    <div className="board-gaps">
+                      {s.gaps.map((g, i) => (
+                        <div key={i} className="gap-row">
+                          {g}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))
+              );
+            })}
+            {(ov?.samples ?? []).length === 0 && (
+              <div className="empty-note">
+                No samples in this investigation yet. Import one to begin.
+              </div>
+            )}
+
+            <div className="col-h" style={{ marginTop: 20 }}>
+              <Icon name="search" size={13} /> needs attention
+            </div>
+            {attention.length === 0 && (
+              <div className="empty-note">
+                No open gaps or failed jobs across samples.
+              </div>
+            )}
+            {attention.map((s) => (
+              <div
+                key={s.identity.id}
+                className="ledger-row clickable"
+                onClick={() => pick(s)}
+              >
+                <span className="mono">{s.identity.file_name}</span>
+                <span className="warn">{s.gaps.length} gaps</span>
+                {(failedBySample.get(s.identity.id) ?? []).length > 0 && (
+                  <span className="bad">
+                    {(failedBySample.get(s.identity.id) ?? []).length} failed
+                    jobs
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="home-side">
+            <div className="col-h">
+              <Icon name="behavior" size={13} /> hypothesis review
+            </div>
+            {!sample && (
+              <div className="empty-note">
+                Select a sample to review its proposed hypotheses.
+              </div>
+            )}
+            {sample && hypo.length === 0 && (
+              <div className="empty-note">
+                No hypotheses awaiting review for {sample.file_name}.
+              </div>
+            )}
+            {hypo.map((h) => (
+              <div
+                key={h.id}
+                className="hypo-row clickable"
+                onClick={() => onOpen("Behavioral Analysis")}
+              >
+                <span className={"sev sev-" + h.severity}>{h.severity}</span>
+                <span className="hypo-title">{h.title}</span>
+              </div>
+            ))}
+
+            <div className="col-h" style={{ marginTop: 20 }}>
+              <Icon name="refresh" size={13} /> recent jobs
+            </div>
+            {(ov?.jobs ?? []).slice(0, 10).map((j) => (
+              <div key={j.id} className="ledger-row">
+                <span className="mono" style={{ flex: 1 }}>
+                  {j.kind}
+                </span>
+                <span
+                  className={
+                    j.status === "failed"
+                      ? "bad"
+                      : j.status === "completed"
+                      ? "ok"
+                      : "muted"
+                  }
+                >
+                  {j.status}
+                </span>
+                <span className="muted">{timeAgo(j.created_at)}</span>
+              </div>
+            ))}
+            {(ov?.jobs ?? []).length === 0 && (
+              <div className="empty-note">No jobs recorded yet.</div>
             )}
           </div>
-        </>
-      )}
+        </div>
+      </div>
     </>
   );
 }
+
+export default InvestigationHome;

@@ -18,16 +18,19 @@ export function AnalysisActions({
   sample,
   only,
   onRan,
+  extra,
 }: {
   sample: Sample | null;
   only?: string[]; // action keys to show; default all
   onRan?: () => void;
+  extra?: React.ReactNode; // workspace-owned controls rendered first
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const shown = ACTIONS.filter(([k]) => !only || only.includes(k));
   return (
     <div className="ws-toolbar">
+      {extra}
       {shown.map(([key, label, fn]) => (
         <button
           key={key}
