@@ -1,0 +1,107 @@
+"""IOC extraction from extracted strings.
+
+Pure regex/charset matching over string values; every IOC keeps the name of
+the file it was seen in (attribution is done by the caller via extract_iocs
+per file, then merged with merge_iocs). Matching is intentionally strict -
+a candidate that fails validation (bad IP octet, unknown TLD) is dropped,
+never reported as a weaker kind of hit. Nothing here executes anything.
+"""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+
+# TLD allowlist for domain candidates. Strings like "kernel32.dll" or
+# "msvcrt.exe" must NOT become domains, so only known-bad-reputation-relevant
+# and common generic/cc TLDs count.
+_TLDS = (
+    "com|net|org|info|biz|onion|ru|cn|su|io|co|cc|me|tv|ws|tk|ml|ga|cf|gq|"
+    "top|xyz|site|online|win|bid|club|stream|download|link|click|webcam|"
+    "date|faith|loan|men|party|racing|review|science|trade|accountant|"
+    "uk|de|fr|jp|kr|br|in|ir|vn|ua|pl|it|es|nl|se|no|fi|ch|at|be|cz|sk|"
+    "pro|name|mobi|asia|cat|tel|xxx|app|dev|cloud|live|news|store|tech"
+)
+_RE_TLD = re.compile(r"^(?:" + _TLDS + r")$", re.IGNORECASE)
+_RE_URL = re.compile(r"https?://[^\s\"'<>\)\]]+", re.IGNORECASE)
+_RE_ONION = re.compile(r"\b[a-z2-7]{16}(?:[a-z2-7]{40})?\.onion\b")
+_RE_IPV4 = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
+_RE_BTC = re.compile(r"\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b")
+_RE_EMAIL = re.compile(
+    r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
+_RE_DOMAIN = re.compile(
+    r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+"
+    r"([a-zA-Z]{2,20})\b")
+_RE_WINPATH = re.compile(
+    r"(?:[A-Za-z]:\\|%[A-Za-z_]+%\\)"
+    r"[^\x00-\x1f\s\"<>|?*]{2,120}")
+_RE_FILENAME = re.compile(
+    r"\b[\w][\w.()\[\]{}@!$'+-]{0,80}?"
+    r"\.(?:exe|dll|sys|drv|bat|cmd|scr|com|dat|tmp|bin|zip|cab|ps1|vbs|js|"
+    r"wsf|hta|lnk|inf|reg|pky|dky|res|wnry)\b", re.IGNORECASE)
+
+_URL_TRAIL = ".,;:!?'\")]}>"
+
+# Domains that are documentation/reserved or near-universal compiler noise;
+# reporting them as network IOCs would be fabrication by regex.
+_DOMAIN_DENY = {
+    "example.com", "example.org", "example.net",
+}
+
+
+def _valid_ipv4(m: re.Match) -> str | None:
+    octets = [int(g) for g in m.groups()]
+    if any(o > 255 for o in octets):
+        return None
+    value = ".".join(str(o) for o in octets)
+    # struct-version strings (1.2.3.4 patterns in version resources) are
+    # ambiguous; keep them but the caller sees the raw value. Drop the two
+    # wildcard/broadcast sentinels - they carry no targeting information.
+    if value in {"0.0.0.0", "255.255.255.255"}:
+        return None
+    return value
+
+
+def extract_iocs(strings: list[str]) -> dict[str, list[str]]:
+    """Return {category: sorted unique values} found in the strings."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for s in strings:
+        for m in _RE_URL.finditer(s):
+            found["urls"].add(m.group(0).rstrip(_URL_TRAIL))
+        for m in _RE_ONION.finditer(s):
+            found["onions"].add(m.group(0))
+        for m in _RE_IPV4.finditer(s):
+            v = _valid_ipv4(m)
+            if v:
+                found["ipv4"].add(v)
+        for m in _RE_BTC.finditer(s):
+            found["btc_wallets"].add(m.group(0))
+        for m in _RE_EMAIL.finditer(s):
+            found["emails"].add(m.group(0))
+        for m in _RE_WINPATH.finditer(s):
+            found["paths"].add(m.group(0).rstrip("\\"))
+        for m in _RE_FILENAME.finditer(s):
+            found["filenames"].add(m.group(0))
+        for m in _RE_DOMAIN.finditer(s):
+            if _RE_TLD.match(m.group(1)):
+                d = m.group(0).lower().rstrip(".")
+                if d not in _DOMAIN_DENY and not d.endswith(".onion"):
+                    found["domains"].add(d)
+    return {k: sorted(v) for k, v in sorted(found.items())}
+
+
+def merge_iocs(
+    per_file: dict[str, dict[str, list[str]]],
+) -> dict[str, list[dict]]:
+    """Merge per-file IOC maps into {category: [{value, sources}]} so every
+    indicator names each file it came from."""
+    merged: dict[str, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list))
+    for path, cats in per_file.items():
+        for cat, values in cats.items():
+            for v in values:
+                merged[cat][v].append(path)
+    return {
+        cat: [{"value": v, "sources": sorted(srcs)}
+              for v, srcs in sorted(vals.items())]
+        for cat, vals in sorted(merged.items())
+    }
