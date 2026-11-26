@@ -38,7 +38,13 @@ export function ControlFlow({
   const cov = summary.coverage ?? {};
   const blocks = cfg?.blocks ?? [];
   const edges = cfg?.edges ?? [];
-  const fnBlocks = fnSel ? blocks.filter((b: any) => b.function === fnSel) : [];
+  const selFn = (cfg?.functions ?? []).find((f: any) => f.va === fnSel);
+  const blockByStart = new Map<string, any>(blocks.map((b: any) => [b.start, b]));
+  const fnBlocks = selFn
+    ? (selFn.blocks ?? [])
+        .map((start: string) => blockByStart.get(start))
+        .filter(Boolean)
+    : [];
   const edgeCountByFrom = new Map<string, number>();
   for (const e of edges)
     edgeCountByFrom.set(e.from, (edgeCountByFrom.get(e.from) ?? 0) + 1);
@@ -49,7 +55,7 @@ export function ControlFlow({
       <div className="card">
         <h3>Summary</h3>
         <table><tbody>
-          <tr><td>functions</td><td>{summary.functions?.length ?? 0}</td></tr>
+          <tr><td>functions</td><td>{cfg?.functions?.length ?? summary.functions?.length ?? 0}</td></tr>
           <tr><td>basic blocks</td><td>{summary.block_count ?? summary.blocks ?? blocks.length}</td></tr>
           <tr><td>edges</td><td>{summary.edge_count ?? summary.edges ?? edges.length}</td></tr>
           <tr><td>jump tables</td>
@@ -84,9 +90,9 @@ export function ControlFlow({
           <h3>Functions</h3>
           <select value={fnSel} onChange={(e) => setFnSel(e.target.value)}>
             <option value="">— pick a function —</option>
-            {(summary.functions ?? []).slice(0, 2000).map((f: any) => (
+            {(cfg?.functions ?? []).slice(0, 2000).map((f: any) => (
               <option key={f.va} value={f.va}>
-                {f.va} {f.name ?? ""} {f.candidate ? "(candidate)" : ""}
+                {f.va} {f.kind} {f.candidate ? "(candidate)" : ""}
               </option>
             ))}
           </select>
