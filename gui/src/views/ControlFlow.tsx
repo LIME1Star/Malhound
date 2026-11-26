@@ -51,7 +51,6 @@ export function ControlFlow({
 
   return (
     <>
-      <h1>Control Flow</h1>
       <div className="card">
         <h3>Summary</h3>
         <table><tbody>

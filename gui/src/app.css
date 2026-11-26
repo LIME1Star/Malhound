@@ -174,9 +174,9 @@ pre { white-space: pre-wrap; margin: 0; }
 .card {
   background: var(--panel-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 14px 16px;
-  margin: 0 0 12px;
+  border-radius: 2px;
+  padding: 12px 14px;
+  margin: 0 0 10px;
 }
 .card > h3, .card h3:first-child { margin: 0 0 10px; font-size: 13.5px;
   font-weight: 650; color: var(--text-strong); }
