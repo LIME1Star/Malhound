@@ -52,29 +52,38 @@ pipeline.
 
 ## M3 - Pseudo-C that structures most functions on real samples
 
-Stage 1 (straight-line + calls) and stage 2 (if/else diamonds,
-single-header while loops, strict guards) exist. On the current real
-sample, stage 2 structures 2 of 125 functions; the rest keep stage-1
-lines. That is honest but far from "most functions".
+Stage 1 (straight-line + calls) and stage 2 exist. Stage 2 now does
+region structuring over the CFG: if/else diamonds (nested, multi-block
+arms), early-return guards and single-header while loops, matched via
+post-dominator analysis with strict single-entry and no-indirect-exit
+guards; everything else keeps stage-1 lines. Progress on the current
+real sample: 2 of 125 functions structured -> 72 of 125 (57%),
+measured 2026-11-26; conditions lift on 735 of 842 conditional heads.
+Two builder bugs this exposed were fixed first: mid-block branch
+targets now split blocks, and duplicate edges are gone.
 
-- [ ] Multi-block arm matching: linear chains inside an arm collapse
+- [x] Multi-block arm matching: linear chains inside an arm collapse
       into the arm instead of rejecting the shape.
-- [ ] Common compiler shapes: if without else at block tails, nested
-      diamonds, do-while, simple for-loops, early-return guards.
+- [x] Nested diamonds and early-return guards.
+- [ ] Common compiler shapes: if without else at block tails, do-while,
+      simple for-loops.
 - [ ] Switch/jump-table recognition from the CFG artifact's jump_tables.
 - [ ] Quality bar: structure a majority of functions on each
       known-sample baseline binary (M6), measured and reported per
-      sample, not asserted.
+      sample, not asserted. (57% on the one real sample so far; the
+      bar is a majority on every baseline binary.)
 
 ## M4 - Full IDA-style GUI (from P7, P8, P10)
 
 Disassembly view with address notes and the Pseudocode tab exist. The
 run-diff and sample-compare backends (diff_runs, compare_samples)
-exist with tests; they have no GUI views yet.
+exist with tests; both GUI views now exist as well (run diff in the
+Runtime workspace, cross-sample compare on Investigation Home, fixture
+previews fx-rundiff/fx-compare).
 
-- [ ] Run diff view: pick two runs, see common/only-A/only-B behaviors
+- [x] Run diff view: pick two runs, see common/only-A/only-B behaviors
       and argument diffs.
-- [ ] Sample compare view: shared imports, strings, IOCs, rule hits
+- [x] Sample compare view: shared imports, strings, IOCs, rule hits
       with per-sample attribution.
 - [ ] Graph view: CFG rendering per function.
 - [ ] Xrefs: to/from per address from the CFG and call edges.
