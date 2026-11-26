@@ -6,6 +6,7 @@ progress, and supports cooperative cancellation via threading.Event.
 """
 from __future__ import annotations
 
+import json
 import threading
 import traceback
 from typing import Callable
@@ -49,7 +50,7 @@ class JobRunner:
         def run() -> None:
             self.store.job_update(job_id, status="running")
             try:
-                fn(ctx)
+                result = fn(ctx)
             except JobCanceled:
                 self.store.job_update(job_id, status="canceled",
                                       detail="canceled by analyst")
@@ -57,7 +58,16 @@ class JobRunner:
                 self.store.job_update(job_id, status="failed",
                                       detail=traceback.format_exc(limit=5))
             else:
-                self.store.job_update(job_id, status="completed", progress=1.0)
+                # The result rides in the job detail so async callers can
+                # pick it up from list_jobs once the job completes.
+                detail = None
+                if result is not None:
+                    try:
+                        detail = json.dumps(result, default=str)[:4000]
+                    except (TypeError, ValueError):
+                        detail = str(result)[:4000]
+                self.store.job_update(job_id, status="completed",
+                                      progress=1.0, detail=detail)
             finally:
                 with self._lock:
                     self._cancels.pop(job_id, None)
