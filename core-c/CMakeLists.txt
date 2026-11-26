@@ -8,12 +8,21 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_compile_options(
-  -Wall -Wextra -Wpedantic -Werror
-  -fstack-protector-strong
-  $<$<CONFIG:Debug>:-fsanitize=address,undefined>
-)
-add_link_options($<$<CONFIG:Debug>:-fsanitize=address,undefined>)
+if(MSVC)
+  # /WX: warnings as errors, matching -Werror on GCC/Clang. ASan under
+  # MSVC is /fsanitize=address (no UBSan equivalent).
+  add_compile_options(
+    /W4 /WX
+    $<$<CONFIG:Debug>:/fsanitize=address>
+  )
+else()
+  add_compile_options(
+    -Wall -Wextra -Wpedantic -Werror
+    -fstack-protector-strong
+    $<$<CONFIG:Debug>:-fsanitize=address,undefined>
+  )
+  add_link_options($<$<CONFIG:Debug>:-fsanitize=address,undefined>)
+endif()
 
 add_library(malhoundcore SHARED
   src/pe_parse.c
