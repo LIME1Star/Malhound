@@ -426,6 +426,9 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             from .project import import_project
             return import_project(store, payload["src"],
                                   payload.get("name"))
+        if action == "claims_audit":
+            from .audit import audit_investigation
+            return audit_investigation(store, payload["investigation_id"])
         if action == "run_baseline":
             from .baseline import run_baseline
             out = run_baseline(payload["corpus_dir"], payload["dest"])

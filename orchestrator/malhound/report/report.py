@@ -11,6 +11,7 @@ import json
 import time
 from typing import Any
 
+from ..audit import audit_investigation
 from ..db import Store
 
 _STAGE_ORDER = ["structure", "imports", "exports", "strings", "entropy",
@@ -99,6 +100,16 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                 "ts": a["created_at"], "kind": "analyst_annotation",
                 "detail": f"{ident['file_name']}: {a['body'][:80]}"})
     timeline.sort(key=lambda e: (e["ts"] is None, e["ts"] or 0))
+    audit = audit_investigation(store, inv_id)
+    audit_by_sid = {a["sample_id"]: a for a in audit["samples"]}
+    for sm in samples:
+        a = audit_by_sid.get(
+            next(s2["id"] for s2 in store.list_samples(inv_id)
+                 if s2["file_name"] == sm["identity"]["file_name"]))
+        if a:
+            sm["coverage"] = a["coverage"]
+            sm["coverage_ratio"] = a["coverage_ratio"]
+            sm["dynamic_evidence"] = a["dynamic_evidence"]
     return {
         "tool": "MALHOUND",
         "report_kind": "investigation",
@@ -162,6 +173,18 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                  f"<td><code>{_esc(i['md5'])}</code></td>"
                  f"<td><code>{_esc(i['sha1'])}</code></td>"
                  f"<td>{i['size']}</td><td>{_esc(i['analysis_status'])}</td></tr></table>")
+
+        if s.get("coverage"):
+            p.append("<h3>Analysis coverage (measured)</h3><table>"
+                     "<tr><th>Stage</th><th>State</th></tr>")
+            for c in s["coverage"]:
+                cls = {"present": "ok", "missing": "bad"}.get(
+                    c["state"], "warn")
+                p.append(f"<tr><td>{_esc(c['label'])}</td>"
+                         f"<td class='{cls}'>{_esc(c['state'])}</td></tr>")
+            p.append("</table>")
+            p.append(f"<p>Dynamic evidence: "
+                     f"<b>{_esc(s['dynamic_evidence'])}</b></p>")
 
         if s["failed_or_unavailable_stages"]:
             p.append("<h3 class='warn'>Failed or unavailable stages</h3><ul>")
