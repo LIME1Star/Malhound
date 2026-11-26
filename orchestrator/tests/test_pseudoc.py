@@ -198,3 +198,34 @@ def test_indirect_and_call_edges_never_crash_structuring():
                              DIAMOND_BLOCKS, edges)
     assert "if (" not in out and "while (" not in out
     assert "/* asm: jmp" in out
+
+
+def test_run_pseudoc_action_stage2(tmp_path, monkeypatch):
+    import json
+    from malhound.cli import dispatch
+    from malhound.db import Store
+    from malhound.samples import import_sample
+    from tests.test_orchestrator import make_min_pe
+    store = Store(tmp_path / "data")
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    monkeypatch.setenv("MALHOUND_DATA", str(store.root))
+    dispatch("run_disassembly", {"sample_id": sid})
+    # cfg artifact with per-function block lists triggers stage 2
+    (store.root / "artifacts").mkdir(parents=True, exist_ok=True)
+    (store.root / "artifacts" / f"sample-{sid}-cfg.json").write_text(
+        json.dumps({
+            "blocks": WHILE_BLOCKS, "edges": WHILE_EDGES,
+            "functions": [{"va": "0x1000", "kind": "call_target",
+                           "candidate": True, "note": "",
+                           "blocks": WHILE_FN}]}))
+    res = dispatch("run_pseudoc", {"sample_id": sid})
+    assert res["available"] is True
+    assert res["stage"] == 2
+    assert "while (eax < 0x5) {" in res["pseudocode"]["sub_00001000"]
+    fnd = [f for f in store.findings_for(sid, "disasm")
+           if f["kind"] == "pseudoc"]
+    assert fnd[-1]["data"]["stage"] == 2
+    assert any("diamonds" in l for l in fnd[-1]["data"]["limitations"])
+    store.close()

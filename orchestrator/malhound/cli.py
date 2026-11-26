@@ -430,10 +430,14 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "list_address_notes":
             return store.address_notes_for(payload["sample_id"])
         if action == "run_pseudoc":
-            # Stage-1 pseudo-C: lift each known function from the disasm
-            # listing. Straight-line + calls only; unrecognized
-            # instructions are preserved as asm comments, never dropped.
-            from .pseudoc import lift_function
+            # Pseudo-C lifting from the disasm listing. Stage 2 runs when
+            # the CFG artifact has per-function block lists: if/else
+            # diamonds and single-header while loops are structured, every
+            # other construct keeps stage-1 lines. Stage 1 (straight-line
+            # + calls only) is the fallback without block data.
+            # Unrecognized instructions are preserved as asm comments,
+            # never dropped.
+            from .pseudoc import lift_function, structure_function
             sid = payload["sample_id"]
             art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
             if not art.exists():
@@ -442,40 +446,64 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                                 "instruction listing artifact"}
             insns = json.loads(art.read_text())
             cfg_art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
-            functions = []
+            cfg = None
             if cfg_art.exists():
-                functions = json.loads(cfg_art.read_text()).get(
-                    "functions", [])
-            if not functions:
-                # fall back to one block from the entry
-                functions = [insns[0]["va"]] if insns else []
-            starts = sorted(int(f if isinstance(f, str) else f["va"], 16)
-                            for f in functions)
-            by_fn: dict[str, list] = {}
-            for i, st in enumerate(starts):
-                end = starts[i + 1] if i + 1 < len(starts) else None
-                chunk = [x for x in insns
-                         if st <= int(x["va"], 16)
-                         and (end is None or int(x["va"], 16) < end)]
-                by_fn[f"sub_{st:08X}"] = chunk
+                cfg = json.loads(cfg_art.read_text())
+            functions = (cfg or {}).get("functions", [])
+            block_fns = [f for f in functions
+                         if isinstance(f, dict) and f.get("blocks")]
             only = payload.get("function_va")
             out = {}
-            for name, chunk in by_fn.items():
-                if only and only.lower() not in (name.lower(),
-                                                 chunk[0]["va"].lower()
-                                                 if chunk else ""):
-                    continue
-                out[name] = lift_function(name, chunk)
-            store.add_finding(sid, "disasm", "pseudoc", {
-                "stage": 1,
-                "functions": list(out),
-                "limitations": [
-                    "straight-line + calls only; no control-flow "
-                    "structuring (if/else/loops are stage 2+)",
+            if block_fns:
+                for f in block_fns:
+                    st = int(f["va"], 16)
+                    name = f"sub_{st:08X}"
+                    if only and only.lower() not in (name.lower(),
+                                                     f["va"].lower()):
+                        continue
+                    out[name] = structure_function(name, f["blocks"],
+                                                   cfg["blocks"],
+                                                   cfg["edges"])
+                stage = 2
+                limitations = [
+                    "control-flow structuring covers if/else diamonds "
+                    "and single-header while loops only; other shapes "
+                    "keep stage-1 lines",
                     "no type recovery; all values unknown-width ints",
                     "unrecognized instructions preserved as asm comments",
-                ]})
-            return {"available": True, "stage": 1, "pseudocode": out}
+                ]
+            else:
+                if not functions:
+                    # fall back to one block from the entry
+                    functions = [insns[0]["va"]] if insns else []
+                starts = sorted(
+                    int(f if isinstance(f, str) else f["va"], 16)
+                    for f in functions)
+                by_fn: dict[str, list] = {}
+                for i, st in enumerate(starts):
+                    end = starts[i + 1] if i + 1 < len(starts) else None
+                    chunk = [x for x in insns
+                             if st <= int(x["va"], 16)
+                             and (end is None or int(x["va"], 16) < end)]
+                    by_fn[f"sub_{st:08X}"] = chunk
+                for name, chunk in by_fn.items():
+                    if only and only.lower() not in (name.lower(),
+                                                     chunk[0]["va"].lower()
+                                                     if chunk else ""):
+                        continue
+                    out[name] = lift_function(name, chunk)
+                stage = 1
+                limitations = [
+                    "straight-line + calls only; no control-flow "
+                    "structuring (no CFG block data for this sample)",
+                    "no type recovery; all values unknown-width ints",
+                    "unrecognized instructions preserved as asm comments",
+                ]
+            store.add_finding(sid, "disasm", "pseudoc", {
+                "stage": stage,
+                "functions": list(out),
+                "limitations": limitations})
+            return {"available": True, "stage": stage, "pseudocode": out}
         if action == "list_jobs":
             return store.jobs()
         return {"error": f"unknown action: {action}"}
