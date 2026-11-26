@@ -4,7 +4,9 @@ Pipeline, in order, each step recorded on the run row:
   gate (verify_or_refuse) -> restore clean snapshot -> start VM headless
   -> deliver sample via authenticated guest control (never shared
   folders) -> attach the Frida collector through the contained network
-  -> stream normalized events -> stop kills the target and powers off.
+  -> stream normalized events -> stop detaches the collector, pulls
+  guest artifacts (via the guest's artifact manifest) and analyzes any
+  memory dumps, then powers off.
 
 Any step that fails records status 'failed' with the step and reason, and
 the VM is powered off best-effort. MALHOUND never executes a sample on
@@ -26,6 +28,12 @@ from .events import normalize
 from .vm import (IsolationReport, VMProfile, VMVerificationError,
                  VirtualBoxProvider, verify_or_refuse)
 
+# Guest-side manifest the collector writes when it has produced
+# artifacts (memory dumps etc.): one guest path per line. stop_run pulls
+# every listed file before poweroff. Absence of the manifest means the
+# guest produced no artifact list - recorded, never treated as an error.
+GUEST_MANIFEST = "C:\\malhound\\artifacts.txt"
+
 
 class DynamicRunner:
     def __init__(self, store: Store,
@@ -38,6 +46,11 @@ class DynamicRunner:
             lambda profile, guest_path: FridaCollector(
                 profile.frida_address, guest_path))
         self._collectors: dict[int, Any] = {}
+        # Profiles of runs started by this runner, kept in memory so
+        # stop_run can fetch guest artifacts (the guest password is
+        # never persisted, so a run from a previous session cannot be
+        # fetched - recorded honestly in that case).
+        self._profiles: dict[int, VMProfile] = {}
 
     def request_run(self, sample_id: int, profile: VMProfile) -> dict[str, Any]:
         """Attempt to start a dynamic run. The isolation gate is enforced
@@ -73,6 +86,7 @@ class DynamicRunner:
                 lambda raw: self.store.add_runtime_event(
                     run_id, normalize(raw)))
             self._collectors[run_id] = collector
+            self._profiles[run_id] = profile
         except Exception as exc:
             step = f"{type(exc).__name__}: {exc}"
             self.store.db.execute(
@@ -104,15 +118,32 @@ class DynamicRunner:
                         "timeline"}
 
     def stop_run(self, run_id: int) -> None:
-        """Real stop: detach the collector, kill the target process, and
-        power the VM off - then record the stopped state."""
+        """Real stop: detach the collector, pull guest artifacts listed
+        in the guest's artifact manifest (memory dumps get carved and
+        analyzed, results land as findings linked to the run), then
+        power the VM off and record the stopped state. Fetch failures
+        are recorded as artifact events, never raised: stopping the run
+        must not fail because collection did."""
         collector = self._collectors.pop(run_id, None)
         if collector is not None:
             collector.stop()
         row = self.store.db.execute(
-            "SELECT vm_profile FROM analysis_runs WHERE id=?",
+            "SELECT sample_id, vm_profile FROM analysis_runs WHERE id=?",
             (run_id,)).fetchone()
+        profile = self._profiles.pop(run_id, None)
         if row:
+            if profile is None:
+                self.store.add_runtime_event(run_id, {
+                    "ts": time.time(), "category": "artifact",
+                    "operation": "guest_fetch", "args": "{}",
+                    "result": "skipped: this run predates the current "
+                              "runner session, and guest credentials are "
+                              "never persisted; artifacts left in the "
+                              "guest",
+                    "source": "orchestrator", "status": "partial"})
+            else:
+                self._fetch_guest_artifacts(
+                    run_id, row["sample_id"], profile)
             try:
                 self.provider.poweroff(row["vm_profile"])
             except Exception:
@@ -122,6 +153,84 @@ class DynamicRunner:
             "UPDATE analysis_runs SET status='stopped', ended_at=? WHERE id=?",
             (time.time(), run_id))
         self.store.db.commit()
+
+    def _fetch_guest_artifacts(self, run_id: int, sample_id: int,
+                               profile: VMProfile) -> None:
+        """Pull every artifact the guest manifest lists into
+        artifacts/run-<id>-guest/ and analyze memory dumps. Each fetch
+        and analysis outcome is recorded as an artifact event; failures
+        never propagate."""
+        from ..memanalysis import analyze_memory_dump_file
+        out_dir = self.store.root / "artifacts" / f"run-{run_id}-guest"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.provider.guest_fetch(profile, GUEST_MANIFEST,
+                                      str(out_dir))
+        except Exception:
+            self.store.add_runtime_event(run_id, {
+                "ts": time.time(), "category": "artifact",
+                "operation": "guest_fetch",
+                "args": json.dumps({"guest_path": GUEST_MANIFEST}),
+                "result": "no artifact manifest in the guest; nothing "
+                          "to fetch",
+                "source": "orchestrator", "status": "collected"})
+            return
+        manifest = out_dir / "artifacts.txt"
+        if not manifest.exists():
+            self.store.add_runtime_event(run_id, {
+                "ts": time.time(), "category": "artifact",
+                "operation": "guest_fetch",
+                "args": json.dumps({"guest_path": GUEST_MANIFEST}),
+                "result": "manifest fetch reported success but no file "
+                          "arrived; nothing analyzed",
+                "source": "orchestrator", "status": "error"})
+            return
+        for guest_path in manifest.read_text().splitlines():
+            guest_path = guest_path.strip()
+            if not guest_path:
+                continue
+            host_name = guest_path.replace("/", "\\").split("\\")[-1]
+            args = json.dumps({"guest_path": guest_path,
+                               "host_path": str(out_dir / host_name)})
+            try:
+                self.provider.guest_fetch(profile, guest_path,
+                                          str(out_dir))
+            except Exception as exc:
+                self.store.add_runtime_event(run_id, {
+                    "ts": time.time(), "category": "artifact",
+                    "operation": "guest_fetch", "args": args,
+                    "result": f"fetch failed: {exc}",
+                    "source": "orchestrator", "status": "error"})
+                continue
+            host_file = out_dir / host_name
+            if not host_file.exists():
+                self.store.add_runtime_event(run_id, {
+                    "ts": time.time(), "category": "artifact",
+                    "operation": "guest_fetch", "args": args,
+                    "result": "fetch reported success but the file did "
+                              "not arrive",
+                    "source": "orchestrator", "status": "error"})
+                continue
+            self.store.add_runtime_event(run_id, {
+                "ts": time.time(), "category": "artifact",
+                "operation": "guest_fetch", "args": args,
+                "result": f"fetched {host_file.stat().st_size} bytes",
+                "source": "orchestrator", "status": "collected"})
+            try:
+                out = analyze_memory_dump_file(host_file)
+            except Exception as exc:
+                self.store.add_runtime_event(run_id, {
+                    "ts": time.time(), "category": "artifact",
+                    "operation": "analyze_memory_dump", "args": args,
+                    "result": f"analysis failed: {exc}",
+                    "source": "orchestrator", "status": "error"})
+                continue
+            self.store.add_finding(
+                sample_id, "memory", "memory_dump_analysis",
+                {k: v for k, v in out.items() if k != "iocs"}
+                | {"ioc_counts": {k: len(v)
+                                  for k, v in out["iocs"].items()},
+                   "source_run": run_id, "guest_path": guest_path})
 
     def timeline(self, run_id: int, *, category: str | None = None,
                  process: str | None = None, keyword: str | None = None,

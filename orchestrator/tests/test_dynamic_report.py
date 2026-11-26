@@ -283,3 +283,119 @@ def test_normalize_unknown_category_buckets_to_api():
     from malhound.dynamic.events import normalize
     ev = normalize({"category": "quantum", "operation": "entangle"})
     assert ev["category"] == "api"
+
+
+# ---- stop_run guest artifact collection ----
+
+from malhound.dynamic.run import GUEST_MANIFEST
+
+
+class FetchProvider(FakeProvider):
+    """Adds a scripted guest filesystem for artifact fetches."""
+    def __init__(self, info, guest_files=None, fail_on=()):
+        super().__init__(info)
+        self.guest_files = guest_files or {}
+        self.fail_on = set(fail_on)
+
+    def guest_fetch(self, profile, guest_path, host_dir):
+        self.calls.append(f"fetch:{guest_path}")
+        if guest_path in self.fail_on:
+            raise RuntimeError("guestcontrol copyfrom failed")
+        if guest_path not in self.guest_files:
+            raise RuntimeError("file not found in guest")
+        name = guest_path.replace("/", "\\").split("\\")[-1]
+        (Path(host_dir) / name).write_bytes(self.guest_files[guest_path])
+
+
+DUMP_A = b"MZ" + b"\x00" * 64 + b"http://evil.example/x" + b"\x00" * 32
+DUMP_B = b"\x00" * 128
+MANIFEST = ("C:\\malhound\\dumps\\a.bin\n"
+            "C:\\malhound\\dumps\\b.bin\n").encode()
+GUEST_FS = {GUEST_MANIFEST: MANIFEST,
+            "C:\\malhound\\dumps\\a.bin": DUMP_A,
+            "C:\\malhound\\dumps\\b.bin": DUMP_B}
+
+
+def _running_run(store, tmp_path, provider):
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    runner = DynamicRunner(
+        store, provider, collector_factory=lambda p, g: FakeCollector())
+    res = runner.request_run(sid, VMProfile(name="win10-analysis",
+                                            guest_user="u"))
+    assert res["status"] == "running"
+    return runner, sid, res["run_id"]
+
+
+def test_stop_run_fetches_and_analyzes_guest_artifacts(store, tmp_path):
+    provider = FetchProvider(GOOD_VM, guest_files=dict(GUEST_FS))
+    runner, sid, rid = _running_run(store, tmp_path, provider)
+    runner.stop_run(rid)
+    out_dir = store.root / "artifacts" / f"run-{rid}-guest"
+    assert (out_dir / "a.bin").read_bytes() == DUMP_A
+    assert (out_dir / "b.bin").read_bytes() == DUMP_B
+    events = runner.timeline(rid, category="artifact")
+    fetched = [e for e in events
+               if e["operation"] == "guest_fetch"
+               and e["status"] == "collected"]
+    assert len(fetched) == 2
+    assert "poweroff" in provider.calls
+    fnd = [f for f in store.findings_for(sid, "memory")
+           if f["kind"] == "memory_dump_analysis"]
+    assert len(fnd) == 2
+    a = [f for f in fnd if f["data"]["guest_path"].endswith("a.bin")][0]
+    assert a["data"]["source_run"] == rid
+    assert a["data"]["ioc_counts"]["urls"] == 1
+
+
+def test_stop_run_without_manifest_reports_nothing_to_fetch(store, tmp_path):
+    provider = FetchProvider(GOOD_VM, guest_files={})
+    runner, sid, rid = _running_run(store, tmp_path, provider)
+    runner.stop_run(rid)
+    events = runner.timeline(rid, category="artifact")
+    assert len(events) == 1
+    assert "no artifact manifest" in events[0]["result"]
+    assert events[0]["status"] == "collected"  # an empty result, not an error
+    assert not store.findings_for(sid, "memory")
+    row = store.db.execute(
+        "SELECT status FROM analysis_runs WHERE id=?", (rid,)).fetchone()
+    assert row["status"] == "stopped"
+
+
+def test_stop_run_from_prior_session_cannot_fetch_and_says_so(store, tmp_path):
+    # A run row this runner never started: guest credentials were never
+    # persisted, so artifacts cannot be fetched and that is recorded.
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    rid = store.db.execute(
+        "INSERT INTO analysis_runs (sample_id, vm_profile, status)"
+        " VALUES (?, 'win10-analysis', 'running')", (sid,)).lastrowid
+    store.db.commit()
+    runner = DynamicRunner(store, FetchProvider(GOOD_VM,
+                                                guest_files=dict(GUEST_FS)))
+    runner.stop_run(rid)
+    events = runner.timeline(rid, category="artifact")
+    assert len(events) == 1
+    assert "never persisted" in events[0]["result"]
+    assert not store.findings_for(sid, "memory")
+    assert "poweroff" in runner.provider.calls
+
+
+def test_failed_fetch_recorded_other_artifacts_still_processed(store, tmp_path):
+    provider = FetchProvider(GOOD_VM, guest_files=dict(GUEST_FS),
+                             fail_on={"C:\\malhound\\dumps\\a.bin"})
+    runner, sid, rid = _running_run(store, tmp_path, provider)
+    runner.stop_run(rid)
+    events = runner.timeline(rid, category="artifact")
+    errors = [e for e in events if e["status"] == "error"]
+    assert len(errors) == 1
+    assert "a.bin" in errors[0]["args"]
+    fnd = [f for f in store.findings_for(sid, "memory")
+           if f["kind"] == "memory_dump_analysis"]
+    assert len(fnd) == 1
+    assert fnd[0]["data"]["guest_path"].endswith("b.bin")
+    row = store.db.execute(
+        "SELECT status FROM analysis_runs WHERE id=?", (rid,)).fetchone()
+    assert row["status"] == "stopped"
