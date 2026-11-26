@@ -174,3 +174,37 @@ def test_elf_cfg_on_real_binary_has_consistent_edges():
         for b in fn["blocks"]:
             assert b not in seen
             seen[b] = fn["va"]
+
+
+def test_plt_map_requires_matching_counts_and_never_guesses():
+    from malhound.disasm import plt_map
+    elf = {"machine": "arm",
+           "sections": [{"name": ".plt", "addr": "0x8e5c", "size": 20 + 36}],
+           "plt_relocs": [{"name": "socket"}, {"name": "connect"},
+                          {"name": "send"}]}
+    m, why = plt_map(elf)
+    assert why is None
+    assert m == {0x8e5c + 20: "socket", 0x8e5c + 32: "connect",
+                 0x8e5c + 44: "send"}
+    elf["plt_relocs"].pop()
+    m, why = plt_map(elf)
+    assert m == {} and "does not match" in why
+    elf["machine"] = "mips"
+    assert plt_map(elf)[0] == {}
+
+
+@pytest.mark.skipif(not os.path.exists("/bin/ls"), reason="no system ELF")
+def test_plt_names_match_objdump_on_real_binary():
+    import re
+    import subprocess
+    from malhound.disasm import disassemble_elf
+    out = subprocess.run(["objdump", "-d", "-j", ".plt.sec", "/bin/ls"],
+                         capture_output=True, text=True).stdout
+    truth = {int(a, 16): n for a, n in
+             re.findall(r"^([0-9a-f]+) <(\S+)@plt>:", out, re.M)}
+    if not truth:
+        pytest.skip("no .plt.sec in this system binary")
+    r = disassemble_elf(open("/bin/ls", "rb").read())
+    mine = {int(f["va"], 16): f["name"][:-4] for f in r["functions"]
+            if f["kind"] == "plt_stub"}
+    assert truth and all(mine.get(k) == v for k, v in truth.items())

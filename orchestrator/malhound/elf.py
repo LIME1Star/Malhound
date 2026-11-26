@@ -242,6 +242,7 @@ def parse_elf(data: bytes) -> dict[str, Any]:
     imports: list[dict[str, Any]] = []
     exports: list[dict[str, Any]] = []
     local_syms = 0
+    dyn_names: list[str] = []
     for (n, t, fl, addr, off, sz, link) in raw_secs:
         if t not in (11, 2):
             continue
@@ -263,9 +264,11 @@ def parse_elf(data: bytes) -> dict[str, Any]:
             else:
                 nm, val, size, info, _oth, shndx = struct.unpack_from(
                     e + "IIIBBH", data, o)
+            name = _cstr(strtab, nm)
+            if t == 11:
+                dyn_names.append(name)
             if k == 0:
                 continue
-            name = _cstr(strtab, nm)
             if not name:
                 continue
             stype = info & 0xF
@@ -278,6 +281,34 @@ def parse_elf(data: bytes) -> dict[str, Any]:
                 (imports if shndx == 0 else exports).append(row)
             else:
                 local_syms += 1
+    # PLT relocations: ordered (GOT slot, symbol name) pairs. Used to name
+    # PLT stubs; the order of these entries is the order of the stubs for
+    # the standard layouts (see plt_map in disasm).
+    plt_relocs: list[dict[str, Any]] = []
+    for i, (n, t, fl, addr, off, sz, link) in enumerate(raw_secs):
+        if t not in (4, 9):
+            continue
+        nm = sections[i]["name"] if i < len(sections) else ""
+        if nm not in (".rel.plt", ".rela.plt"):
+            continue
+        rela = t == 4
+        esz = (24 if rela else 16) if is64 else (12 if rela else 8)
+        for k in range(min(sz // esz, MAX_SYMBOLS)):
+            o = off + k * esz
+            if o + esz > len(data):
+                anomaly("warning", "PLT relocation table runs past end "
+                        "of file.", o)
+                break
+            if is64:
+                r_off, r_info = struct.unpack_from(e + "QQ", data, o)
+                sym = r_info >> 32
+            else:
+                r_off, r_info = struct.unpack_from(e + "II", data, o)
+                sym = r_info >> 8
+            plt_relocs.append({
+                "got": r_off, "sym": sym,
+                "name": dyn_names[sym] if sym < len(dyn_names) else ""})
+    out["plt_relocs"] = plt_relocs
     out["imports"] = imports
     out["exports"] = exports
     out["symtab_symbols"] = local_syms

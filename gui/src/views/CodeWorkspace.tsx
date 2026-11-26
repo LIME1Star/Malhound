@@ -32,6 +32,7 @@ interface Fn {
   va: string;
   kind: string;
   candidate: boolean;
+  name?: string;
   blocks: string[];
   note?: string;
 }
@@ -304,8 +305,16 @@ export function CodeWorkspace({
       if (n.kind === "label") m.set(n.address.toLowerCase(), n.body);
     return m;
   }, [notes]);
+  // Names the analysis itself supplied (e.g. PLT stubs named from the
+  // relocation table: "socket@plt"). Analyst labels still win.
+  const fnNames = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const f of cfg?.functions ?? [])
+      if (f.name) m.set(f.va.toLowerCase(), f.name);
+    return m;
+  }, [cfg]);
   const nameOf = (va: string) =>
-    labels.get(va.toLowerCase()) ?? subName(va);
+    labels.get(va.toLowerCase()) ?? fnNames.get(va.toLowerCase()) ?? subName(va);
 
   // Cross-references: call edges that cross the selected function's
   // boundary, grouped as callers (into it) and callees (out of it).

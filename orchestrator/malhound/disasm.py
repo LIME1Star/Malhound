@@ -353,6 +353,30 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
                     "called_from": []})
                 if len(c["called_from"]) < 20:
                     c["called_from"].append(ins["va"])
+    plt, plt_why = plt_map(elf)
+    out["plt_symbolization"] = ({"status": "ok", "stubs": len(plt)}
+                                if plt else {"status": "none",
+                                             "reason": plt_why})
+    if plt_why and not plt:
+        out["limitations"].append(f"PLT calls not named: {plt_why}.")
+    for va, name in plt.items():
+        if va in addr_set and va not in cands:
+            cands[va] = {"va": f"0x{va:x}", "kind": "plt_stub",
+                         "candidate": False, "name": f"{name}@plt",
+                         "note": "PLT stub named from the PLT "
+                                 "relocation table.",
+                         "called_from": []}
+        elif va in cands:
+            cands[va]["name"] = f"{name}@plt"
+            cands[va]["kind"] = "plt_stub"
+            cands[va]["note"] = ("PLT stub named from the PLT relocation "
+                                 "table.")
+            cands[va]["candidate"] = False
+    for ins in insns:
+        if ins["mnemonic"] in _CALLS:
+            t = _target(ins["operands"])
+            if t in plt:
+                ins["callee"] = plt[t] + "@plt"
     out["functions"] = [cands[k] for k in sorted(cands)]
     for ins in insns:
         if _is_branch(ins["mnemonic"]):
@@ -429,7 +453,10 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
             "instruction_count": len(body),
             "instructions": [{"va": x["va"], "bytes": x["bytes"],
                               "mnemonic": x["mnemonic"],
-                              "operands": x["operands"]} for x in body]}
+                              "operands": x["operands"],
+                              **({"callee": x["callee"]}
+                                 if "callee" in x else {})}
+                             for x in body]}
     edges: list[dict[str, str]] = []
     starts = sorted(blocks)
     for k, st in enumerate(starts):
@@ -479,3 +506,43 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                          "instructions": len(insns)},
             "seeding": {"entry": lin.get("arch")},
             "limitations": limits}
+
+
+_PLT_LAYOUT = {  # arch -> (header bytes, entry bytes) for a classic .plt
+    "arm": (20, 12), "x86": (16, 16), "x86_64": (16, 16),
+    "aarch64": (32, 16),
+}
+
+
+def plt_map(elf: dict[str, Any]) -> tuple[dict[int, str], str | None]:
+    """Map PLT stub virtual addresses to imported symbol names.
+
+    Uses the standard layouts: .plt.sec (no header, 16-byte entries) or a
+    classic .plt (header + fixed-size entries), where stub i belongs to
+    the i-th PLT relocation. The mapping is only returned when the stub
+    count equals the relocation count; otherwise it is refused with a
+    reason and nothing is guessed. MIPS and unknown layouts are not
+    supported."""
+    relocs = elf.get("plt_relocs") or []
+    if not relocs:
+        return {}, "no PLT relocations (static binary or stripped layout)"
+    secs = {s["name"]: s for s in elf.get("sections", [])}
+    arch = elf.get("machine")
+    if arch not in _PLT_LAYOUT:
+        return {}, f"PLT layout for {arch} is not supported"
+    sec = secs.get(".plt.sec")
+    if sec:
+        start, ent = int(sec["addr"], 16), 16
+        count = sec["size"] // ent
+    elif ".plt" in secs:
+        sec = secs[".plt"]
+        hdr, ent = _PLT_LAYOUT[arch]
+        start = int(sec["addr"], 16) + hdr
+        count = (sec["size"] - hdr) // ent
+    else:
+        return {}, "no .plt section"
+    if count != len(relocs):
+        return {}, (f"PLT stub count {count} does not match relocation "
+                    f"count {len(relocs)}; not symbolized")
+    return {start + i * ent: r["name"] for i, r in enumerate(relocs)
+            if r["name"]}, None
