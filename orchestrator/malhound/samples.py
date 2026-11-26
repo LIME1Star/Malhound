@@ -40,6 +40,18 @@ class DuplicateSampleError(Exception):
         self.sha256 = sha256
 
 
+def detect_type(path: str | Path) -> str:
+    """Type from file magic, never from the file name. Magic only says
+    what the file claims to be, not that it is well formed."""
+    with Path(path).open("rb") as f:
+        head = f.read(4)
+    if head[:2] == b"MZ":
+        return "pe"
+    if head == b"\x7fELF":
+        return "elf"
+    return "unknown"
+
+
 def import_sample(store: Store, inv_id: int, src_path: str | Path,
                   file_name: str | None = None) -> int:
     """Import a sample into an investigation. Read-only with respect to the
@@ -58,8 +70,7 @@ def import_sample(store: Store, inv_id: int, src_path: str | Path,
         raise DuplicateSampleError(existing["id"], hashes["sha256"])
 
     name = file_name or src.name
-    suffix = Path(name).suffix.lower()
-    detected = {".exe": "pe", ".dll": "pe"}.get(suffix, "unknown")
+    detected = detect_type(src)
 
     dest = store.root / "samples" / hashes["sha256"]
     if dest.exists():

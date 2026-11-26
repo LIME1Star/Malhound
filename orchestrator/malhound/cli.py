@@ -84,7 +84,7 @@ def _job_disassembly(store, ctx, payload):
     store.add_finding(sid, "disasm", "disassembly_listing",
                       {"artifact": art.name, "count": len(insns)})
     return {"functions": len(out["functions"]),
-            "basic_blocks": len(out["basic_blocks"]),
+            "basic_blocks": len(out.get("basic_blocks", [])),
             "limitations": out["limitations"]}
 
 

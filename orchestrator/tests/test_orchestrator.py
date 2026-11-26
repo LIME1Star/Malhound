@@ -246,3 +246,24 @@ def test_interrupted_jobs_are_reaped_on_open(tmp_path):
     assert "exited" in rows[jid]["detail"]
     assert reopened.reap_interrupted_jobs() == 0  # idempotent
     reopened.close()
+
+
+def test_detect_type_uses_magic_not_name(tmp_path):
+    from malhound.samples import detect_type
+    a = tmp_path / "x.exe"; a.write_bytes(b"\x7fELF" + b"\0" * 60)
+    b = tmp_path / "y.bin"; b.write_bytes(b"MZ" + b"\0" * 60)
+    c = tmp_path / "z.exe"; c.write_bytes(b"hello world")
+    assert detect_type(a) == "elf"
+    assert detect_type(b) == "pe"
+    assert detect_type(c) == "unknown"
+
+
+def test_linear_disassembly_job_survives_non_pe(tmp_path):
+    from malhound import cli
+    cli_data = tmp_path / "d"
+    f = tmp_path / "n.bin"; f.write_bytes(b"\x7fELF" + b"\0" * 60)
+    inv = cli.dispatch("create_investigation", {"name": "t", "data_dir": str(cli_data)})["id"]
+    sid = cli.dispatch("import_sample", {"investigation_id": inv, "path": str(f), "data_dir": str(cli_data)})["sample_id"]
+    out = cli.dispatch("run_disassembly", {"sample_id": sid, "data_dir": str(cli_data)})
+    assert out["functions"] == 0 and out["basic_blocks"] == 0
+    assert out["limitations"]
