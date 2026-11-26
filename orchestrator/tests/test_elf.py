@@ -1,0 +1,100 @@
+"""ELF reader: crafted files, real system ELFs, and hostile mutations."""
+import os
+import random
+import struct
+
+import pytest
+
+from malhound.elf import parse_elf
+
+
+def make_elf32_arm(text=b"\x00" * 64):
+    """Minimal ELF32 LE ARM EXEC: 1 LOAD (r-x), sections NULL/.text/.shstrtab."""
+    shstr = b"\0.text\0.shstrtab\0"
+    hdr = 52
+    phdr = 32
+    text_off = hdr + phdr
+    shstr_off = text_off + len(text)
+    sh_off = shstr_off + len(shstr)
+    ehdr = b"\x7fELF" + bytes([1, 1, 1, 0]) + b"\0" * 8
+    ehdr += struct.pack("<HHIIIIIHHHHHH", 2, 0x28, 1, 0x8000 + text_off,
+                        hdr, sh_off, 0, hdr, phdr, 1, 40, 3, 2)
+    ph = struct.pack("<IIIIIIII", 1, 0, 0x8000, 0x8000,
+                     shstr_off, shstr_off, 5, 0x1000)
+    def sh(n, t, fl, addr, off, sz):
+        return struct.pack("<IIIIIIIIII", n, t, fl, addr, off, sz, 0, 0, 1, 0)
+    secs = (sh(0, 0, 0, 0, 0, 0)
+            + sh(1, 1, 6, 0x8000 + text_off, text_off, len(text))
+            + sh(7, 3, 0, 0, shstr_off, len(shstr)))
+    return ehdr + ph + text + shstr + secs
+
+
+def test_crafted_arm_elf_fields():
+    r = parse_elf(make_elf32_arm())
+    assert r["status"] == "ok"
+    assert (r["class"], r["endian"], r["machine"], r["type"]) == (
+        32, "little", "arm", "exec")
+    assert [s["name"] for s in r["sections"]] == ["", ".text", ".shstrtab"]
+    assert r["stripped"] is True
+    assert any("No .symtab" in x for x in r["limitations"])
+    assert r["segments"][0]["flags"] == "rx"
+
+
+def test_not_elf_and_truncated():
+    assert parse_elf(b"MZ" + b"\0" * 100)["status"] == "not_elf"
+    assert parse_elf(b"\x7fELF")["status"] == "truncated"
+    assert parse_elf(b"\x7fELF" + bytes([9, 9]) + b"\0" * 60)[
+        "status"] == "unsupported"
+    assert parse_elf(b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\0" * 20)[
+        "status"] == "truncated"
+
+
+def test_section_table_past_eof_is_an_anomaly_not_a_crash():
+    d = bytearray(make_elf32_arm())
+    struct.pack_into("<I", d, 32, len(d) + 5000)  # e_shoff beyond file
+    r = parse_elf(bytes(d))
+    assert r["sections"] == []
+    assert any("past end of file" in a["message"] for a in r["anomalies"])
+
+
+def test_wx_segment_and_entry_outside_exec_flagged():
+    d = bytearray(make_elf32_arm())
+    struct.pack_into("<I", d, 52 + 24, 7)   # p_flags rwx
+    r = parse_elf(bytes(d))
+    assert any("writable and executable" in a["message"]
+               for a in r["anomalies"])
+    d = bytearray(make_elf32_arm())
+    struct.pack_into("<I", d, 24, 0x90000000)  # entry elsewhere
+    r = parse_elf(bytes(d))
+    assert "entry_outside_exec_segment" in r["indicators"]
+
+
+def test_upx_signature_is_an_indicator_only():
+    d = make_elf32_arm(text=b"UPX!" + b"\0" * 60)
+    assert "upx_signature" in parse_elf(d)["indicators"]
+
+
+def test_mutation_fuzz_never_raises():
+    base = make_elf32_arm(b"\x01\x02\x03\x04" * 40)
+    rng = random.Random(1234)
+    for _ in range(3000):
+        d = bytearray(base)
+        for _ in range(rng.randint(1, 8)):
+            d[rng.randrange(len(d))] = rng.randrange(256)
+        if rng.random() < 0.3:
+            d = d[:rng.randrange(len(d))]
+        parse_elf(bytes(d))   # must return a dict, never raise
+
+
+@pytest.mark.skipif(not os.path.exists("/bin/ls"), reason="no system ELF")
+def test_real_system_elf_matches_readelf():
+    import re
+    import subprocess
+    data = open("/bin/ls", "rb").read()
+    if data[:4] != b"\x7fELF":
+        pytest.skip("not ELF")
+    r = parse_elf(data)
+    out = subprocess.run(["readelf", "-d", "/bin/ls"], capture_output=True,
+                         text=True).stdout
+    assert r["needed"] == re.findall(r"Shared library: \[(.*?)\]", out)
+    assert r["status"] == "ok" and r["imports"]
