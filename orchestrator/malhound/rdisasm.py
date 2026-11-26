@@ -17,6 +17,7 @@ Model:
 """
 from __future__ import annotations
 
+import bisect
 import struct
 from typing import Any, Iterable
 
@@ -83,6 +84,11 @@ class CFGBuilder:
         self.limitations: list[str] = []
         self.visited_block_starts: set[int] = set()
         self.covered_bytes: set[int] = set()
+        self._starts: list[int] = []  # sorted block starts, for split lookup
+        self._edge_pairs: set[tuple[int, int]] = set()  # (src, dst) dedup
+        # original block start -> block now owning its terminator, so
+        # edges added after a split still come from the right block
+        self._edge_src: dict[int, int] = {}
 
     # -- helpers ------------------------------------------------------
 
@@ -94,9 +100,72 @@ class CFGBuilder:
             return ins
         return None
 
+    def _resolve_src(self, src: int) -> int:
+        while src in self._edge_src:
+            src = self._edge_src[src]
+        return src
+
     def _add_edge(self, src: int, dst: int, kind: str) -> None:
-        self.edges.append({"from": f"0x{src:x}", "to": f"0x{dst:x}",
+        if src >= 0:
+            src = self._resolve_src(src)
+        pair = (src, dst)
+        if pair in self._edge_pairs:
+            return  # one edge per (from, to); first discovery's type wins
+        self._edge_pairs.add(pair)
+        self.edges.append({"from": f"0x{src:x}" if src >= 0 else "0x-1",
+                           "to": f"0x{dst:x}" if dst >= 0 else "0x-1",
                            "type": kind})
+
+    def _covering_block(self, va: int) -> int | None:
+        """Start of the already-built block whose span strictly contains
+        va (a branch target that landed mid-block), else None."""
+        i = bisect.bisect_left(self._starts, va)
+        if i > 0:
+            s = self._starts[i - 1]
+            if s < va and va <= int(self.blocks[s]["end"], 16):
+                return s
+        return None
+
+    def _split_block(self, start: int, va: int) -> bool:
+        """Split the block at `start` into head [start, va) and a new
+        tail block at va. The tail inherits the terminator's out-edges
+        and the function's block list gains the tail. Returns False if
+        va does not fall on an instruction boundary inside the block."""
+        blk = self.blocks[start]
+        insns = blk["instructions"]
+        idx = next((k for k, x in enumerate(insns)
+                    if int(x["va"], 16) == va), None)
+        if idx is None or idx == 0:
+            return False
+        head, tail = insns[:idx], insns[idx:]
+        old_end = blk["end"]
+        blk["instructions"] = head
+        blk["end"] = head[-1]["va"]
+        blk["instruction_count"] = len(head)
+        self.blocks[va] = {
+            "start": f"0x{va:x}",
+            "end": old_end,
+            "instruction_count": len(tail),
+            "instructions": tail,
+        }
+        bisect.insort(self._starts, va)
+        self.visited_block_starts.add(va)
+        self._edge_src[start] = va
+        src_hex, dst_hex = f"0x{start:x}", f"0x{va:x}"
+        for e in self.edges:
+            if e["from"] == src_hex:
+                to = -1 if e["to"] == "0x-1" else int(e["to"], 16)
+                self._edge_pairs.discard((start, to))
+                e["from"] = dst_hex
+                self._edge_pairs.add((va, to))
+        # head now falls through into the tail
+        self._edge_pairs.add((start, va))
+        self.edges.append({"from": src_hex, "to": dst_hex, "type": "jump"})
+        for fn in self.functions.values():
+            if src_hex in fn["blocks"]:
+                fn["blocks"].append(dst_hex)
+                break
+        return True
 
     def _new_function(self, va: int, kind: str, candidate: bool) -> None:
         if va not in self.functions:
@@ -270,13 +339,28 @@ class CFGBuilder:
                 if parent is not None:
                     self._add_edge(parent, va, "jump")
                 continue
+            cover = self._covering_block(va)
+            if cover is not None:
+                # branch into the middle of a built block: split it so
+                # the target is a real block boundary, then move on
+                self._split_block(cover, va)
+                if parent is not None:
+                    self._add_edge(parent, va, "jump")
+                continue
             if not self.image.executable(va):
                 continue
 
             block_insns = []
             cur = va
             while True:
-                if cur in self.covered_bytes and cur != va:
+                if cur != va and cur in visited_block_starts:
+                    self._add_edge(va, cur, "jump")
+                    break  # fell through into an existing block
+                if cur != va and cur in self.covered_bytes:
+                    cover = self._covering_block(cur)
+                    if cover is not None:
+                        self._split_block(cover, cur)
+                        self._add_edge(va, cur, "jump")
                     break  # ran into already-covered code mid-stream
                 ins = self._disasm_one(cur)
                 if ins is None:
@@ -337,6 +421,7 @@ class CFGBuilder:
             if not block_insns:
                 continue
             visited_block_starts.add(va)
+            bisect.insort(self._starts, va)
             self.covered_bytes.update(
                 range(va, block_insns[-1].address + block_insns[-1].size))
             self.blocks[va] = {

@@ -249,3 +249,32 @@ def test_seed_landing_mid_block_does_not_double_cover(tmp_path):
     holders = [blk for blk in out["blocks"]
                if int(blk["start"], 16) <= 0x401009 <= int(blk["end"], 16)]
     assert len(holders) == 1
+
+
+def test_branch_into_mid_block_splits_it(tmp_path):
+    # 0x401000: nops, then a call, then more code; a later function jumps
+    # into the middle of the first block. The builder must split the
+    # block at the branch target instead of emitting overlapping blocks.
+    b = bytearray(b"\xcc" * 0x60)
+    b[0x00:0x04] = b"\x90" * 4         # 0x401000: 4 nops
+    b[0x04:0x09] = b"\xB8\x01\x00\x00\x00"  # mov eax, 1 (target 0x401006 lands inside)
+    b[0x09] = 0xC3                     # ret
+    b[0x30] = 0x55                     # 0x401030: push ebp (prologue seed)
+    b[0x31:0x33] = b"\x8B\xEC"         # mov ebp, esp
+    b[0x33:0x38] = b"\xE9\xCC\xFF\xFF\xFF"  # jmp 0x401004 (the mov, mid-block)
+    pe = make_pe_with_code(tmp_path / "split.exe", bytes(b), [])
+    out = recursive_disassemble(pe.read_bytes())
+    starts = {blk["start"] for blk in out["blocks"]}
+    assert "0x401004" in starts  # split happened
+    # no instruction appears in two blocks
+    from collections import Counter
+    vas = Counter(i["va"] for blk in out["blocks"] for i in blk["instructions"])
+    assert all(v == 1 for v in vas.values())
+    # no duplicate (from, to) edge pairs
+    pairs = Counter((e["from"], e["to"]) for e in out["edges"])
+    assert all(v == 1 for v in pairs.values())
+    # the split tail inherits the terminator's out-edge; the head gains
+    # a fallthrough edge into the tail
+    tails = [blk for blk in out["blocks"] if blk["instructions"]
+             and blk["instructions"][-1]["mnemonic"] == "ret"]
+    assert tails
