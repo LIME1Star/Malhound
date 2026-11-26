@@ -423,6 +423,12 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "link_run_evidence":
             from .correlation.dynamic_links import link_run_evidence
             return {"links": link_run_evidence(store, payload["run_id"])}
+        if action == "set_address_note":
+            store.set_address_note(payload["sample_id"], payload["address"],
+                                   payload["kind"], payload.get("body", ""))
+            return {"ok": True}
+        if action == "list_address_notes":
+            return store.address_notes_for(payload["sample_id"])
         if action == "list_jobs":
             return store.jobs()
         return {"error": f"unknown action: {action}"}

@@ -90,6 +90,15 @@ CREATE TABLE IF NOT EXISTS evidence (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_evidence_hyp ON evidence(hypothesis_id);
+CREATE TABLE IF NOT EXISTS address_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sample_id INTEGER NOT NULL,
+    address TEXT NOT NULL,          -- hex VA, e.g. "0x401000"
+    kind TEXT NOT NULL,             -- comment | label | bookmark
+    body TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    UNIQUE (sample_id, address, kind)
+);
 CREATE TABLE IF NOT EXISTS annotations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target_type TEXT NOT NULL,       -- investigation | sample | hypothesis | evidence | address
@@ -271,6 +280,30 @@ class Store:
             (target_type, target_id, body, time.time()))
         self.db.commit()
         return int(cur.lastrowid)
+
+    def set_address_note(self, sample_id: int, address: str, kind: str,
+                         body: str) -> None:
+        """One note per (sample, address, kind): setting again replaces.
+        An empty body deletes - the analyst's removal is honored."""
+        assert kind in ("comment", "label", "bookmark")
+        if body:
+            self.db.execute(
+                "INSERT INTO address_notes (sample_id, address, kind, body,"
+                " created_at) VALUES (?,?,?,?,?)"
+                " ON CONFLICT (sample_id, address, kind)"
+                " DO UPDATE SET body=excluded.body",
+                (sample_id, address, kind, body, time.time()))
+        else:
+            self.db.execute(
+                "DELETE FROM address_notes WHERE sample_id=? AND address=?"
+                " AND kind=?", (sample_id, address, kind))
+        self.db.commit()
+
+    def address_notes_for(self, sample_id: int) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM address_notes WHERE sample_id=? ORDER BY address",
+            (sample_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     def annotations_for(self, target_type: str, target_id: int) -> list[dict[str, Any]]:
         rows = self.db.execute(
