@@ -663,3 +663,19 @@ td .mono, td.mono { color: var(--info); }
   padding: 6px 10px; border-bottom: 1px solid var(--line); background: #14161c; }
 .import-path { background: #1c2029; border: 1px solid #333a4a; color: var(--text);
   font-size: 12px; padding: 3px 8px; width: 260px; font-family: var(--font-mono); }
+
+/* Run diff + cross-sample comparison (P8/P10 views) */
+.diffctl { display: flex; gap: 8px; margin: 6px 0 10px; flex-wrap: wrap; }
+.diffctl select { background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; padding: 4px 6px; border-radius: 4px; }
+.diffmeta { color: #8b949e; margin-bottom: 8px; font-size: 12px; }
+.diffgroup { margin-top: 10px; }
+.diffgroup h4 { margin: 6px 0 4px; font-size: 12px; color: #c9d1d9; }
+.diffrow { display: flex; gap: 12px; align-items: baseline; padding: 2px 0; }
+.diffrow .diffop { flex: 1; word-break: break-all; }
+.diffcounts { color: #8b949e; white-space: nowrap; }
+.argdiff { margin: 8px 0; }
+.argcol { margin: 2px 0 2px 14px; }
+.argtag { color: #8b949e; margin-right: 8px; font-size: 11px; }
+.argval { word-break: break-all; padding-left: 8px; }
+.limits { margin-top: 12px; border-top: 1px solid #21262d; padding-top: 8px; }
+.limit { color: #8b949e; font-size: 12px; padding: 1px 0; }

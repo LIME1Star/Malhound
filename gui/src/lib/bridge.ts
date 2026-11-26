@@ -111,6 +111,12 @@ export const api = {
     call<any[]>("list_annotations", { target_type, target_id }),
   investigationOverview: (investigation_id: number) =>
     call<any>("investigation_overview", { investigation_id }),
+  diffRuns: (run_id_a: number, run_id_b: number) =>
+    call<any>("diff_runs", { run_id_a, run_id_b }),
+  compareSamples: (sample_ids: number[]) =>
+    call<any>("compare_samples", { sample_ids }),
+  compareInvestigation: (investigation_id: number) =>
+    call<any>("compare_samples", { investigation_id }),
   previewReport: (investigation_id: number) =>
     call<{ html: string; path: string }>("preview_report", { investigation_id }),
 };

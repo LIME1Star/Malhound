@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
+import { RunDiff } from "./RunDiff";
 
 // Runtime Analysis workspace. Dynamic analysis runs ONLY inside the
 // analyst's own verified, isolated VirtualBox Windows guest - MALHOUND
@@ -415,6 +416,7 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             </div>
           )}
         </div>
+        <RunDiff runs={runs} />
         <div className="card">
           <h3>Isolation requirements (checked before every run)</h3>
           <div className="checks">
