@@ -94,3 +94,107 @@ def test_run_pseudoc_requires_disasm(tmp_path, monkeypatch):
     assert res["available"] is False
     assert "run_disassembly" in res["note"]
     store.close()
+
+
+# ---- stage 2: conservative control-flow structuring ----
+
+from malhound.pseudoc import structure_function
+
+
+def blk(start, end, insns):
+    return {"start": start, "end": end,
+            "instruction_count": len(insns), "instructions": insns}
+
+
+def edge(frm, to, typ):
+    return {"from": frm, "to": to, "type": typ}
+
+
+DIAMOND_BLOCKS = [
+    blk("0x1000", "0x100a", [ins("0x1000", "mov", "eax, 0x1"),
+                             ins("0x1004", "cmp", "eax, 0x2"),
+                             ins("0x1008", "je", "0x1010")]),
+    blk("0x1010", "0x1015", [ins("0x1010", "mov", "ebx, 0x3"),
+                             ins("0x1014", "jmp", "0x1020")]),
+    blk("0x1020", "0x1020", [ins("0x1020", "ret")]),
+]
+DIAMOND_EDGES = [edge("0x1000", "0x1010", "cond_true"),
+                 edge("0x1000", "0x1020", "cond_false"),
+                 edge("0x1010", "0x1020", "jump")]
+DIAMOND_FN = ["0x1000", "0x1010", "0x1020"]
+
+WHILE_BLOCKS = [
+    blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                             ins("0x1004", "jl", "0x1010")]),
+    blk("0x1010", "0x1016", [ins("0x1010", "add", "eax, 0x1"),
+                             ins("0x1014", "jmp", "0x1000")]),
+    blk("0x1020", "0x1020", [ins("0x1020", "ret")]),
+]
+WHILE_EDGES = [edge("0x1000", "0x1010", "cond_true"),
+               edge("0x1000", "0x1020", "cond_false"),
+               edge("0x1010", "0x1000", "jump")]
+WHILE_FN = ["0x1000", "0x1010", "0x1020"]
+
+
+def test_if_diamond_structured():
+    out = structure_function("sub_00001000", DIAMOND_FN,
+                             DIAMOND_BLOCKS, DIAMOND_EDGES)
+    assert "if (eax == 0x2) {" in out
+    assert "    eax = 0x1;" in out  # pre-header body kept, indented once
+    assert "        ebx = 0x3;" in out  # then-arm indented inside the if
+    assert "stage-2" in out
+    # merge block still emitted after the diamond
+    assert "return;" in out
+    # no else-arm: else fell through straight into the merge
+    assert "} else {" not in out
+
+
+def test_if_else_diamond_with_else_arm():
+    blocks = DIAMOND_BLOCKS[:2] + [
+        blk("0x1020", "0x1025", [ins("0x1020", "mov", "ecx, 0x7")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")])]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1020", "cond_false"),
+             edge("0x1010", "0x1030", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("sub_00001000", fn, blocks, edges)
+    assert "if (eax == 0x2) {" in out
+    assert "} else {" in out
+    assert "        ecx = 0x7;" in out
+
+
+def test_while_loop_structured():
+    out = structure_function("sub_00001000", WHILE_FN,
+                             WHILE_BLOCKS, WHILE_EDGES)
+    assert "while (eax < 0x5) {" in out
+    assert "        eax += 0x1;" in out  # body inside the loop
+    assert "return;" in out  # exit block still emitted
+
+
+def test_unshaped_cfg_falls_back_to_stage1_lines():
+    # jcc with no preceding cmp/test: condition not recoverable, and no
+    # shape may be guessed - blocks keep stage-1 asm lines.
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "mov", "eax, 0x1"),
+                                 ins("0x1004", "je", "0x1010")]),
+        blk("0x1010", "0x1010", [ins("0x1010", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1010", "cond_false")]
+    out = structure_function("sub_00001000", ["0x1000", "0x1010"],
+                             blocks, edges)
+    assert "if (" not in out and "while (" not in out
+    assert "eax = 0x1;" in out
+    assert "/* asm: je" in out  # jcc preserved, never dropped
+
+
+def test_indirect_and_call_edges_never_crash_structuring():
+    # A call edge is ignored; an extra indirect edge on the then-arm
+    # breaks the strict single-exit guard, so the shape is NOT matched
+    # and stage-1 lines are kept. Structuring never guesses.
+    edges = DIAMOND_EDGES + [edge("0x1000", "0x-1", "call"),
+                             edge("0x1010", "0x-1", "indirect")]
+    out = structure_function("sub_00001000", DIAMOND_FN,
+                             DIAMOND_BLOCKS, edges)
+    assert "if (" not in out and "while (" not in out
+    assert "/* asm: jmp" in out
