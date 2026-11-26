@@ -1,11 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
+import { AnalysisActions } from "../ui";
 
-// Disassembly workspace: IDA-style tri-pane. Left: function list. Center:
-// instruction listing. Right (the centerpiece): the selected function's
-// control-flow graph, laid out and rendered as SVG. All data comes from the
-// orchestrator's get_cfg artifact; nothing is computed from guesses.
+// Disassembly workspace: a serious reverse-engineering environment.
+// Left dock: function navigation. Center: the instruction listing with a
+// selected-instruction detail strip. Right: the control-flow graph with
+// real zoom controls. Splitters between the docks are draggable; graph
+// and listing stay in sync in both directions. All data comes from the
+// orchestrator's get_cfg artifact; cross-references shown here are the
+// artifact's own call edges grouped by function - presentation, not new
+// analysis.
 
 interface Ins {
   va: string;
@@ -41,9 +46,9 @@ interface Cfg {
   coverage: any;
 }
 
-const NODE_W = 210;
-const LINE_H = 13;
-const HEAD_H = 20;
+const NODE_W = 216;
+const LINE_H = 14;
+const HEAD_H = 22;
 const MAX_LINES = 7;
 
 function nodeHeight(b: Block): number {
@@ -82,10 +87,9 @@ function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
   for (const arr of byLayer.values())
     arr.sort((a, b) => order.indexOf(a) - order.indexOf(b));
 
-  // Top-down (IDA-style): each layer is a row; blocks flow downward.
   const pos = new Map<string, { x: number; y: number; h: number }>();
-  const GAP_X = 34;
-  const GAP_Y = 56;
+  const GAP_X = 40;
+  const GAP_Y = 64;
   const layers = [...byLayer.keys()].sort((a, b) => a - b);
   let y = 0;
   let maxW = 100;
@@ -103,20 +107,19 @@ function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
     maxW = Math.max(maxW, x - GAP_X);
     y += rowH + GAP_Y;
   }
-  const maxH = y - GAP_Y;
-  return { pos, out, width: maxW, height: maxH };
+  return { pos, out, width: maxW, height: y - GAP_Y };
 }
 
 function edgeColor(t: string): string {
   switch (t) {
     case "cond_true":
-      return "#3fb950";
+      return "#46b164";
     case "cond_false":
-      return "#f47067";
+      return "#e06c60";
     case "call":
-      return "#d29922";
+      return "#d3a040";
     default:
-      return "#8b9bc0";
+      return "#8d9cae";
   }
 }
 
@@ -128,13 +131,52 @@ function blockKind(fn: Fn, b: Block, out: Edge[] | undefined): string {
   return "normal";
 }
 
-export function CodeWorkspace({ sample }: { sample: Sample | null }) {
+// Draggable splitter between docks.
+function Splitter({ onDrag }: { onDrag: (dx: number) => void }) {
+  const last = useRef<number | null>(null);
+  const move = useCallback(
+    (e: MouseEvent) => {
+      if (last.current === null) return;
+      onDrag(e.clientX - last.current);
+      last.current = e.clientX;
+    },
+    [onDrag]
+  );
+  const up = useCallback(() => {
+    last.current = null;
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    document.body.style.cursor = "";
+  }, [move]);
+  return (
+    <div
+      className="splitter"
+      onMouseDown={(e) => {
+        last.current = e.clientX;
+        document.body.style.cursor = "col-resize";
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+      }}
+    />
+  );
+}
+
+export function CodeWorkspace({
+  sample,
+  onRan,
+}: {
+  sample: Sample | null;
+  onRan?: () => void;
+}) {
   const [cfg, setCfg] = useState<Cfg | null>(null);
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("");
   const [fnSel, setFnSel] = useState<string>("");
   const [blkSel, setBlkSel] = useState<string>("");
+  const [insSel, setInsSel] = useState<Ins | null>(null);
   const [view, setView] = useState({ x: 20, y: 20, k: 1 });
+  const [leftW, setLeftW] = useState(272);
+  const [rightW, setRightW] = useState(560);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<HTMLDivElement>(null);
@@ -151,13 +193,15 @@ export function CodeWorkspace({ sample }: { sample: Sample | null }) {
           return;
         }
         setCfg(c);
-        // default: the entry function (roots come first in the artifact);
-        // fall back to a legible mid-size function, then the largest
         const legible = [...c.functions]
           .filter((f) => f.blocks.length >= 4 && f.blocks.length <= 24)
           .sort((a, b) => b.blocks.length - a.blocks.length)[0];
-        const best = c.functions[0] ?? legible ??
-          [...c.functions].sort((a, b) => b.blocks.length - a.blocks.length)[0];
+        const best =
+          c.functions[0] ??
+          legible ??
+          [...c.functions].sort(
+            (a, b) => b.blocks.length - a.blocks.length
+          )[0];
         setFnSel((cur) => cur || best?.va || "");
       })
       .catch((e) => setErr(String(e)));
@@ -175,31 +219,64 @@ export function CodeWorkspace({ sample }: { sample: Sample | null }) {
     [fn, blockMap, cfg]
   );
 
+  // Cross-references: call edges that cross the selected function's
+  // boundary, grouped as callees (out of this function) and callers
+  // (into it). Pure presentation of artifact edges.
+  const xrefs = useMemo(() => {
+    if (!cfg || !fn) return { callees: [] as string[], callers: [] as string[] };
+    const mine = new Set(fn.blocks);
+    const owner = new Map<string, string>();
+    for (const f of cfg.functions)
+      for (const b of f.blocks) owner.set(b, f.va);
+    const callees = new Set<string>();
+    const callers = new Set<string>();
+    for (const e of cfg.edges) {
+      if (e.type !== "call") continue;
+      const fromFn = owner.get(e.from);
+      const toFn = owner.get(e.to);
+      if (mine.has(e.from) && toFn && toFn !== fn.va) callees.add(toFn);
+      if (mine.has(e.to) && fromFn && fromFn !== fn.va) callers.add(fromFn);
+    }
+    return {
+      callees: [...callees].sort(),
+      callers: [...callers].sort(),
+    };
+  }, [cfg, fn]);
+
+  const fnInsCount = useMemo(
+    () =>
+      fn
+        ? fn.blocks.reduce(
+            (n, s) => n + (blockMap.get(s)?.instruction_count ?? 0),
+            0
+          )
+        : 0,
+    [fn, blockMap]
+  );
+
   const fns = useMemo(() => {
     const all = cfg?.functions ?? [];
     const f = filter.trim().toLowerCase();
     const list = f
       ? all.filter((x) => x.va.toLowerCase().includes(f) || x.kind.includes(f))
       : all;
-    return [...list].sort(
-      (a, b) => parseInt(a.va, 16) - parseInt(b.va, 16)
-    );
+    return [...list].sort((a, b) => parseInt(a.va, 16) - parseInt(b.va, 16));
   }, [cfg, filter]);
 
-  // Fit the whole graph into the pane whenever the selection changes.
-  useEffect(() => {
+  const fitGraph = useCallback(() => {
     if (!lay || !graphRef.current) return;
     const el = graphRef.current;
     const w = el.clientWidth - 48;
     const h = el.clientHeight - 48;
     if (w <= 0 || h <= 0) return;
     const k = Math.min(1, w / lay.width, h / lay.height);
-    setView({
-      x: 24 + Math.max(0, (w - lay.width * k) / 2),
-      y: 24,
-      k,
-    });
-  }, [fnSel, lay?.width, lay?.height]);
+    setView({ x: 24 + Math.max(0, (w - lay.width * k) / 2), y: 24, k });
+  }, [lay]);
+
+  useEffect(fitGraph, [fnSel, lay?.width, lay?.height]);
+
+  const zoom = (factor: number) =>
+    setView((v) => ({ ...v, k: Math.min(4, Math.max(0.12, v.k * factor)) }));
 
   const scrollToBlock = (va: string) => {
     setBlkSel(va);
@@ -214,7 +291,10 @@ export function CodeWorkspace({ sample }: { sample: Sample | null }) {
   if (err)
     return (
       <div className="empty">
-        {err}. Run "recursive disasm" from the sample bar first.
+        {err}.
+        <span className="empty-hint">
+          Run "Recursive disasm" from the workspace toolbar first.
+        </span>
       </div>
     );
   if (!cfg) return <div className="empty">Loading CFG…</div>;
@@ -222,118 +302,201 @@ export function CodeWorkspace({ sample }: { sample: Sample | null }) {
   const cov = cfg.coverage ?? {};
 
   return (
-    <div className="codews">
-      {/* left: functions */}
-      <div className="code-left">
-        <div className="pane-title">Functions ({cfg.functions.length})</div>
-        <input
-          className="fnfilter"
-          placeholder="filter by address or kind…"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        <div className="fnlist">
-          {fns.slice(0, 3000).map((f) => (
-            <div
-              key={f.va}
-              className={
-                "fnrow" + (f.va === fnSel ? " sel" : "")
-              }
-              onClick={() => {
-                setFnSel(f.va);
-                setBlkSel("");
-              }}
-              title={f.note}
-            >
-              <span className="mono">{f.va}</span>
-              <span className="fnkind">{f.kind}</span>
-              {f.candidate && <span className="cand">cand</span>}
+    <div className="codews-wrap">
+      <AnalysisActions sample={sample} only={["cfg"]} onRan={onRan} />
+      <div className="codews">
+        {/* function navigation dock */}
+        <div className="code-left" style={{ width: leftW }}>
+          <div className="pane-title">Functions ({cfg.functions.length})</div>
+          <input
+            className="fnfilter"
+            placeholder="filter by address or kind…"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <div className="fnlist">
+            {fns.slice(0, 3000).map((f) => (
+              <div
+                key={f.va}
+                className={"fnrow" + (f.va === fnSel ? " sel" : "")}
+                onClick={() => {
+                  setFnSel(f.va);
+                  setBlkSel("");
+                  setInsSel(null);
+                }}
+                title={f.note}
+              >
+                <span className="mono">{f.va}</span>
+                <span className="fnkind">{f.kind}</span>
+                {f.candidate && <span className="cand">cand</span>}
+              </div>
+            ))}
+          </div>
+          <div className="covbox">
+            coverage {Math.round((cov.reached_fraction ?? 0) * 1000) / 10}% (
+            {cov.reached_bytes}/{cov.executable_bytes} bytes)
+            <div className="covbar">
+              <div
+                style={{ width: `${(cov.reached_fraction ?? 0) * 100}%` }}
+              />
             </div>
-          ))}
-        </div>
-        <div className="covbox">
-          coverage {Math.round((cov.reached_fraction ?? 0) * 1000) / 10}% (
-          {cov.reached_bytes}/{cov.executable_bytes} bytes)
-          <div className="covbar">
-            <div style={{ width: `${(cov.reached_fraction ?? 0) * 100}%` }} />
+            <div className="note" style={{ marginTop: 6 }}>
+              {cov.note}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* center: instructions */}
-      <div className="code-mid" ref={listRef}>
-        <div className="pane-title">
-          Disassembly — {fn ? fn.va : "—"}{" "}
-          {fn?.candidate ? "(candidate)" : ""}
-        </div>
-        {fn &&
-          fn.blocks
-            .slice()
-            .sort((a, b) => parseInt(a, 16) - parseInt(b, 16))
-            .map((start) => {
-              const b = blockMap.get(start);
-              if (!b) return null;
-              return (
-                <div
-                  key={start}
-                  data-blk={start}
-                  className={
-                    "blk" + (blkSel === start ? " sel" : "")
-                  }
-                  onClick={() => setBlkSel(start)}
-                >
-                  <div className="blkhead mono">{start}</div>
-                  {b.instructions.map((i) => (
-                    <div key={i.va} className="insrow">
-                      <span className="insva mono">
-                        {i.va.replace("0x", "")}
-                      </span>
-                      <span className="insbytes mono">{i.bytes}</span>
-                      <span className="insmn mono">{i.mnemonic}</span>
-                      <span className="insop mono">{i.operands}</span>
+        <Splitter onDrag={(dx) => setLeftW((w) => Math.min(480, Math.max(180, w + dx)))} />
+
+        {/* instruction listing */}
+        <div className="code-mid">
+          <div className="fninfo">
+            <span className="mono fninfo-va">{fn?.va ?? "—"}</span>
+            <span className="chip">{fn?.kind}</span>
+            {fn?.candidate && <span className="chip warn">candidate</span>}
+            <span className="note">
+              {fn?.blocks.length ?? 0} blocks · {fnInsCount} instructions
+            </span>
+            {(xrefs.callers.length > 0 || xrefs.callees.length > 0) && (
+              <span className="fninfo-xrefs">
+                {xrefs.callers.length > 0 && (
+                  <span className="note">
+                    called by{" "}
+                    {xrefs.callers.slice(0, 4).map((c) => (
+                      <button
+                        key={c}
+                        className="xref mono"
+                        onClick={() => setFnSel(c)}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                    {xrefs.callers.length > 4 &&
+                      ` +${xrefs.callers.length - 4}`}
+                  </span>
+                )}
+                {xrefs.callees.length > 0 && (
+                  <span className="note">
+                    calls{" "}
+                    {xrefs.callees.slice(0, 4).map((c) => (
+                      <button
+                        key={c}
+                        className="xref mono"
+                        onClick={() => setFnSel(c)}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                    {xrefs.callees.length > 4 &&
+                      ` +${xrefs.callees.length - 4}`}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+          <div className="inslist" ref={listRef}>
+            {fn &&
+              fn.blocks
+                .slice()
+                .sort((a, b) => parseInt(a, 16) - parseInt(b, 16))
+                .map((start) => {
+                  const b = blockMap.get(start);
+                  if (!b) return null;
+                  return (
+                    <div
+                      key={start}
+                      data-blk={start}
+                      className={"blk" + (blkSel === start ? " sel" : "")}
+                      onClick={() => setBlkSel(start)}
+                    >
+                      <div className="blkhead mono">{start}</div>
+                      {b.instructions.map((i) => (
+                        <div
+                          key={i.va}
+                          className={
+                            "insrow" + (insSel?.va === i.va ? " insel" : "")
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInsSel(i);
+                            setBlkSel(start);
+                          }}
+                        >
+                          <span className="insva mono">
+                            {i.va.replace("0x", "")}
+                          </span>
+                          <span className="insbytes mono">{i.bytes}</span>
+                          <span className="insmn mono">{i.mnemonic}</span>
+                          <span className="insop mono">{i.operands}</span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              );
-            })}
-      </div>
-
-      {/* right: the graph */}
-      <div className="code-right" ref={graphRef}>
-        <div className="pane-title">
-          Control-flow graph — {fn ? `${fn.blocks.length} blocks` : ""}
-          <span className="graphhint">
-            drag to pan · wheel to zoom · click a block
-          </span>
+                  );
+                })}
+          </div>
+          {insSel && (
+            <div className="insdetail">
+              <span className="mono insd-va">{insSel.va}</span>
+              <span className="mono insd-bytes">{insSel.bytes}</span>
+              <span className="mono insd-text">
+                {insSel.mnemonic} {insSel.operands}
+              </span>
+              <span className="note">block {blkSel}</span>
+            </div>
+          )}
         </div>
-        {fn && lay && (
-          <svg
-            className="cfg"
-            onWheel={(e) => {
-              const k = Math.min(
-                4,
-                Math.max(0.15, view.k * (e.deltaY < 0 ? 1.12 : 0.89))
-              );
-              setView({ ...view, k });
-            }}
-            onMouseDown={(e) =>
-              (drag.current = { x: e.clientX, y: e.clientY })
-            }
-            onMouseMove={(e) => {
-              if (!drag.current) return;
-              setView((v) => ({
-                ...v,
-                x: v.x + (e.clientX - drag.current!.x),
-                y: v.y + (e.clientY - drag.current!.y),
-              }));
-              drag.current = { x: e.clientX, y: e.clientY };
-            }}
-            onMouseUp={() => (drag.current = null)}
-            onMouseLeave={() => (drag.current = null)}
-          >
-            <defs>
-              {[["t", "#3fb950"], ["f", "#f47067"], ["j", "#8b9bc0"], ["c", "#d29922"]].map(
-                ([id, col]) => (
+
+        <Splitter
+          onDrag={(dx) => setRightW((w) => Math.min(1100, Math.max(320, w - dx)))}
+        />
+
+        {/* control-flow graph */}
+        <div className="code-right" style={{ width: rightW }} ref={graphRef}>
+          <div className="graphbar">
+            <span className="pane-title" style={{ border: 0, padding: 0 }}>
+              Control-flow graph — {fn ? `${fn.blocks.length} blocks` : ""}
+            </span>
+            <div className="graphctl">
+              <button className="tb-btn" onClick={() => zoom(0.8)} title="Zoom out">
+                −
+              </button>
+              <span className="note" style={{ minWidth: 44, textAlign: "center" }}>
+                {Math.round(view.k * 100)}%
+              </span>
+              <button className="tb-btn" onClick={() => zoom(1.25)} title="Zoom in">
+                +
+              </button>
+              <button className="tb-btn" onClick={fitGraph} title="Fit to pane">
+                Fit
+              </button>
+            </div>
+          </div>
+          {fn && lay && (
+            <svg
+              className="cfg"
+              onWheel={(e) => zoom(e.deltaY < 0 ? 1.12 : 0.89)}
+              onMouseDown={(e) =>
+                (drag.current = { x: e.clientX, y: e.clientY })
+              }
+              onMouseMove={(e) => {
+                if (!drag.current) return;
+                setView((v) => ({
+                  ...v,
+                  x: v.x + (e.clientX - drag.current!.x),
+                  y: v.y + (e.clientY - drag.current!.y),
+                }));
+                drag.current = { x: e.clientX, y: e.clientY };
+              }}
+              onMouseUp={() => (drag.current = null)}
+              onMouseLeave={() => (drag.current = null)}
+            >
+              <defs>
+                {[
+                  ["t", "#46b164"],
+                  ["f", "#e06c60"],
+                  ["j", "#8d9cae"],
+                  ["c", "#d3a040"],
+                ].map(([id, col]) => (
                   <marker
                     key={id}
                     id={"arr-" + id}
@@ -346,98 +509,94 @@ export function CodeWorkspace({ sample }: { sample: Sample | null }) {
                   >
                     <path d="M 0 0 L 10 5 L 0 10 z" fill={col} />
                   </marker>
-                )
-              )}
-            </defs>
-            <g
-              transform={`translate(${view.x},${view.y}) scale(${view.k})`}
-            >
-              {/* edges */}
-              {[...lay.out.entries()].flatMap(([from, es]) =>
-                es.map((e, i) => {
-                  const a = lay.pos.get(e.from);
-                  const bpos = lay.pos.get(e.to);
-                  if (!a || !bpos) return null;
-                  const back = bpos.y <= a.y;
-                  const x1 = a.x + NODE_W / 2;
-                  const y1 = back ? a.y + a.h / 2 : a.y + a.h;
-                  const x2 = bpos.x + NODE_W / 2;
-                  const y2 = back ? bpos.y + bpos.h / 2 : bpos.y;
-                  const col = edgeColor(e.type);
-                  const mk =
-                    e.type === "cond_true"
-                      ? "arr-t"
-                      : e.type === "cond_false"
-                      ? "arr-f"
-                      : e.type === "call"
-                      ? "arr-c"
-                      : "arr-j";
-                  const mx = (x1 + x2) / 2;
+                ))}
+              </defs>
+              <g transform={`translate(${view.x},${view.y}) scale(${view.k})`}>
+                {[...lay.out.entries()].flatMap(([from, es]) =>
+                  es.map((e, i) => {
+                    const a = lay.pos.get(e.from);
+                    const bpos = lay.pos.get(e.to);
+                    if (!a || !bpos) return null;
+                    const back = bpos.y <= a.y;
+                    const x1 = a.x + NODE_W / 2;
+                    const y1 = back ? a.y + a.h / 2 : a.y + a.h;
+                    const x2 = bpos.x + NODE_W / 2;
+                    const y2 = back ? bpos.y + bpos.h / 2 : bpos.y;
+                    const col = edgeColor(e.type);
+                    const mk =
+                      e.type === "cond_true"
+                        ? "arr-t"
+                        : e.type === "cond_false"
+                        ? "arr-f"
+                        : e.type === "call"
+                        ? "arr-c"
+                        : "arr-j";
+                    const mx = (x1 + x2) / 2;
+                    return (
+                      <path
+                        key={from + e.to + i}
+                        d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                        fill="none"
+                        stroke={col}
+                        strokeWidth={1.5}
+                        opacity={0.85}
+                        markerEnd={`url(#${mk})`}
+                      />
+                    );
+                  })
+                )}
+                {fn.blocks.map((start) => {
+                  const b = blockMap.get(start);
+                  const p = lay.pos.get(start);
+                  if (!b || !p) return null;
+                  const kind = blockKind(fn, b, lay.out.get(start));
                   return (
-                    <path
-                      key={from + e.to + i}
-                      d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
-                      fill="none"
-                      stroke={col}
-                      strokeWidth={1.4 / view.k < 1 ? 1 : 1.4}
-                      opacity={0.85}
-                      markerEnd={`url(#${mk})`}
-                    />
+                    <g
+                      key={start}
+                      transform={`translate(${p.x},${p.y})`}
+                      onClick={() => scrollToBlock(start)}
+                      className={
+                        "gnode " + kind + (blkSel === start ? " sel" : "")
+                      }
+                    >
+                      <rect
+                        width={NODE_W}
+                        height={p.h}
+                        rx={5}
+                        className="grect"
+                      />
+                      <text x={9} y={15} className="ghead mono">
+                        {start} · {b.instruction_count} ins
+                      </text>
+                      {b.instructions.slice(0, MAX_LINES).map((ins, j) => (
+                        <text
+                          key={ins.va}
+                          x={9}
+                          y={HEAD_H + 11 + j * LINE_H}
+                          className="gins mono"
+                        >
+                          {ins.mnemonic}{" "}
+                          {ins.operands.length > 26
+                            ? ins.operands.slice(0, 26) + "…"
+                            : ins.operands}
+                        </text>
+                      ))}
+                      {b.instructions.length > MAX_LINES && (
+                        <text
+                          x={9}
+                          y={HEAD_H + 11 + MAX_LINES * LINE_H}
+                          className="gmore mono"
+                        >
+                          … {b.instructions.length - MAX_LINES} more
+                        </text>
+                      )}
+                    </g>
                   );
-                })
-              )}
-              {/* nodes */}
-              {fn.blocks.map((start) => {
-                const b = blockMap.get(start);
-                const p = lay.pos.get(start);
-                if (!b || !p) return null;
-                const kind = blockKind(fn, b, lay.out.get(start));
-                return (
-                  <g
-                    key={start}
-                    transform={`translate(${p.x},${p.y})`}
-                    onClick={() => scrollToBlock(start)}
-                    className={
-                      "gnode " + kind + (blkSel === start ? " sel" : "")
-                    }
-                  >
-                    <rect
-                      width={NODE_W}
-                      height={p.h}
-                      rx={5}
-                      className="grect"
-                    />
-                    <text x={8} y={14} className="ghead mono">
-                      {start} · {b.instruction_count} ins
-                    </text>
-                    {b.instructions.slice(0, MAX_LINES).map((ins, j) => (
-                      <text
-                        key={ins.va}
-                        x={8}
-                        y={HEAD_H + 10 + j * LINE_H}
-                        className="gins mono"
-                      >
-                        {ins.mnemonic}{" "}
-                        {ins.operands.length > 24
-                          ? ins.operands.slice(0, 24) + "…"
-                          : ins.operands}
-                      </text>
-                    ))}
-                    {b.instructions.length > MAX_LINES && (
-                      <text
-                        x={8}
-                        y={HEAD_H + 10 + MAX_LINES * LINE_H}
-                        className="gmore mono"
-                      >
-                        … {b.instructions.length - MAX_LINES} more
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
-        )}
+                })}
+              </g>
+            </svg>
+          )}
+        </div>
       </div>
     </div>
   );
