@@ -34,7 +34,14 @@ jobs:
           pyinstaller scripts/malhound-orchestrator.spec --distpath dist-sidecar --workpath build-sidecar --noconfirm
 
       - name: Smoke test the frozen sidecar
+        shell: bash
         run: |
+          # Stage the core dll in the packaged layout (core/ next to the
+          # exe - the same layout the Tauri staging step ships) so the
+          # smoke test verifies what the installer actually contains.
+          mkdir -p dist-sidecar/core
+          cp core-c/build/Release/malhoundcore.dll dist-sidecar/core/ 2>/dev/null \
+            || cp core-c/build/malhoundcore.dll dist-sidecar/core/
           python scripts/smoke_test.py dist-sidecar/malhound-orchestrator.exe
 
       - name: Stage sidecar + core dll for Tauri
