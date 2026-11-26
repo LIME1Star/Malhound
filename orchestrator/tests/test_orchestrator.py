@@ -139,6 +139,27 @@ def test_static_pipeline(store, pe_file):
     assert job["status"] == "pending" or job["status"]  # row exists
 
 
+def test_static_pipeline_extracts_iocs_from_strings(store, tmp_path):
+    pe = make_min_pe(tmp_path / "ioc.exe")
+    with open(pe, "ab") as f:
+        f.write(b"\x00http://c2.badhost.example/beacon\x00"
+                b"193.168.4.4\x00")
+    inv = store.create_investigation("case")
+    sid = import_sample(store, inv, pe)
+    ctx = JobContext(store, store.job_create("static", "sample", sid),
+                     threading.Event())
+    run_static_analysis(store, ctx, sid)
+    fnd = [f for f in store.findings_for(sid, "iocs")
+           if f["kind"] == "static_iocs"]
+    assert len(fnd) == 1
+    iocs = fnd[0]["data"]["iocs"]
+    assert "http://c2.badhost.example/beacon" in iocs["urls"]
+    assert "193.168.4.4" in iocs["ipv4"]
+    assert "not evidence" in fnd[0]["data"]["note"]
+    # empty categories are reported, not omitted
+    assert iocs["btc_wallets"] == []
+
+
 def test_static_pipeline_rejects_non_pe(store, tmp_path):
     bad = tmp_path / "notpe.bin"
     bad.write_bytes(b"definitely not a pe" * 10)

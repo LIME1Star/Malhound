@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from ..core import parse_pe
 from ..db import Store
+from ..iocs import extract_iocs
 from ..jobs import JobContext
 from ..pedeep import deep_analyze
 from ..samples import sample_bytes
@@ -72,6 +73,19 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
                        "note": "Classification reflects what a string looks "
                                "like; it does not show the string was used at "
                                "runtime."})
+    ctx.check_canceled()
+
+    # Stage 3b: IOC extraction over the extracted strings (P9). Every
+    # category is reported, empty ones included; a string that looks
+    # like an indicator is not evidence it was used at runtime.
+    from ..memanalysis import _IOC_CATEGORIES
+    raw_iocs = extract_iocs([s.value for s in strings])
+    store.add_finding(sample_id, "iocs", "static_iocs",
+                      {"iocs": {cat: raw_iocs.get(cat, [])
+                                for cat in _IOC_CATEGORIES},
+                       "note": "extracted from static strings; a string "
+                               "that looks like an indicator is not "
+                               "evidence it was used at runtime"})
     ctx.check_canceled()
 
     # Stage 4: entropy summary.
