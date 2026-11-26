@@ -138,3 +138,14 @@ def test_find_carve_candidates_no_overlap(tmp_path):
     st = parse_pe(pe).structure
     deep = deep_analyze(pe)
     assert find_carve_candidates(pe, deep, st) == []
+
+
+def test_pe_summary_dlls_and_notable_apis(tmp_path):
+    # putty64: real PE with a normal import table
+    from malhound.unpack import _pe_summary
+    data = Path("/tmp/putty64.exe").read_bytes()
+    s = _pe_summary(data)
+    assert s["is_pe"] is True
+    assert "KERNEL32.dll" in s["dlls"]
+    assert s["import_count"] > 50
+    assert isinstance(s["notable_apis"], list)

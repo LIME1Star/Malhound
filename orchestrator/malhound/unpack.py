@@ -114,20 +114,47 @@ def _safe_name(name: str) -> str:
     return name[:120]
 
 
+# APIs that matter for behavioral reading of a carved component. Presence
+# is import-table evidence only - it says the binary CAN call them, not that
+# it does at runtime.
+_NOTABLE_APIS = {
+    "createmutexa", "createmutexw", "createmutexexa", "openmutexa",
+    "createservicea", "createservicew", "startservicea",
+    "urldownloadtofilea", "urldownloadtofilew",
+    "internetopena", "internetopenw", "internetopenurla",
+    "httpopenrequesta", "httpsendrequesta",
+    "cryptencrypt", "cryptdecrypt", "cryptacquirecontexta",
+    "virtualalloc", "virtualprotect", "writeprocessmemory",
+    "createremotethread", "shellexecutea", "shellexecutew", "winexec",
+    "regsetvalueexa", "regsetvalueexw", "copyfilea", "movefilea",
+    "gettickcount", "sleep", "wsastartup", "socket", "connect",
+}
+
+
 def _pe_summary(data: bytes) -> dict[str, Any]:
     parsed = parse_pe(data)
     if not parsed.is_pe:
         return {"is_pe": False}
     st = parsed.structure
     deep = deep_analyze(data)
-    imps = st.get("imports", {})
-    dlls = sorted(imps) if isinstance(imps, dict) else []
+    imps = st.get("imports", [])
+    dlls, funcs = [], 0
+    notable: set[str] = set()
+    for d in imps if isinstance(imps, list) else []:
+        dlls.append(d.get("dll", "?"))
+        for f in d.get("functions", []):
+            funcs += 1
+            name = (f.get("name") or "").lower()
+            if name in _NOTABLE_APIS:
+                notable.add(f.get("name"))
     return {
         "is_pe": True,
         "machine": st.get("machine"),
         "format": st.get("format"),
         "imphash": deep.get("imports", {}).get("imphash"),
-        "dlls": dlls,
+        "dlls": sorted(dlls),
+        "import_count": funcs,
+        "notable_apis": sorted(notable),
         "signed": deep.get("certificate", {}).get("signed"),
         "overlay_size": deep.get("overlay", {}).get("size", 0),
     }
