@@ -240,3 +240,115 @@ def test_operand_widening_memory_forms():
     assert _operand("dword ptr [esi + 8]") == "*(esi + 8)"
     assert _operand("dword ptr [esi]") == "*esi"
     assert _operand("dword ptr [eax*4 + 8]") is None  # not guessed
+
+
+def test_nested_diamond_inside_then_arm():
+    blocks = [
+        blk("0x1000", "0x100a", [ins("0x1000", "cmp", "eax, 0x1"),
+                                 ins("0x1009", "je", "0x1010")]),
+        # then-arm: an inner diamond
+        blk("0x1010", "0x101a", [ins("0x1010", "cmp", "ebx, 0x2"),
+                                 ins("0x1019", "je", "0x1020")]),
+        blk("0x1020", "0x1025", [ins("0x1020", "mov", "ecx, 0x3"),
+                                 ins("0x1024", "jmp", "0x1030")]),
+        blk("0x1030", "0x1035", [ins("0x1030", "mov", "edx, 0x4"),
+                                 ins("0x1034", "jmp", "0x1040")]),
+        blk("0x1040", "0x1040", [ins("0x1040", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1040", "cond_false"),
+             edge("0x1010", "0x1020", "cond_true"),
+             edge("0x1010", "0x1030", "cond_false"),
+             edge("0x1020", "0x1030", "jump"),
+             edge("0x1030", "0x1040", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030", "0x1040"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "if (eax == 0x1) {" in out
+    assert "    if (ebx == 0x2) {" in out  # nested inside the outer arm
+    assert "            ecx = 0x3;" in out
+    assert "        edx = 0x4;" in out
+
+
+def test_multi_block_then_arm_chain():
+    blocks = [
+        blk("0x1000", "0x100a", [ins("0x1000", "cmp", "eax, 0x1"),
+                                 ins("0x1009", "je", "0x1010")]),
+        blk("0x1010", "0x1015", [ins("0x1010", "mov", "ebx, 0x1"),
+                                 ins("0x1014", "jmp", "0x1020")]),
+        blk("0x1020", "0x1025", [ins("0x1020", "mov", "ecx, 0x2"),
+                                 ins("0x1024", "jmp", "0x1030")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1020", "jump"),
+             edge("0x1020", "0x1030", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "if (eax == 0x1) {" in out
+    assert "        ebx = 0x1;" in out
+    assert "        ecx = 0x2;" in out  # second chain block inside the arm
+    assert "} else {" not in out
+
+
+def test_early_return_guard_structured():
+    blocks = [
+        blk("0x1000", "0x100a", [ins("0x1000", "cmp", "eax, 0x0"),
+                                 ins("0x1009", "je", "0x1010")]),
+        blk("0x1010", "0x1010", [ins("0x1010", "ret")]),
+        blk("0x1020", "0x1025", [ins("0x1020", "mov", "ebx, 0x1"),
+                                 ins("0x1024", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1020", "cond_false")]
+    fn = ["0x1000", "0x1010", "0x1020"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "if (eax == 0x0) {" in out
+    assert "        return;" in out  # guarded early return inside the if
+    assert "    ebx = 0x1;" in out   # continuation stays at top level
+
+
+def test_while_with_multi_block_body():
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                                 ins("0x1004", "jl", "0x1010")]),
+        blk("0x1010", "0x1016", [ins("0x1010", "add", "eax, 0x1"),
+                                 ins("0x1014", "jmp", "0x1020")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "xor", "ebx, ebx"),
+                                 ins("0x1024", "jmp", "0x1000")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1020", "jump"),
+             edge("0x1020", "0x1000", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "while (eax < 0x5) {" in out
+    assert "        eax += 0x1;" in out
+    assert "        ebx ^= ebx;" in out  # second body block in the loop
+    assert "return;" in out
+
+
+def test_arm_with_side_entry_never_structured():
+    # an outside edge jumps into the middle of the would-be then-arm:
+    # not single-entry, so the shape must be refused, never guessed.
+    blocks = [
+        blk("0x1000", "0x100a", [ins("0x1000", "cmp", "eax, 0x1"),
+                                 ins("0x1009", "je", "0x1010")]),
+        blk("0x1010", "0x1015", [ins("0x1010", "mov", "ebx, 0x1"),
+                                 ins("0x1014", "jmp", "0x1020")]),
+        blk("0x1020", "0x1025", [ins("0x1020", "mov", "ecx, 0x2"),
+                                 ins("0x1024", "jmp", "0x1030")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+        blk("0x1040", "0x1045", [ins("0x1040", "jmp", "0x1020")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1020", "jump"),
+             edge("0x1020", "0x1030", "jump"),
+             edge("0x1040", "0x1020", "jump")]  # side entry mid-arm
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030", "0x1040"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "if (" not in out and "while (" not in out
+    assert "/* asm:" in out  # everything kept as honest stage-1 lines

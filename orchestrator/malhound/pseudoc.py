@@ -199,10 +199,14 @@ def _va(x: str) -> int:
 def structure_function(name: str, fn_blocks: list[str],
                        blocks: list[dict[str, Any]],
                        edges: list[dict[str, Any]]) -> str:
-    """Stage-2 structured pseudocode for one function. Recognizes only
-    if/else diamonds and single-header while loops; every other construct
-    keeps stage-1 lines with asm comments. Guards are strict: a shape
-    that does not match exactly is left unstructured, never guessed."""
+    """Stage-2 structured pseudocode for one function. Region
+    structuring over the function's CFG: if/else diamonds (nested and
+    multi-block arms), early-return guards, and single-header while
+    loops are recognized via post-dominator analysis; every other
+    construct keeps stage-1 lines with asm comments. Guards are
+    strict: arms must be single-entry regions with no unresolved
+    indirect exits, a shape that does not match exactly is left
+    unstructured, never guessed."""
     bmap = {_va(b["start"]): b for b in blocks}
     out_edges: dict[int, list[dict[str, Any]]] = {}
     for e in edges:
@@ -214,9 +218,7 @@ def structure_function(name: str, fn_blocks: list[str],
             continue
     order = [_va(b) for b in fn_blocks if _va(b) in bmap]
     order_set = set(order)
-    lines: list[str] = []
     done: set[int] = set()
-
     starts_sorted = sorted(bmap)
 
     def fallthrough_target(addr: int) -> int | None:
@@ -230,90 +232,282 @@ def structure_function(name: str, fn_blocks: list[str],
                 return s
         return None
 
-    def single_jump_to(addr: int) -> int | None:
-        outs = [e for e in out_edges.get(addr, []) if e["type"] == "jump"]
-        if len(outs) == 1 and len(out_edges.get(addr, [])) == 1:
-            try:
-                return _va(outs[0]["to"])
-            except ValueError:
-                return None
-        return None
-
-    i = 0
-    while i < len(order):
-        cur = order[i]
-        if cur in done:
-            i += 1
-            continue
-        blk = bmap[cur]
-        outs = out_edges.get(cur, [])
-        conds = {e["type"]: e for e in outs
-                 if e["type"] in ("cond_true", "cond_false")}
-        cond = _block_condition(blk)
-        structured = False
-
-        if cond and len(conds) == 2:
-            try:
-                t, f = (_va(conds["cond_true"]["to"]),
-                        _va(conds["cond_false"]["to"]))
-            except (KeyError, ValueError):
-                i += 1
-                done.add(cur)
-                lines.extend(_lift_block_body(blk))
+    def succs(addr: int) -> list[int]:
+        """In-function control-flow successors: branch targets, plus
+        the implicit fallthrough for blocks that end without one."""
+        blk = bmap.get(addr)
+        if blk is None:
+            return []
+        ins = blk.get("instructions", [])
+        last = ins[-1].get("mnemonic", "") if ins else ""
+        res: list[int] = []
+        for e in out_edges.get(addr, []):
+            if e["type"] not in ("jump", "cond_true", "cond_false",
+                                 "indirect"):
                 continue
-            in_fn = lambda a: a in order_set
-            # WHILE: one arm jumps straight back to cur, other arm exits.
-            for body_addr, exit_addr, arm in ((t, f, "true"), (f, t, "false")):
-                if (in_fn(body_addr) and body_addr in bmap
-                        and single_jump_to(body_addr) == cur):
-                    lines.extend(_head_body(blk))
-                    c = cond if arm == "true" else f"!({cond})"
-                    lines.append(f"while ({c}) {{")
-                    body = _lift_block_body(bmap[body_addr], drop_tail=1)
-                    lines.extend("    " + ln for ln in body)
-                    lines.append("}")
-                    done.add(cur)
-                    done.add(body_addr)
-                    structured = True
-                    break
-            if not structured and t != f:
-                # IF/ELSE diamond: then-arm ends jumping to the merge; the
-                # else-arm falls through into it (or IS the merge).
-                t_merge = single_jump_to(t) if t in bmap else None
-                f_fall = fallthrough_target(f) if f in bmap else None
-                if t in bmap and t_merge is not None and in_fn(t) and (
-                        f == t_merge or f_fall == t_merge):
-                    lines.extend(_head_body(blk))
-                    lines.append(f"if ({cond}) {{")
-                    lines.extend("    " + ln
-                                 for ln in _lift_block_body(bmap[t],
-                                                            drop_tail=1))
-                    if f != t_merge and f in bmap:
-                        lines.append("} else {")
-                        lines.extend("    " + ln
-                                     for ln in _lift_block_body(bmap[f]))
-                        done.add(f)
-                    lines.append("}")
-                    done.add(cur)
-                    done.add(t)
-                    structured = True
+            try:
+                v = _va(e["to"])
+            except ValueError:
+                continue
+            if v in order_set and v not in res:
+                res.append(v)
+        if last in _JCC:
+            ft = fallthrough_target(addr)
+            if ft in order_set and ft not in res:
+                res.append(ft)
+            return res
+        if last == "jmp" or last.startswith("ret"):
+            return res
+        if not res:
+            ft = fallthrough_target(addr)
+            if ft in order_set:
+                res.append(ft)
+        return res
 
-        if not structured:
-            lines.extend(_lift_block_body(blk))
-            done.add(cur)
-        i += 1
+    succ_map = {a: succs(a) for a in order_set}
+    rev: dict[int, list[int]] = {}
+    for a, ss in succ_map.items():
+        for t in ss:
+            rev.setdefault(t, []).append(a)
 
-    lifted = sum(1 for ln in lines if not ln.startswith(("/* asm:", "if",
-                 "}", "while")))
-    header = [f"// {name} - stage-2 lifting: if/else diamonds and simple"
-              " while loops structured;",
+    def has_indirect(addr: int) -> bool:
+        return any(e["type"] == "indirect" for e in out_edges.get(addr, []))
+
+    EXIT = None  # virtual exit node for post-dominator analysis
+    pdom: dict = {a: set(order_set) | {EXIT} for a in order_set}
+    pdom[EXIT] = {EXIT}
+    changed = True
+    while changed:
+        changed = False
+        for a in order_set:
+            ss = succ_map[a] or [EXIT]
+            inter = None
+            for t in ss:
+                inter = pdom[t] if inter is None else inter & pdom[t]
+            new = {a} | inter
+            if new != pdom[a]:
+                pdom[a] = new
+                changed = True
+
+    def ipdom(a: int) -> int | None:
+        """Immediate post-dominator: the proper post-dominator closest
+        to a (proper post-dominators of a node form a chain)."""
+        proper = [p for p in pdom[a] if p != a and p is not EXIT]
+        if not proper:
+            return None
+        return max(proper, key=lambda p: len(pdom[p]))
+
+    def fwd(start: int, blockers: frozenset = frozenset()) -> set[int]:
+        seen: set[int] = set()
+        stack = [start]
+        while stack:
+            x = stack.pop()
+            if x in seen or x in blockers or x not in order_set:
+                continue
+            seen.add(x)
+            stack.extend(succ_map[x])
+        return seen
+
+    def bwd(start: int) -> set[int]:
+        seen: set[int] = set()
+        stack = [start]
+        while stack:
+            x = stack.pop()
+            if x in seen or x not in order_set:
+                continue
+            seen.add(x)
+            stack.extend(rev.get(x, []))
+        return seen
+
+    def single_entry(region: set[int], entry_src: int) -> bool:
+        """Every in-region predecessor of a region block is inside the
+        region, except edges from the structuring head itself."""
+        for b in region:
+            for p in rev.get(b, []):
+                if p not in region and p != entry_src:
+                    return False
+        return True
+
+    def lift_in_region(addr: int, drop_ok: frozenset) -> list[str]:
+        """Stage-1 lines for one block. A final unconditional jmp whose
+        only target is the region's own exit (the merge or the loop
+        header) is dropped - structured flow carries it. Any other jmp
+        stays as an asm comment so no edge is ever hidden."""
+        blk = bmap[addr]
+        ins = blk.get("instructions", [])
+        ss = succ_map.get(addr, [])
+        if (ins and ins[-1].get("mnemonic") == "jmp" and len(ss) == 1
+                and ss[0] in drop_ok):
+            ins = ins[:-1]
+        out = []
+        for i in ins:
+            line = lift_instruction(i)
+            if line:
+                out.append(line)
+        return out
+
+    def terminal_arm(start: int, head: int) -> set[int] | None:
+        """Region hanging off one arm that never rejoins the function:
+        all its blocks' successors stay inside it and at least one ends
+        in ret. Used for early-return guards."""
+        region = fwd(start)
+        if not region or start not in region:
+            return None
+        if any(has_indirect(b) for b in region):
+            return None
+        for b in region:
+            if any(t not in region for t in succ_map[b]):
+                return None
+        blk_ends_ret = any(
+            (lambda ins: ins and ins[-1].get("mnemonic", "")
+             .startswith("ret"))(bmap[b].get("instructions", []))
+            for b in region)
+        if not blk_ends_ret:
+            return None
+        if not single_entry(region, head):
+            return None
+        return region
+
+    def structure_region(allowed: set[int], indent: str,
+                         drop_ok: frozenset, depth: int = 0) -> list[str]:
+        lines: list[str] = []
+        if depth > 12:  # pathological nesting: keep stage-1 lines
+            for a in sorted(allowed):
+                if a not in done:
+                    done.add(a)
+                    lines.extend(indent + l
+                                 for l in lift_in_region(a, drop_ok))
+            return lines
+        for cur in sorted(allowed):
+            if cur in done or cur not in allowed:
+                continue
+            blk = bmap[cur]
+            r = _cond_split(blk)
+            outs = out_edges.get(cur, [])
+            conds = {e["type"]: e for e in outs
+                     if e["type"] in ("cond_true", "cond_false")}
+            structured = False
+            if r and len(conds) == 2:
+                cond = r[0]
+                try:
+                    t = _va(conds["cond_true"]["to"])
+                    f = _va(conds["cond_false"]["to"])
+                except (KeyError, ValueError):
+                    t = f = -1  # type: int
+                if t in order_set and f in order_set and t != f:
+                    # WHILE: one arm reaches back to this head.
+                    loop_arm = None
+                    for body_addr, arm in ((t, "true"), (f, "false")):
+                        if body_addr != cur and cur in fwd(body_addr):
+                            loop_arm = (body_addr, arm)
+                            break
+                    if loop_arm:
+                        body_addr, arm = loop_arm
+                        exit_addr = f if body_addr == t else t
+                        body = (fwd(body_addr) & bwd(cur)) - {cur}
+                        if (body and exit_addr not in body
+                                and not (body & done)
+                                and not any(has_indirect(b) for b in body)
+                                and single_entry(body, cur)):
+                            done.add(cur)
+                            lines.extend(indent + l
+                                         for l in _head_body(blk))
+                            c = cond if arm == "true" else f"!({cond})"
+                            lines.append(indent + f"while ({c}) {{")
+                            lines.extend(structure_region(
+                                body, indent + "    ",
+                                frozenset({cur}), depth + 1))
+                            lines.append(indent + "}")
+                            structured = True
+                    if not structured:
+                        # EARLY RETURN: one arm is terminal, the other
+                        # is the function's continuation.
+                        term = None
+                        for arm_addr, arm in ((t, "true"), (f, "false")):
+                            other = f if arm_addr == t else t
+                            region = terminal_arm(arm_addr, cur)
+                            if (region and cur not in region
+                                    and not (region & done)
+                                    and other in order_set
+                                    and other not in region):
+                                term = (region, arm)
+                                break
+                        if term:
+                            region, arm = term
+                            done.add(cur)
+                            lines.extend(indent + l
+                                         for l in _head_body(blk))
+                            c = cond if arm == "true" else f"!({cond})"
+                            lines.append(indent + f"if ({c}) {{")
+                            lines.extend(structure_region(
+                                region, indent + "    ",
+                                frozenset(), depth + 1))
+                            lines.append(indent + "}")
+                            structured = True
+                    if not structured:
+                        # IF/ELSE diamond: immediate post-dominator is
+                        # the merge; arms are everything reached without
+                        # passing through it.
+                        m = ipdom(cur)
+                        if (m is not None and m in order_set
+                                and m not in done):
+                            then_set = (set() if t == m else
+                                        fwd(t, frozenset({m})))
+                            else_set = (set() if f == m else
+                                        fwd(f, frozenset({m})))
+                            if ((then_set or else_set)
+                                    and cur not in then_set
+                                    and cur not in else_set
+                                    and not (then_set & else_set)
+                                    and not ((then_set | else_set) & done)
+                                    and not any(has_indirect(b)
+                                                for b in then_set | else_set)
+                                    and (not then_set
+                                         or single_entry(then_set, cur))
+                                    and (not else_set
+                                         or single_entry(else_set, cur))):
+                                done.add(cur)
+                                lines.extend(indent + l
+                                             for l in _head_body(blk))
+                                if then_set and else_set:
+                                    lines.append(indent + f"if ({cond}) {{")
+                                    lines.extend(structure_region(
+                                        then_set, indent + "    ",
+                                        frozenset({m}), depth + 1))
+                                    lines.append(indent + "} else {")
+                                    lines.extend(structure_region(
+                                        else_set, indent + "    ",
+                                        frozenset({m}), depth + 1))
+                                    lines.append(indent + "}")
+                                elif then_set:
+                                    lines.append(indent + f"if ({cond}) {{")
+                                    lines.extend(structure_region(
+                                        then_set, indent + "    ",
+                                        frozenset({m}), depth + 1))
+                                    lines.append(indent + "}")
+                                else:
+                                    lines.append(
+                                        indent + f"if (!({cond})) {{")
+                                    lines.extend(structure_region(
+                                        else_set, indent + "    ",
+                                        frozenset({m}), depth + 1))
+                                    lines.append(indent + "}")
+                                structured = True
+            if not structured:
+                done.add(cur)
+                lines.extend(indent + l
+                             for l in lift_in_region(cur, drop_ok))
+        return lines
+
+    lines = structure_region(order_set, "", frozenset())
+    header = [f"// {name} - stage-2 lifting: if/else diamonds, early"
+              " returns and simple while loops structured;",
               "// no type recovery; unshaped regions keep stage-1 asm"
               " comments;",
               f"// structured over {len(order)} blocks."]
     body = "\n".join("    " + ln for ln in lines)
     return (f"void {name}(void) {{\n" + "\n".join(header)
             + f"\n{body}\n}}")
-
 
 def lift_function(name: str, instructions: list[dict[str, Any]]) -> str:
     """A whole function -> a pseudocode block with an honest header."""

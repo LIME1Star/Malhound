@@ -492,8 +492,10 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                 stage = 2
                 limitations = [
                     "control-flow structuring covers if/else diamonds "
-                    "and single-header while loops only; other shapes "
-                    "keep stage-1 lines",
+                    "(nested, multi-block arms), early-return guards "
+                    "and single-header while loops; other shapes "
+                    "(do-while, switch, irreducible flow) keep "
+                    "stage-1 lines",
                     "no type recovery; all values unknown-width ints",
                     "unrecognized instructions preserved as asm comments",
                 ]
