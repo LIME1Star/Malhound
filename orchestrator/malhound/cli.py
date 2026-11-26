@@ -10,6 +10,7 @@ Actions:
   list_investigations    {}
   import_sample          {investigation_id, path}
   run_static_analysis    {sample_id}            (blocking in this build)
+  run_unpack           {sample_id, passwords?, max_depth?}  (recursive inert unpacking)
   run_disassembly        {sample_id}
   correlate              {sample_id}
   get_hypotheses         {sample_id}
@@ -45,6 +46,7 @@ from .rdisasm import recursive_disassemble
 from .rules import (build_feature_bundle, capa_match, default_rule_dirs,
                     load_capa_rules, parse_yara_rules, yara_match)
 from .strings import extract_strings
+from .unpack import unpack_bytes
 from .strdec import xor_single_byte
 
 
@@ -101,6 +103,16 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             sid = payload["sample_id"]
             out = deep_analyze(sample_bytes(store, sid))
             store.add_finding(sid, "structure", "pe_deep", out)
+            return out
+        if action == "run_unpack":
+            sid = payload["sample_id"]
+            outdir = store.root / "artifacts" / f"sample-{sid}-carved"
+            out = unpack_bytes(
+                f"sample-{sid}", sample_bytes(store, sid), outdir,
+                passwords=payload.get("passwords"),
+                max_depth=int(payload.get("max_depth", 4)))
+            store.add_finding(sid, "unpack", "recursive_unpack",
+                              {k: v for k, v in out.items() if k != "tree"})
             return out
         if action == "find_decode_stubs":
             return find_decode_stub_candidates(
