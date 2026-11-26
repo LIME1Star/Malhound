@@ -70,8 +70,20 @@ export const api = {
     call<any>("emulate_range", { sample_id, start_rva }),
   runRules: (sample_id: number) =>
     call<any>("run_rules", { sample_id }),
-  verifyVm: (vm_name: string, allow_contained_network: boolean = false) =>
-    call<any>("verify_vm", { vm_name, allow_contained_network }),
+  verifyVm: (vm_name: string, allow_contained_network: boolean = false,
+             use_saved_profile: boolean = false) =>
+    call<any>("verify_vm", { vm_name, allow_contained_network,
+                             use_saved_profile }),
+  listVmProfiles: () => call<any[]>("list_vm_profiles", {}),
+  saveVmProfile: (profile: object) =>
+    call<any>("save_vm_profile", profile),
+  deleteVmProfile: (name: string) =>
+    call<any>("delete_vm_profile", { name }),
+  preflightVm: (vm_name: string, guest_password: string = "") =>
+    call<any>("preflight_vm", { vm_name, guest_password }),
+  requestRun: (sample_id: number, vm_name: string,
+               guest_password: string = "") =>
+    call<any>("request_dynamic_run", { sample_id, vm_name, guest_password }),
   listRuns: (sample_id?: number) =>
     call<any[]>("list_runs", sample_id ? { sample_id } : {}),
   listAnnotations: (target_type: string, target_id: number) =>

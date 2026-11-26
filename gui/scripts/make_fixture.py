@@ -94,6 +94,14 @@ def main() -> None:
                     "analysis is unavailable. No run was started and "
                     "nothing was executed.",
         },
+        "list_vm_profiles": [],
+        "save_vm_profile": {"name": "demo", "clean_snapshot": "clean",
+                            "guest_user": "", "frida_address": "",
+                            "allow_contained_network": False},
+        "delete_vm_profile": {"deleted": True},
+        "preflight_vm": {"ok": False, "steps": [
+            {"step": "provider_available", "ok": False,
+             "detail": "VBoxManage not found on this host"}]},
         "preview_report": {"html": rep_html,
                            "path": "/data/artifacts/report-preview-1.html"},
         "timeline": [],

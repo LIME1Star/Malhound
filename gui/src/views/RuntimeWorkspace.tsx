@@ -2,9 +2,13 @@ import React, { useEffect, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
 
-// Runtime Analysis workspace. Dynamic analysis runs ONLY inside a verified
-// isolated Windows VM; when no provider/VM is available the workspace says
-// so plainly and nothing can be launched. No simulated events, ever.
+// Runtime Analysis workspace. Dynamic analysis runs ONLY inside the
+// analyst's own verified, isolated VirtualBox Windows guest - MALHOUND
+// neither ships nor creates a VM, and never runs a sample on this host.
+// The pipeline (gate -> restore -> start -> deliver -> Frida collection)
+// is implemented but UNTESTED on a real guest; the preflight check below
+// is how the analyst proves it on their own machine. No simulated
+// events, ever.
 
 interface Check {
   name: string;
@@ -26,22 +30,52 @@ interface Run {
   ended_at: number | null;
   isolation_report: string | null;
 }
+interface VmProfile {
+  name: string;
+  clean_snapshot: string;
+  guest_user: string;
+  frida_address: string;
+  allow_contained_network: boolean;
+}
+interface PreflightStep {
+  step: string;
+  ok: boolean;
+  detail: string;
+}
+interface PreflightResult {
+  ok: boolean;
+  steps: PreflightStep[];
+  error?: string;
+}
 
 // The exact checks verify_or_refuse runs before any launch (mirrors
 // malhound/dynamic/vm.py VirtualBoxProvider.verify).
 const ISOLATION_CHECKS: [string, string][] = [
   ["guest_os_windows", "the guest OS must be Windows"],
-  ["snapshot_present", "a clean snapshot exists to restore after the run"],
-  ["clipboard_disabled", "host/guest clipboard sharing is off"],
-  ["drag_and_drop_disabled", "host/guest drag-and-drop is off"],
+  ["snapshot_present", "the clean snapshot exists BY NAME (existence alone does not pass)"],
+  ["clipboard_disabled", "clipboard sharing passes only on the literal 'disabled' setting"],
+  ["drag_and_drop_disabled", "drag-and-drop passes only on the literal 'disabled' setting"],
   ["no_shared_folders", "no shared folders between host and guest"],
   ["network_contained", "all NICs detached, or a contained network explicitly allowed"],
   ["guest_additions_no_host_fs", "guest additions expose no host filesystem channel"],
 ];
 
+// Guest preparation steps for the analyst's own VM.
+const SETUP_STEPS: string[] = [
+  "Create a Windows 10/11 VM in VirtualBox on this machine. MALHOUND does not create or manage the VM for you.",
+  "Install VirtualBox Guest Additions inside the guest - MALHOUND uses authenticated guest control (guestcontrol) to deliver the sample and run commands; without additions nothing can be delivered.",
+  "Create a guest user account for MALHOUND and note its username. The password is asked per preflight/run and is never saved.",
+  "VM settings -> General -> Advanced: set Shared Clipboard and Drag'n'Drop to Disabled. Any other value, including an unreadable one, fails the gate.",
+  "Remove every shared folder (VM settings -> Shared Folders). A single mapping gives the guest a host-filesystem channel and fails the gate.",
+  "Networking: detach all adapters for maximum isolation, or use Host-only and enable 'allow contained network' in the profile. NAT and bridged never pass.",
+  "Inside the guest, install frida-server (same major version as the host frida package) and start it. Note the guest IP on the host-only network; the Frida address is <guest-ip>:27042. Leave empty to skip the Frida probe and collection.",
+  "Shut the guest down cleanly, then take a snapshot named exactly what you put in 'clean snapshot' below (default: clean). Every run restores this snapshot first.",
+  "Save the profile, enter the guest password, and Run preflight. Preflight powers your VM on and off and restores the snapshot; every step reports pass/fail with evidence.",
+];
+
 // The API hooks the guest agent attaches during a run (mirrors
-// malhound/dynamic/run.py FRIDA_AGENT_SCRIPT). Collection limits are
-// reported, never hidden.
+// malhound/dynamic/agent.py FRIDA_AGENT_SCRIPT). Hooks that fail to
+// attach are reported as limitation events, never hidden.
 const RUN_HOOKS: [string, string][] = [
   ["process", "CreateProcessW, CreateRemoteThread"],
   ["file", "CreateFileW, WriteFile"],
@@ -51,13 +85,29 @@ const RUN_HOOKS: [string, string][] = [
 ];
 
 export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
-  const [vmName, setVmName] = useState("win11-analysis");
-  const [allowNet, setAllowNet] = useState(false);
+  const [profiles, setProfiles] = useState<VmProfile[]>([]);
+  const [sel, setSel] = useState("");
+  const [form, setForm] = useState<VmProfile>({
+    name: "",
+    clean_snapshot: "clean",
+    guest_user: "",
+    frida_address: "",
+    allow_contained_network: false,
+  });
+  const [password, setPassword] = useState("");
   const [verify, setVerify] = useState<VerifyResult | null>(null);
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+  const [busy, setBusy] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
   const [runSel, setRunSel] = useState<number | null>(null);
   const [events, setEvents] = useState<any[] | null>(null);
   const [msg, setMsg] = useState("");
+
+  const refreshProfiles = () =>
+    api.listVmProfiles().then(setProfiles).catch((e) => setMsg(String(e)));
+  useEffect(() => {
+    refreshProfiles();
+  }, []);
 
   const refreshRuns = () => {
     if (!sample) return;
@@ -73,37 +123,203 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
     api.timeline(runSel).then(setEvents).catch(() => setEvents([]));
   }, [runSel]);
 
+  const pick = (name: string) => {
+    setSel(name);
+    const p = profiles.find((x) => x.name === name);
+    if (p) setForm({ ...p });
+  };
+
+  const vmName = form.name.trim();
+
   if (!sample)
     return <div className="empty">Pick a sample to open runtime analysis.</div>;
 
   return (
     <div className="rtws">
       <div className="banner">
-        Dynamic analysis executes only inside a verified, isolated Windows
-        VM. MALHOUND never runs a sample on this host, and refuses to launch
-        when isolation cannot be verified.
+        Dynamic analysis executes only inside YOUR verified, isolated
+        VirtualBox Windows guest. MALHOUND never runs a sample on this
+        host, refuses to launch when isolation cannot be verified, and the
+        collection pipeline is implemented but untested on a real guest
+        until your preflight passes.
       </div>
       <div className="rtgrid">
         <div className="card">
-          <h3>Isolation gate</h3>
+          <h3>Your analysis VM</h3>
           <label className="fld">
-            VM name
-            <input value={vmName} onChange={(e) => setVmName(e.target.value)} />
+            Saved profiles
+            <select value={sel} onChange={(e) => pick(e.target.value)}>
+              <option value="">- new / unsaved -</option>
+              {profiles.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="fld">
+            VM name (as in VirtualBox)
+            <input
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </label>
+          <label className="fld">
+            Clean snapshot name
+            <input
+              value={form.clean_snapshot}
+              onChange={(e) =>
+                setForm({ ...form, clean_snapshot: e.target.value })
+              }
+            />
+          </label>
+          <label className="fld">
+            Guest user (guest control account)
+            <input
+              value={form.guest_user}
+              onChange={(e) =>
+                setForm({ ...form, guest_user: e.target.value })
+              }
+            />
+          </label>
+          <label className="fld">
+            Frida address (guest-ip:27042, optional)
+            <input
+              value={form.frida_address}
+              onChange={(e) =>
+                setForm({ ...form, frida_address: e.target.value })
+              }
+            />
           </label>
           <label className="fld row">
             <input
               type="checkbox"
-              checked={allowNet}
-              onChange={(e) => setAllowNet(e.target.checked)}
+              checked={form.allow_contained_network}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  allow_contained_network: e.target.checked,
+                })
+              }
             />
             allow contained network (host-only / intnet)
           </label>
           <div className="btnrow">
             <button
               className="act"
+              disabled={!vmName}
               onClick={() =>
                 api
-                  .verifyVm(vmName, allowNet)
+                  .saveVmProfile(form)
+                  .then(() => {
+                    setMsg(`Profile '${vmName}' saved.`);
+                    setSel(vmName);
+                    refreshProfiles();
+                  })
+                  .catch((e) => setMsg(String(e)))
+              }
+            >
+              Save profile
+            </button>
+            <button
+              className="act danger"
+              disabled={!sel}
+              onClick={() =>
+                api
+                  .deleteVmProfile(sel)
+                  .then(() => {
+                    setSel("");
+                    setMsg(`Profile '${sel}' deleted.`);
+                    refreshProfiles();
+                  })
+                  .catch((e) => setMsg(String(e)))
+              }
+            >
+              Delete
+            </button>
+          </div>
+          {msg && <div className="note">{msg}</div>}
+        </div>
+
+        <div className="card">
+          <h3>Prepare your guest (one-time)</h3>
+          <div className="steps">
+            {SETUP_STEPS.map((s, i) => (
+              <div key={i} className="step">
+                <span className="stepnum">{i + 1}</span>
+                <span className="cdetail">{s}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="rtgrid">
+        <div className="card">
+          <h3>Preflight - prove it on your machine</h3>
+          <div className="note">
+            Runs the full lifecycle against your VM: isolation gate,
+            restore clean snapshot, headless start, guest-control probe
+            (a harmless echo), file-copy probe, optional Frida
+            reachability, poweroff, restore. Your VM will power on and
+            off. Nothing malicious is executed.
+          </div>
+          <label className="fld">
+            Guest password (asked every time, never saved)
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <div className="btnrow">
+            <button
+              className="act"
+              disabled={!vmName || busy}
+              onClick={() => {
+                setBusy(true);
+                setPreflight(null);
+                api
+                  .preflightVm(vmName, password)
+                  .then(setPreflight)
+                  .catch((e) => setMsg(String(e)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {busy ? "Running preflight..." : "Run preflight"}
+            </button>
+          </div>
+          {preflight && (
+            <div className="checks">
+              {preflight.error && <div className="warn">{preflight.error}</div>}
+              {preflight.steps.map((s) => (
+                <div
+                  key={s.step}
+                  className={"check " + (s.ok ? "ok" : "bad")}
+                >
+                  <span className="cmark">{s.ok ? "✓" : "✗"}</span>
+                  <span className="cname">{s.step}</span>
+                  <span className="cdetail">{s.detail}</span>
+                </div>
+              ))}
+              <div className={"verdict " + (preflight.ok ? "ok" : "bad")}>
+                {preflight.ok
+                  ? "Lifecycle validated on your VM. The dynamic pipeline is proven on this machine."
+                  : "Preflight failed - the step marked above must pass before MALHOUND can use this guest."}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <h3>Isolation gate</h3>
+          <div className="btnrow">
+            <button
+              className="act"
+              disabled={!vmName}
+              onClick={() =>
+                api
+                  .verifyVm(vmName, form.allow_contained_network, !!sel)
                   .then(setVerify)
                   .catch((e) => setMsg(String(e)))
               }
@@ -120,7 +336,7 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
               }
               onClick={() =>
                 api
-                  .requestDynamicRun(sample.id, vmName)
+                  .requestRun(sample.id, vmName, password)
                   .then((r) => {
                     setMsg(
                       r.status === "refused"
@@ -152,15 +368,16 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
               {verify.provider_available && verify.checks && (
                 <div className={"verdict " + (verify.verified ? "ok" : "bad")}>
                   {verify.verified
-                    ? "Isolation verified. Note: execution is not wired yet - requesting a run records the gate result only; nothing is launched."
+                    ? "Isolation verified for this guest. Requesting a run starts the real pipeline: restore snapshot, start VM, deliver sample, attach Frida collector."
                     : "Isolation NOT verified - MALHOUND will refuse to launch."}
                 </div>
               )}
             </div>
           )}
-          {msg && <div className="note">{msg}</div>}
         </div>
+      </div>
 
+      <div className="rtgrid">
         <div className="card">
           <h3>Runs ({runs.length})</h3>
           {runs.length === 0 && (
@@ -198,8 +415,6 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             </div>
           )}
         </div>
-      </div>
-      <div className="rtgrid">
         <div className="card">
           <h3>Isolation requirements (checked before every run)</h3>
           <div className="checks">
@@ -211,12 +426,12 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             ))}
           </div>
           <div className="note">
-            Every check must pass or the run is refused, and the refusal is
-            recorded with its reason.
+            Every check fails closed: a missing or unreadable value is a
+            failure, and the refusal is recorded with its reason.
           </div>
         </div>
         <div className="card">
-          <h3>Planned collection set (not wired yet)</h3>
+          <h3>Collection set (implemented, untested on a real VM)</h3>
           <div className="checks">
             {RUN_HOOKS.map(([cat, apis]) => (
               <div key={cat} className="check">
@@ -226,11 +441,13 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             ))}
           </div>
           <div className="note">
-            Instrumentation is not implemented yet: no Frida agent runs,
-            so no runtime events are collected and a "run" only records the
-            isolation gate result. When instrumentation lands, hooks that
-            fail to attach and arguments this build cannot decode will be
-            reported as collection limitations, never implied as observed.
+            The Frida collector is implemented: during a run it attaches
+            these hooks inside your guest and streams normalized events to
+            the timeline. Hooks that fail to attach and arguments this
+            build cannot decode are reported as collection limitations,
+            never implied as observed. End-to-end collection is proven
+            only when your preflight passes and a real run produces
+            events.
           </div>
         </div>
       </div>
