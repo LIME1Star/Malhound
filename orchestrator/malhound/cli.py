@@ -38,6 +38,7 @@ from .analysis.static_analysis import run_static_analysis
 from .correlation.engine import correlate_sample
 from .dynamic.run import DynamicRunner
 from .dynamic.vm import VMProfile
+from .emulate import emulate_range, find_decode_stub_candidates
 from .pedeep import deep_analyze
 from .report.report import export_json, render_html
 from .rdisasm import recursive_disassemble
@@ -96,6 +97,17 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             sid = payload["sample_id"]
             out = deep_analyze(sample_bytes(store, sid))
             store.add_finding(sid, "structure", "pe_deep", out)
+            return out
+        if action == "find_decode_stubs":
+            return find_decode_stub_candidates(
+                sample_bytes(store, payload["sample_id"]))
+        if action == "emulate_range":
+            sid = payload["sample_id"]
+            out = emulate_range(sample_bytes(store, sid),
+                                int(str(payload["start_rva"]), 16))
+            store.add_finding(sid, "strings", "emulation_recovery",
+                              {k: v for k, v in out.items() if k != "recovered"}
+                              | {"recovered_preview": out["recovered"][:20]})
             return out
         if action == "correlate":
             return {"created_hypotheses": correlate_sample(
