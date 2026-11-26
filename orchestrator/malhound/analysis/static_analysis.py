@@ -1,0 +1,85 @@
+"""Static-analysis pipeline: runs the C core, string extraction and entropy
+over a sample and records every stage as findings, including failures and
+partial results (PRD 14: do not silently omit failed stages).
+"""
+from __future__ import annotations
+
+from ..core import parse_pe
+from ..db import Store
+from ..jobs import JobContext
+from ..samples import sample_bytes
+from ..strings import extract_strings
+
+
+def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
+    store.set_sample_status(sample_id, "analyzing_static")
+    ctx.progress(0.05, "reading sample")
+    data = sample_bytes(store, sample_id)
+    ctx.check_canceled()
+
+    # Stage 1: structure via the C core.
+    ctx.progress(0.2, "parsing PE structure")
+    result = parse_pe(data)
+    store.add_finding(sample_id, "structure", "pe_parse_status",
+                      {"status": result.status,
+                       "anomaly_count": len(result.structure.get("anomalies", []))})
+    if not result.is_pe:
+        store.add_finding(sample_id, "structure", "unsupported_file",
+                          {"status": result.status,
+                           "anomalies": result.structure.get("anomalies", []),
+                           "note": "File is not a supported PE; deeper static "
+                                   "analysis was not attempted rather than "
+                                   "misinterpreting it."})
+        store.set_sample_status(sample_id, "static_failed_not_pe")
+        return
+
+    art = store.root / "artifacts" / f"sample-{sample_id}-structure.json"
+    import json
+    art.write_text(json.dumps(result.structure, indent=1))
+    store.add_finding(sample_id, "structure", "pe_structure",
+                      {"artifact": art.name,
+                       "machine": result.structure.get("machine"),
+                       "sections": len(result.structure.get("sections", [])),
+                       "imports": len(result.structure.get("imports", [])),
+                       "exports": len(result.structure.get("exports", [])),
+                       "indicators": result.structure.get("indicators", []),
+                       "anomalies": result.structure.get("anomalies", [])})
+    ctx.check_canceled()
+
+    # Stage 2: imports/exports as searchable rows.
+    ctx.progress(0.45, "indexing imports and exports")
+    for dll in result.structure.get("imports", []):
+        store.add_finding(sample_id, "imports", "imported_dll", dll)
+    for dll in result.structure.get("delay_imports", []):
+        store.add_finding(sample_id, "imports", "delay_imported_dll", dll)
+    for exp in result.structure.get("exports", []):
+        store.add_finding(sample_id, "exports", "exported_symbol", exp)
+    ctx.check_canceled()
+
+    # Stage 3: strings.
+    ctx.progress(0.65, "extracting strings")
+    strings = extract_strings(data)
+    classified: dict[str, int] = {}
+    for s in strings:
+        classified[s.classification] = classified.get(s.classification, 0) + 1
+    art = store.root / "artifacts" / f"sample-{sample_id}-strings.json"
+    art.write_text(json.dumps([s._asdict() for s in strings]))
+    store.add_finding(sample_id, "strings", "string_table",
+                      {"artifact": art.name, "count": len(strings),
+                       "by_classification": classified,
+                       "note": "Classification reflects what a string looks "
+                               "like; it does not show the string was used at "
+                               "runtime."})
+    ctx.check_canceled()
+
+    # Stage 4: entropy summary.
+    ctx.progress(0.85, "entropy analysis")
+    ent = result.structure.get("entropy_detail", {})
+    store.add_finding(sample_id, "entropy", "entropy_summary", {
+        "file_entropy": ent.get("file_entropy"),
+        "sections": ent.get("sections", []),
+        "explanation": ent.get("explanation"),
+    })
+
+    store.set_sample_status(sample_id, "static_complete")
+    ctx.progress(1.0, "static analysis complete")
