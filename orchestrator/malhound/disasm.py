@@ -179,15 +179,18 @@ def disassemble_sample(data: bytes, max_instructions: int = 200_000) -> dict[str
                 pass
     blocks = []
     sorted_leaders = sorted(leaders)
+    sorted_insns = sorted(insns, key=lambda x: int(x["va"], 16))
+    insn_vas = [int(x["va"], 16) for x in sorted_insns]
+    import bisect
     for i, start in enumerate(sorted_leaders):
         end = sorted_leaders[i + 1] if i + 1 < len(sorted_leaders) else None
-        members = [x for x in insns
-                   if start <= int(x["va"], 16) and (end is None or int(x["va"], 16) < end)]
-        if members:
+        lo = bisect.bisect_left(insn_vas, start)
+        hi = bisect.bisect_left(insn_vas, end) if end is not None else len(insn_vas)
+        if hi > lo:
             blocks.append({
                 "start": f"0x{start:x}",
-                "end": members[-1]["va"],
-                "instruction_count": len(members),
+                "end": sorted_insns[hi - 1]["va"],
+                "instruction_count": hi - lo,
             })
     out["basic_blocks"] = blocks
     out["limitations"].append(
