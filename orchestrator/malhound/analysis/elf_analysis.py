@@ -60,6 +60,37 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
          ).write_text(json.dumps(hits))
 
 
+def run_elf_rules(store: Store, sid: int, data: bytes, elf: dict) -> dict:
+    """Match the ELF capalite rules. Indicators only; no YARA rules exist
+    for ELF, which is recorded as rules_loaded 0 rather than hidden."""
+    from pathlib import Path
+    from ..rules import capa_match, load_capa_rules
+    repo = Path(__file__).resolve().parents[3]
+    rd = repo / "rules" / "capa" / "elf"
+    paths = sorted(rd.glob("*.yaml")) if rd.is_dir() else []
+    rules = [r for r in load_capa_rules(paths)
+             if r.get("platform") == "elf"]
+    texts = {s.value for s in extract_strings(data)}
+    chars = set()
+    if elf.get("stripped"):
+        chars.add("stripped")
+    if b"UPX!" in data:
+        chars.add("upx-signature")
+    bundle = {"imports": {i["name"].lower() for i in elf.get("imports", [])},
+              "strings": texts, "sections": {
+                  s["name"].lower() for s in elf.get("sections", [])},
+              "characteristics": chars, "recovered_strings": []}
+    hits = capa_match(bundle, rules)
+    store.add_finding(sid, "rules", "yara_matches",
+                      {"matches": [], "rules_loaded": 0,
+                       "note": "no YARA rules exist for ELF"})
+    store.add_finding(sid, "rules", "capabilities", {
+        "capabilities": hits, "rules_loaded": len(rules),
+        "note": "indicators from imports and strings; they show what the "
+                "binary can do, not what it did"})
+    return {"capabilities": hits, "rules_loaded": len(rules)}
+
+
 def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
                      data: bytes) -> None:
     ctx.progress(0.2, "parsing ELF structure")
@@ -102,6 +133,8 @@ def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
                            "an indicator, not proof of packing."})
     ctx.check_canceled()
     _strings_iocs_xor(store, ctx, sid, data)
+    if "class" in elf:
+        run_elf_rules(store, sid, data, elf)
     ok = elf["status"] == "ok"
     store.set_sample_status(
         sid, "static_complete" if ok else "static_partial_malformed_elf")

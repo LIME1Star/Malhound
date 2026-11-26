@@ -69,7 +69,8 @@ def test_audit_elf_uses_elf_stages_and_flags_unsupported(tmp_path):
     cov = {c["stage"]: c["state"] for c in sm["coverage"]}
     assert cov["structure"] == "present" and cov["strings"] == "present"
     assert cov["disasm"] == "missing"          # not run yet, not assumed
-    assert cov["rules"] == "unsupported_for_type"
+    assert cov["rules"] == "present"
+    assert cov["pseudoc"] == "unsupported_for_type"
     assert 0 < sm["coverage_ratio"] < 1
     store.close()
 

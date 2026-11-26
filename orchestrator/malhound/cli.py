@@ -138,6 +138,15 @@ def _job_rules(store, ctx, payload):
     data = sample_bytes(store, sid)
     from .core import parse_pe
     parsed = parse_pe(data)
+    if not parsed.is_pe and data[:4] == b"\x7fELF":
+        from .analysis.elf_analysis import run_elf_rules
+        from .elf import parse_elf
+        elf = parse_elf(data)
+        if "class" in elf:
+            r = run_elf_rules(store, sid, data, elf)
+            return {"yara": [], "capabilities": [
+                {"capability": c["capability"], "attck": c["attck"]}
+                for c in r["capabilities"]]}
     if not parsed.is_pe:
         return {"yara": [], "capabilities": [],
                 "note": "not a PE; rules skipped"}

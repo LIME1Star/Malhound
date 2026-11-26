@@ -42,6 +42,7 @@ ELF_STAGES = [
     ("iocs", "indicator extraction"),
     ("entropy", "entropy analysis"),
     ("disasm", "disassembly"),
+    ("rules", "rule matching"),
 ]
 GENERIC_STAGES = [
     ("structure", "structure parse"),
@@ -51,7 +52,7 @@ GENERIC_STAGES = [
 ]
 # Stages with no implementation for that file type: shown, never scored.
 UNSUPPORTED = {
-    "elf": [("rules", "rule matching"), ("pseudoc", "pseudo-C lifting")],
+    "elf": [("pseudoc", "pseudo-C lifting")],
     "unknown": [],
 }
 DECLINE_KINDS = {"unsupported_file"}

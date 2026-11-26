@@ -93,3 +93,11 @@ Known limits:
 - No YARA/capability rules for ELF yet.
 - `.deb` members compressed with zstd are listed but not analysed (reported as such).
 - Script indicators are pattern matches, not proof of intent.
+
+### ELF rule matching
+
+ELF files are matched against `rules/capa/elf/indicators.yaml` (imports,
+strings, stripped/UPX markers). Results are **indicators**: they show what
+a binary can do. Ordinary tools such as ssh, bash or wget also trigger
+several (network client, process creation), so read them together with
+context. There are no YARA rules for ELF; the report shows rules_loaded 0.
