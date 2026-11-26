@@ -178,7 +178,7 @@ export default function App() {
             />
           )}
           {ws === "Binary Explorer" && (
-            <BinaryExplorer findings={byStage("structure")} />
+            <BinaryExplorer findings={findings} />
           )}
           {ws === "Disassembly" && <CodeWorkspace sample={sample} />}
           {ws === "Control Flow" && (

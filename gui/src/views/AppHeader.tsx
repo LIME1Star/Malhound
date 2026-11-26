@@ -130,11 +130,17 @@ export function AppHeader({
           ))}
         </select>
         {sample && (
-          <span className="sample-chip" title={`sha256 ${sample.sha256}`}>
-            <span className={`chip ${sample.analysis_status === "static_complete" ? "ok" : "warn"}`}>
+          <span
+            className="sample-chip"
+            title={`${sample.file_name} - sha256 ${sample.sha256}`}
+          >
+            <span
+              className={`chip ${
+                sample.analysis_status === "static_complete" ? "ok" : "warn"
+              }`}
+            >
               {sample.analysis_status}
             </span>
-            <span className="mono">{sample.sha256.slice(0, 12)}…</span>
           </span>
         )}
       </div>
