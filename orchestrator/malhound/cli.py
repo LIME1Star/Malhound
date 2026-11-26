@@ -426,6 +426,11 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             from .project import import_project
             return import_project(store, payload["src"],
                                   payload.get("name"))
+        if action == "run_baseline":
+            from .baseline import run_baseline
+            out = run_baseline(payload["corpus_dir"], payload["dest"])
+            return {"dest": payload["dest"],
+                    "samples": len(out["samples"])}
         if action == "analyze_memory_dump":
             from .memanalysis import analyze_memory_dump_file
             out = analyze_memory_dump_file(payload["path"])
