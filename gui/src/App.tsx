@@ -1,109 +1,55 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "./lib/bridge";
 import { Finding, Sample } from "./lib/types";
-import { AppHeader, WorkspaceMeta } from "./views/AppHeader";
+import { ContextBar } from "./views/ContextBar";
 import { BinaryExplorer } from "./views/BinaryExplorer";
 import { ControlFlow } from "./views/ControlFlow";
 import { CodeWorkspace } from "./views/CodeWorkspace";
 import { RuntimeWorkspace } from "./views/RuntimeWorkspace";
 import { ReportWorkspace } from "./views/ReportWorkspace";
-import { StringsView } from "./views/StringsView";
-import { CapabilitiesView } from "./views/CapabilitiesView";
-import { Icon, IconName } from "./icons";
+import { BehavioralView } from "./views/BehavioralView";
+import { EvidenceView } from "./views/EvidenceView";
 import { InvestigationHome } from "./views/InvestigationHome";
+import { Icon, IconName } from "./icons";
 import logoMark from "./assets/logo-mark.png";
 
-// The eight PRD workspaces, grouped by phase of an investigation. Each is a
-// thin view over the orchestrator bridge; analysis logic lives entirely in
-// the C core and Python layers.
-interface WsDef extends WorkspaceMeta {
+// The eight PRD workspaces, in investigation order. Each is a thin view
+// over the orchestrator bridge; analysis logic lives in the C core and
+// Python orchestration layers.
+interface WsDef {
+  title: string;
   icon: IconName;
-  group: string;
+  group: number;
 }
 
-const GROUPS: { label: string; items: WsDef[] }[] = [
-  {
-    label: "Overview",
-    items: [
-      {
-        title: "Investigation Home",
-        sub: "Investigation overview, samples, and analysis status",
-        icon: "home",
-        group: "Overview",
-      },
-    ],
-  },
-  {
-    label: "Static analysis",
-    items: [
-      {
-        title: "Binary Explorer",
-        sub: "PE structure, sections, imports, strings, and anomalies",
-        icon: "binary",
-        group: "Static analysis",
-      },
-      {
-        title: "Disassembly",
-        sub: "Functions, instructions, and the control-flow graph",
-        icon: "disasm",
-        group: "Static analysis",
-      },
-      {
-        title: "Control Flow",
-        sub: "Coverage, jump tables, and reachability for the CFG",
-        icon: "graph",
-        group: "Static analysis",
-      },
-    ],
-  },
-  {
-    label: "Dynamic",
-    items: [
-      {
-        title: "Runtime Analysis",
-        sub: "Isolated VM execution, gated by isolation verification",
-        icon: "runtime",
-        group: "Dynamic",
-      },
-      {
-        title: "Behavioral Analysis",
-        sub: "Hypotheses, evidence, and capability indicators",
-        icon: "behavior",
-        group: "Dynamic",
-      },
-    ],
-  },
-  {
-    label: "Results",
-    items: [
-      {
-        title: "Evidence Explorer",
-        sub: "All findings and decoded evidence for the sample",
-        icon: "evidence",
-        group: "Results",
-      },
-      {
-        title: "Report Viewer",
-        sub: "Investigation report preview and export",
-        icon: "report",
-        group: "Results",
-      },
-    ],
-  },
+const WORKSPACES: WsDef[] = [
+  { title: "Investigation Home", icon: "home", group: 0 },
+  { title: "Binary Explorer", icon: "binary", group: 1 },
+  { title: "Disassembly", icon: "disasm", group: 1 },
+  { title: "Control Flow", icon: "graph", group: 1 },
+  { title: "Runtime Analysis", icon: "runtime", group: 2 },
+  { title: "Behavioral Analysis", icon: "behavior", group: 2 },
+  { title: "Evidence Explorer", icon: "evidence", group: 3 },
+  { title: "Report Viewer", icon: "report", group: 3 },
 ];
 
-type Workspace = string;
-
-const META: Record<string, WsDef> = Object.fromEntries(
-  GROUPS.flatMap((g) => g.items.map((i) => [i.title, i]))
-);
+const WS_HINTS: Record<string, string> = {
+  "Investigation Home": "investigation status and orientation",
+  "Binary Explorer": "structured executable inspection",
+  Disassembly: "code, functions, and the control-flow graph",
+  "Control Flow": "graph navigation and block relationships",
+  "Runtime Analysis": "isolated execution, gated by verification",
+  "Behavioral Analysis": "hypotheses, evidence, conclusions",
+  "Evidence Explorer": "evidence investigation and traceability",
+  "Report Viewer": "investigation report",
+};
 
 export default function App() {
   // Fixture mode (static previews/tests) may seed the initial view.
   const fx = (typeof window !== "undefined"
     ? (window as any).__MALHOUND_FIXTURE__
     : null) ?? {};
-  const [ws, setWs] = useState<Workspace>(
+  const [ws, setWs] = useState<string>(
     fx.initialWorkspace ?? "Investigation Home"
   );
   const [sample, setSample] = useState<Sample | null>(
@@ -126,49 +72,40 @@ export default function App() {
 
   useEffect(refresh, [refresh]);
 
-  const byStage = (stage: string) => findings.filter((f) => f.stage === stage);
-  const meta = META[ws] ?? GROUPS[0].items[0];
+  let lastGroup = -1;
 
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
+      <nav className="rail">
+        <div className="rail-brand" title="MALHOUND">
           <img src={logoMark} alt="MALHOUND" />
-          <div className="brand-text">
-            <div className="brand-name">MALHOUND</div>
-            <div className="brand-sub">reverse-engineering workstation</div>
-          </div>
         </div>
-        <nav className="nav">
-          {GROUPS.map((g) => (
-            <div className="nav-group" key={g.label}>
-              <div className="nav-group-label">{g.label}</div>
-              {g.items.map((item) => (
-                <button
-                  key={item.title}
-                  className={item.title === ws ? "active" : ""}
-                  onClick={() => setWs(item.title)}
-                  title={item.sub}
-                >
-                  <Icon name={item.icon} />
-                  <span>{item.title}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-foot">static analysis never executes the sample</div>
-      </aside>
-      <div className="content">
-        <AppHeader
-          meta={meta}
+        {WORKSPACES.map((w) => {
+          const sep = w.group !== lastGroup;
+          lastGroup = w.group;
+          return (
+            <React.Fragment key={w.title}>
+              {sep && <div className="rail-sep" />}
+              <button
+                className={`rail-btn ${w.title === ws ? "active" : ""}`}
+                onClick={() => setWs(w.title)}
+                title={`${w.title} - ${WS_HINTS[w.title]}`}
+              >
+                <Icon name={w.icon} size={18} />
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </nav>
+      <div className="workarea">
+        <ContextBar
+          title={ws}
           sample={sample}
           onSample={setSample}
           invId={invId}
           onInv={setInvId}
-          onRan={refresh}
         />
-        <main className="main">
+        <main className="workspace">
           {error && <div className="banner warn">orchestrator: {error}</div>}
           {ws === "Investigation Home" && (
             <InvestigationHome
@@ -178,21 +115,44 @@ export default function App() {
             />
           )}
           {ws === "Binary Explorer" && (
-            <BinaryExplorer findings={findings} />
+            <BinaryExplorer
+              sample={sample}
+              findings={findings}
+              onRan={refresh}
+            />
           )}
-          {ws === "Disassembly" && <CodeWorkspace sample={sample} />}
+          {ws === "Disassembly" && (
+            <CodeWorkspace sample={sample} onRan={refresh} />
+          )}
           {ws === "Control Flow" && (
-            <ControlFlow sample={sample} findings={byStage("disasm")} />
+            <ControlFlow sample={sample} findings={findings} />
           )}
           {ws === "Behavioral Analysis" && (
-            <CapabilitiesView findings={byStage("rules")} />
+            <BehavioralView sample={sample} findings={findings} onRan={refresh} />
           )}
           {ws === "Evidence Explorer" && (
-            <StringsView findings={byStage("strings")} />
+            <EvidenceView sample={sample} findings={findings} onRan={refresh} />
           )}
           {ws === "Runtime Analysis" && <RuntimeWorkspace sample={sample} />}
           {ws === "Report Viewer" && <ReportWorkspace sample={sample} />}
         </main>
+        <footer className="statusbar">
+          <span className="sb-item sb-brand">MALHOUND</span>
+          {sample ? (
+            <>
+              <span className="sb-item">{sample.file_name}</span>
+              <span className="sb-item mono" title={sample.sha256}>
+                {sample.sha256.slice(0, 16)}…
+              </span>
+              <span className="sb-item">{findings.length} findings</span>
+            </>
+          ) : (
+            <span className="sb-item">no sample selected</span>
+          )}
+          <span className="sb-item sb-right">
+            static analysis never executes the sample
+          </span>
+        </footer>
       </div>
     </div>
   );
