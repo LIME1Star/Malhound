@@ -70,4 +70,10 @@ export const api = {
     call<any>("emulate_range", { sample_id, start_rva }),
   runRules: (sample_id: number) =>
     call<any>("run_rules", { sample_id }),
+  verifyVm: (vm_name: string, allow_contained_network: boolean = false) =>
+    call<any>("verify_vm", { vm_name, allow_contained_network }),
+  listRuns: (sample_id?: number) =>
+    call<any[]>("list_runs", sample_id ? { sample_id } : {}),
+  previewReport: (investigation_id: number) =>
+    call<{ html: string; path: string }>("preview_report", { investigation_id }),
 };
