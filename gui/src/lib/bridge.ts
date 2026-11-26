@@ -44,4 +44,22 @@ export const api = {
   exportReport: (investigation_id: number, dest: string, format: string) =>
     call("export_report", { investigation_id, dest, format }),
   jobs: () => call<any[]>("list_jobs", {}),
+  listSamples: (investigation_id: number) =>
+    call<any[]>("list_samples", { investigation_id }),
+  getFindings: (sample_id: number, stage?: string) =>
+    call<any[]>("get_findings", { sample_id, ...(stage ? { stage } : {}) }),
+  runDeepPe: (sample_id: number) =>
+    call<any>("run_deep_pe", { sample_id }),
+  runRecursiveDisasm: (sample_id: number) =>
+    call<any>("run_recursive_disasm", { sample_id }),
+  getCfg: (sample_id: number) =>
+    call<any>("get_cfg", { sample_id }),
+  runStringDecoding: (sample_id: number) =>
+    call<any>("run_string_decoding", { sample_id }),
+  findDecodeStubs: (sample_id: number) =>
+    call<any[]>("find_decode_stubs", { sample_id }),
+  emulateRange: (sample_id: number, start_rva: string) =>
+    call<any>("emulate_range", { sample_id, start_rva }),
+  runRules: (sample_id: number) =>
+    call<any>("run_rules", { sample_id }),
 };

@@ -59,3 +59,22 @@ input, select {
 .empty { color: var(--brand); padding: 2rem; text-align: center;
   border: 1px dashed var(--line); border-radius: 8px; }
 .note { font-size: .75rem; color: var(--brand); }
+.row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.badge {
+  display: inline-block; border: 1px solid var(--line); border-radius: 4px;
+  padding: 0 .35rem; font-size: .7rem; color: var(--brand);
+  margin-right: .3rem;
+}
+.badge.attck { color: var(--warn); border-color: var(--warn); }
+.srow { padding: .15rem 0; border-bottom: 1px solid #1a2330; }
+.caprow { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.evtree ul { margin: .2rem 0 .2rem 1rem; padding: 0; list-style: none; }
+.evop { color: var(--brand); }
+.covbar {
+  height: 6px; background: #1a2330; border-radius: 3px; margin-top: .2rem;
+  max-width: 30rem;
+}
+.covbar div { height: 100%; background: var(--ok); border-radius: 3px; }
+h3 { font-size: .85rem; color: var(--bright); margin: .2rem 0 .5rem; }
+pre { white-space: pre-wrap; }
+.srow .mono { margin-right: .4rem; }

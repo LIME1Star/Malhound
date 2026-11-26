@@ -1,5 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { api } from "./lib/bridge";
+import { Finding, Sample } from "./lib/types";
+import { SamplePicker } from "./views/SamplePicker";
+import { BinaryExplorer } from "./views/BinaryExplorer";
+import { ControlFlow } from "./views/ControlFlow";
+import { StringsView } from "./views/StringsView";
+import { CapabilitiesView } from "./views/CapabilitiesView";
 
 // The eight PRD workspaces. Each is a thin view over the orchestrator
 // bridge; analysis logic lives entirely in the C core and Python layers.
@@ -18,15 +24,23 @@ type Workspace = (typeof WORKSPACES)[number];
 
 export default function App() {
   const [ws, setWs] = useState<Workspace>("Investigation Home");
-  const [investigations, setInvestigations] = useState<any[]>([]);
+  const [sample, setSample] = useState<Sample | null>(null);
+  const [findings, setFindings] = useState<Finding[]>([]);
   const [error, setError] = useState<string>("");
 
-  useEffect(() => {
-    api
-      .listInvestigations()
-      .then(setInvestigations)
-      .catch((e) => setError(String(e)));
-  }, []);
+  const refresh = useCallback(() => {
+    if (!sample) {
+      setFindings([]);
+      return;
+    }
+    api.getFindings(sample.id).then(setFindings).catch((e) => setError(String(e)));
+  }, [sample?.id]);
+
+  useEffect(refresh, [refresh]);
+
+  const byStage = (stage: string) => findings.filter((f) => f.stage === stage);
+
+  const showPicker = ws !== "Investigation Home" && ws !== "Report Viewer";
 
   return (
     <div className="shell">
@@ -47,17 +61,37 @@ export default function App() {
       </aside>
       <main className="main">
         {error && <div className="card bad">orchestrator: {error}</div>}
-        {ws === "Investigation Home" && (
-          <InvestigationHome investigations={investigations} />
+        {showPicker && (
+          <SamplePicker sample={sample} onSample={(s) => { setSample(s); }} onRan={refresh} />
         )}
-        {ws !== "Investigation Home" && <Placeholder name={ws} />}
+        {ws === "Investigation Home" && <InvestigationHome />}
+        {ws === "Binary Explorer" && (
+          <BinaryExplorer findings={byStage("structure")} />
+        )}
+        {ws === "Disassembly" && <Disassembly findings={byStage("disasm")} />}
+        {ws === "Control Flow" && (
+          <ControlFlow sample={sample} findings={byStage("disasm")} />
+        )}
+        {ws === "Behavioral Analysis" && (
+          <CapabilitiesView findings={byStage("rules")} />
+        )}
+        {ws === "Evidence Explorer" && (
+          <StringsView findings={byStage("strings")} />
+        )}
+        {(ws === "Runtime Analysis" || ws === "Report Viewer") && (
+          <Placeholder name={ws} />
+        )}
       </main>
     </div>
   );
 }
 
-function InvestigationHome({ investigations }: { investigations: any[] }) {
+function InvestigationHome() {
+  const [investigations, setInvestigations] = useState<any[]>([]);
   const [name, setName] = useState("");
+  useEffect(() => {
+    api.listInvestigations().then(setInvestigations).catch(() => {});
+  }, []);
   return (
     <>
       <h1>Investigation Home</h1>
@@ -69,15 +103,20 @@ function InvestigationHome({ investigations }: { investigations: any[] }) {
         />{" "}
         <button
           className="act"
-          onClick={() => name && api.createInvestigation(name)}
+          onClick={() =>
+            name &&
+            api.createInvestigation(name).then(() =>
+              api.listInvestigations().then(setInvestigations)
+            )
+          }
         >
           Create
         </button>
       </div>
       {investigations.length === 0 ? (
         <div className="empty">
-          No investigations yet. Create one, then import a PE sample.
-          Importing never executes the sample.
+          No investigations yet. Create one, then import a PE sample from any
+          workspace. Importing never executes the sample.
         </div>
       ) : (
         <table>
@@ -99,14 +138,46 @@ function InvestigationHome({ investigations }: { investigations: any[] }) {
   );
 }
 
+function Disassembly({ findings }: { findings: Finding[] }) {
+  const summary = findings.filter((f) => f.kind === "disassembly_summary");
+  if (!summary.length)
+    return (
+      <>
+        <h1>Disassembly</h1>
+        <div className="empty">
+          No linear disassembly yet. Run "static pipeline" from the sample
+          bar, or use Control Flow for the recursive CFG.
+        </div>
+      </>
+    );
+  const d = summary[summary.length - 1].data;
+  return (
+    <>
+      <h1>Disassembly</h1>
+      <div className="card">
+        <h3>Linear sweep summary</h3>
+        <table><tbody>
+          <tr><td>functions (heuristic)</td><td>{d.functions?.length ?? d.function_count ?? "—"}</td></tr>
+          <tr><td>basic blocks</td><td>{d.basic_blocks?.length ?? d.block_count ?? "—"}</td></tr>
+        </tbody></table>
+        {(d.limitations ?? []).map((l: string, i: number) => (
+          <div key={i} className="warn">{l}</div>
+        ))}
+        <p className="note">
+          The linear sweep is a listing aid with 99%+ .text coverage on
+          unobfuscated code; the recursive CFG (Control Flow workspace) is
+          the structural view.
+        </p>
+      </div>
+    </>
+  );
+}
+
 function Placeholder({ name }: { name: string }) {
   return (
     <>
       <h1>{name}</h1>
-      <div className="empty">
-        Workspace scaffold. Views bind to the same orchestrator actions the
-        CLI exposes; rendering components land in the next milestone.
-      </div>
+      <div className="empty">Workspace scaffold.</div>
       <p className="note">
         Uncertainty and collection limitations are always shown: indicators
         are never presented as proof, and failed stages are listed, not
