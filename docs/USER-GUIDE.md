@@ -75,3 +75,21 @@ corpus directory and records per-sample stage status, indicator
 counts, and the pseudo-C structuring ratio, plus pass/miss verdicts
 against an optional `expectations.json`. See
 `orchestrator/malhound/baseline.py` for the format.
+
+## Linux samples (ELF and .deb)
+
+Static analysis only, as for PE. Nothing is executed or loaded.
+
+What works (tested on crafted files and on real benign system ELFs, not yet on a real Linux malware sample in the repo's test suite):
+- ELF reader: header, segments, sections, needed libraries, dynamic imports and exports, per-section entropy, anomalies (writable+executable segments, entry outside executable code, truncated tables, no section headers, UPX signature).
+- Strings, IOC and encoded-string stages for ELF and for any unknown file type.
+- Linear disassembly of executable sections for x86, x86_64, ARM (ARM mode), AArch64 and MIPS. Other architectures are reported as "not supported", never skipped silently.
+- `.deb` packages: control metadata, file inventory, ELF summaries, install-script indicator patterns (download, chmod, /tmp paths, persistence, encoded exec). Extraction is in memory with size and entry caps; archive paths are never used as write paths; links and devices are never created.
+
+Known limits:
+- ARM Thumb code is decoded as ARM and shows as garbage or gaps. MIPS delay slots are not modelled.
+- ELF has no recursive CFG and no pseudo-C quality of the PE path. The graph shown for ELF is built from the linear sweep: function membership is address-range based, indirect branches and PLT stubs have no edges.
+- Stripped binaries have no local function names.
+- No YARA/capability rules for ELF yet.
+- `.deb` members compressed with zstd are listed but not analysed (reported as such).
+- Script indicators are pattern matches, not proof of intent.
