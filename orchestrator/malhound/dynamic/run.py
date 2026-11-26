@@ -1,12 +1,18 @@
-"""Dynamic run orchestration: gate -> (launch, deliver, instrument - NOT
-YET WIRED) -> normalize events -> record limitations.
+"""Dynamic run orchestration (PRD 10).
 
-Current state, honestly: the isolation gate (verify_or_refuse) is enforced
-and a refusal is recorded with its reason. When the gate passes, the run
-is recorded as 'gate_passed' - nothing is launched. The VM is not
-started, the sample is not delivered to a guest, and the Frida draft
-script below is never executed. No runtime events can exist yet.
-MALHOUND never executes a sample on the host.
+Pipeline, in order, each step recorded on the run row:
+  gate (verify_or_refuse) -> restore clean snapshot -> start VM headless
+  -> deliver sample via authenticated guest control (never shared
+  folders) -> attach the Frida collector through the contained network
+  -> stream normalized events -> stop kills the target and powers off.
+
+Any step that fails records status 'failed' with the step and reason, and
+the VM is powered off best-effort. MALHOUND never executes a sample on
+the host; the only execution path is inside the verified guest.
+
+UNTESTED on a real Windows VM: this pipeline is implemented against the
+VBoxManage/frida interfaces and covered by tests with fakes; it has not
+run against a live guest yet (no VirtualBox on the build host).
 """
 from __future__ import annotations
 
@@ -15,50 +21,23 @@ import time
 from typing import Any
 
 from ..db import Store
+from .agent import CollectorError, FridaCollector
+from .events import normalize
 from .vm import (IsolationReport, VMProfile, VMVerificationError,
                  VirtualBoxProvider, verify_or_refuse)
 
-# Frida script DRAFT: hooks the API categories the PRD lists. This script
-# is not deployed or executed anywhere yet - no guest agent exists to
-# receive it. It is kept as the planned collection set.
-FRIDA_AGENT_SCRIPT = r"""
-'use strict';
-const hooks = [
-  ["kernel32.dll", "CreateProcessW", "process"],
-  ["kernel32.dll", "CreateFileW", "file"],
-  ["kernel32.dll", "WriteFile", "file"],
-  ["kernel32.dll", "VirtualAlloc", "memory"],
-  ["kernel32.dll", "VirtualProtect", "memory"],
-  ["kernel32.dll", "CreateRemoteThread", "process"],
-  ["advapi32.dll", "RegSetValueExW", "registry"],
-  ["advapi32.dll", "RegCreateKeyExW", "registry"],
-  ["ws2_32.dll", "connect", "network"],
-  ["ws2_32.dll", "send", "network"],
-];
-let attached = 0, failed = 0;
-for (const [mod, fn, category] of hooks) {
-  try {
-    const addr = Module.findExportByName(mod, fn);
-    if (addr === null) { failed++; continue; }
-    Interceptor.attach(addr, {
-      onEnter(args) {
-        send({category, operation: fn, ts: Date.now() / 1000,
-              note: "arguments not decoded in this build"});
-      }
-    });
-    attached++;
-  } catch (e) { failed++; }
-}
-send({category: "agent", operation: "hook_summary", attached, failed,
-      limitation: "hook coverage is partial; undecodable or absent exports " +
-                  "are not observed"});
-"""
-
 
 class DynamicRunner:
-    def __init__(self, store: Store, provider: VirtualBoxProvider | None = None):
+    def __init__(self, store: Store,
+                 provider: VirtualBoxProvider | None = None,
+                 collector_factory=None):
         self.store = store
         self.provider = provider or VirtualBoxProvider()
+        # Injectable for tests; defaults to the real Frida collector.
+        self.collector_factory = collector_factory or (
+            lambda profile, guest_path: FridaCollector(
+                profile.frida_address, guest_path))
+        self._collectors: dict[int, Any] = {}
 
     def request_run(self, sample_id: int, profile: VMProfile) -> dict[str, Any]:
         """Attempt to start a dynamic run. The isolation gate is enforced
@@ -78,22 +57,67 @@ class DynamicRunner:
             self.store.db.commit()
             return {"run_id": run_id, "status": "refused", "reason": str(exc)}
 
-        # The gate passed. Execution is intentionally not wired yet: no
-        # VM launch, no sample delivery, no instrumentation. Record that
-        # honestly instead of claiming a run is in progress.
+        # Gate passed. Run the real pipeline; any failed step is recorded
+        # and the VM is powered off best-effort.
+        try:
+            self.provider.restore_snapshot(profile)
+            self.provider.start(profile)
+            row = self.store.db.execute(
+                "SELECT sha256 FROM samples WHERE id=?",
+                (sample_id,)).fetchone()
+            host_sample = self.store.root / "samples" / row["sha256"]
+            guest_path = f"C:\\malhound\\{row['sha256']}.exe"
+            self.provider.guest_copy(profile, str(host_sample), guest_path)
+            collector = self.collector_factory(profile, guest_path)
+            collector.start(
+                lambda raw: self.store.add_runtime_event(
+                    run_id, normalize(raw)))
+            self._collectors[run_id] = collector
+        except Exception as exc:
+            step = f"{type(exc).__name__}: {exc}"
+            self.store.db.execute(
+                "UPDATE analysis_runs SET status='failed', ended_at=?,"
+                " isolation_report=? WHERE id=?",
+                (time.time(),
+                 json.dumps({"isolation": json.loads(report.to_json()),
+                             "failed_step": step}), run_id))
+            self.store.db.commit()
+            try:
+                self.provider.poweroff(profile.name)
+            except Exception:
+                pass
+            return {"run_id": run_id, "status": "failed",
+                    "isolation": json.loads(report.to_json()),
+                    "failed_step": step,
+                    "note": "the run did not start; the failed step is "
+                            "recorded on the run"}
+
         self.store.db.execute(
-            "UPDATE analysis_runs SET status='gate_passed',"
+            "UPDATE analysis_runs SET status='running', started_at=?,"
             " isolation_report=? WHERE id=?",
-            (report.to_json(), run_id))
+            (time.time(), report.to_json(), run_id))
         self.store.db.commit()
-        return {"run_id": run_id, "status": "gate_passed",
+        return {"run_id": run_id, "status": "running",
                 "isolation": json.loads(report.to_json()),
-                "note": "Isolation verified. Execution is not implemented "
-                        "yet: the VM was not started, the sample was not "
-                        "delivered, and no Frida agent ran. No runtime "
-                        "events exist for this run."}
+                "note": "running inside the verified guest; collection "
+                        "limitations appear as partial/error events in the "
+                        "timeline"}
 
     def stop_run(self, run_id: int) -> None:
+        """Real stop: detach the collector, kill the target process, and
+        power the VM off - then record the stopped state."""
+        collector = self._collectors.pop(run_id, None)
+        if collector is not None:
+            collector.stop()
+        row = self.store.db.execute(
+            "SELECT vm_profile FROM analysis_runs WHERE id=?",
+            (run_id,)).fetchone()
+        if row:
+            try:
+                self.provider.poweroff(row["vm_profile"])
+            except Exception:
+                pass  # recorded as stopped either way; power loss also
+                      # ends the guest - nothing left running on the host
         self.store.db.execute(
             "UPDATE analysis_runs SET status='stopped', ended_at=? WHERE id=?",
             (time.time(), run_id))

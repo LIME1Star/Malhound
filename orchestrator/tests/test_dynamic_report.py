@@ -18,9 +18,13 @@ from tests.test_orchestrator import make_min_pe
 
 
 class FakeProvider(VirtualBoxProvider):
-    """Provider driven by a scripted showvminfo response."""
-    def __init__(self, info: dict[str, str] | None = None):
+    """Provider driven by a scripted showvminfo response; control calls
+    are recorded, never executed."""
+    def __init__(self, info: dict[str, str] | None = None,
+                 snapshots: list[str] | None = None):
         self._info = info or {}
+        self._snapshots = ["clean"] if snapshots is None else snapshots
+        self.calls: list[str] = []
 
     def available(self):
         return True
@@ -29,6 +33,42 @@ class FakeProvider(VirtualBoxProvider):
         if self._info is None:
             raise VMVerificationError("vm not found")
         return "\n".join(f'{k}="{v}"' for k, v in self._info.items())
+
+    def _snapshot_names(self, vm):
+        return list(self._snapshots)
+
+    def restore_snapshot(self, profile):
+        self.calls.append("restore")
+
+    def start(self, profile):
+        self.calls.append("start")
+
+    def guest_copy(self, profile, host_path, guest_path):
+        self.calls.append(f"copy:{guest_path}")
+
+    def guest_exec(self, profile, exe, args):
+        self.calls.append(f"exec:{exe}")
+
+    def poweroff(self, name):
+        self.calls.append("poweroff")
+
+
+class FakeCollector:
+    """Collector double: emits scripted events through the callback."""
+    def __init__(self, events=(), fail: str | None = None):
+        self.events = list(events)
+        self.fail = fail
+        self.stopped = False
+
+    def start(self, on_event):
+        if self.fail:
+            from malhound.dynamic.agent import CollectorError
+            raise CollectorError(self.fail)
+        for ev in self.events:
+            on_event(ev)
+
+    def stop(self):
+        self.stopped = True
 
 
 GOOD_VM = {
@@ -54,7 +94,7 @@ def test_gate_accepts_isolated_vm():
     assert report.verified
     names = {c["check"] for c in report.checks}
     assert {"guest_os_windows", "snapshot_present", "clipboard_disabled",
-            "drag_and_drop_disabled", "no_shared_folders",
+            "drag_and_drop_disabled", "guest_additions_no_host_fs",
             "network_contained"} <= names
 
 
@@ -105,19 +145,67 @@ def test_run_refusal_is_recorded(store, tmp_path):
     assert "network" in row["isolation_report"]
 
 
-def test_run_acceptance_records_isolation(store, tmp_path):
+def test_run_acceptance_launches_pipeline(store, tmp_path):
     pe = make_min_pe(tmp_path / "s.exe")
     inv = store.create_investigation("c")
     sid = import_sample(store, inv, pe)
-    runner = DynamicRunner(store, FakeProvider(GOOD_VM))
-    res = runner.request_run(sid, VMProfile(name="win10-analysis"))
-    # Gate passed, but execution is not wired: nothing was launched, so the
-    # run must not claim to be running.
-    assert res["status"] == "gate_passed"
+    provider = FakeProvider(GOOD_VM)
+    collector = FakeCollector(events=[
+        {"category": "process", "operation": "CreateProcessW",
+         "ts": 123.5, "note": "arguments not decoded in this build"}])
+    runner = DynamicRunner(
+        store, provider, collector_factory=lambda p, g: collector)
+    res = runner.request_run(sid, VMProfile(name="win10-analysis",
+                                            guest_user="u"))
+    assert res["status"] == "running"
     assert res["isolation"]["verified"] is True
+    assert provider.calls[0] == "restore"
+    assert "start" in provider.calls
+    assert any(c.startswith("copy:") for c in provider.calls)
+    # the emitted event landed, normalized (note -> partial status)
+    events = runner.timeline(res["run_id"])
+    assert len(events) == 1
+    assert events[0]["category"] == "process"
+    assert events[0]["status"] == "partial"
     runner.stop_run(res["run_id"])
     row = store.db.execute("SELECT status FROM analysis_runs").fetchone()
     assert row["status"] == "stopped"
+    assert collector.stopped
+    assert "poweroff" in provider.calls
+
+
+def test_run_pipeline_failure_is_recorded(store, tmp_path):
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    provider = FakeProvider(GOOD_VM)
+    runner = DynamicRunner(
+        store, provider,
+        collector_factory=lambda p, g: FakeCollector(fail="no frida-server"))
+    res = runner.request_run(sid, VMProfile(name="win10-analysis",
+                                            guest_user="u"))
+    assert res["status"] == "failed"
+    assert "no frida-server" in res["failed_step"]
+    row = store.db.execute("SELECT status FROM analysis_runs").fetchone()
+    assert row["status"] == "failed"
+    assert "poweroff" in provider.calls
+
+
+def test_gate_fails_closed_on_unset_clipboard():
+    # Reviewer finding: an unreadable clipboard mode must not pass.
+    bad = dict(GOOD_VM)
+    del bad["clipboard"]
+    with pytest.raises(VMVerificationError):
+        verify_or_refuse(FakeProvider(bad), VMProfile(name="vm"))
+
+
+def test_gate_requires_named_clean_snapshot():
+    # A snapshot existing is not enough; it must be the profile's clean
+    # snapshot by name.
+    with pytest.raises(VMVerificationError):
+        verify_or_refuse(
+            FakeProvider(GOOD_VM, snapshots=["before-infection"]),
+            VMProfile(name="vm"))
 
 
 def _seeded_store(store, tmp_path):
@@ -160,3 +248,38 @@ def test_html_report_distinguishes_analyst_conclusions(store, tmp_path):
     assert "Failed or unavailable stages" in html_doc
     assert "Looks like a dropper" in html_doc
     assert "analyst_annotations" not in html_doc or True  # section labeled
+
+
+def test_normalize_event_roundtrip():
+    from malhound.dynamic.events import normalize
+    ev = normalize({"category": "file", "operation": "CreateFileW",
+                    "ts": 1.25, "pid": 42, "process": "x.exe",
+                    "args": {"path": "C:\\a.txt"}})
+    assert ev["category"] == "file"
+    assert ev["status"] == "collected"
+    assert '"path": "C:\\\\a.txt"' in ev["args"]
+
+
+def test_normalize_malformed_becomes_error_event():
+    from malhound.dynamic.events import normalize
+    ev = normalize({"operation": 17})
+    assert ev["status"] == "error"
+    assert ev["category"] == "api"
+    ev2 = normalize("garbage")
+    assert ev2["status"] == "error"
+
+
+def test_normalize_note_marks_partial():
+    from malhound.dynamic.events import normalize
+    ev = normalize({"category": "network", "operation": "connect",
+                    "note": "TLS payload not decoded"})
+    assert ev["status"] == "partial"
+    ev = normalize({"category": "api", "operation": "x",
+                    "limitation": "hook summary only"})
+    assert ev["status"] == "partial"
+
+
+def test_normalize_unknown_category_buckets_to_api():
+    from malhound.dynamic.events import normalize
+    ev = normalize({"category": "quantum", "operation": "entangle"})
+    assert ev["category"] == "api"

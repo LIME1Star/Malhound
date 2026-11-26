@@ -296,7 +296,10 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                 payload["sample_id"],
                 VMProfile(name=payload["vm_name"],
                           allow_contained_network=payload.get(
-                              "allow_contained_network", False)))
+                              "allow_contained_network", False),
+                          guest_user=payload.get("guest_user", ""),
+                          guest_password=payload.get("guest_password", ""),
+                          frida_address=payload.get("frida_address", "")))
         if action == "stop_dynamic_run":
             runner = DynamicRunner(store)
             runner.stop_run(payload["run_id"])
