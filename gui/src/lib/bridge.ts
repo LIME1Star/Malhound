@@ -52,6 +52,20 @@ export const api = {
   exportReport: (investigation_id: number, dest: string, format: string) =>
     call("export_report", { investigation_id, dest, format }),
   jobs: () => call<any[]>("list_jobs", {}),
+  cancelJob: (job_id: number) =>
+    call<{ canceled: boolean; note?: string }>("cancel_job", { job_id }),
+  // Long analyses submit asynchronously in serve mode and return a job
+  // id; waitJob polls until the job reaches a terminal state, then
+  // resolves with the job row (its detail carries the worker result).
+  waitJob: async (job_id: number): Promise<any> => {
+    for (;;) {
+      const rows = await call<any[]>("list_jobs", {});
+      const job = rows.find((j) => j.id === job_id);
+      if (job && ["completed", "failed", "canceled"].includes(job.status))
+        return job;
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  },
   listSamples: (investigation_id: number) =>
     call<any[]>("list_samples", { investigation_id }),
   getFindings: (sample_id: number, stage?: string) =>

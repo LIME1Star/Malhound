@@ -45,6 +45,7 @@ interface Job {
   target_id: number;
   status: string;
   detail: string;
+  progress: number;
   created_at: number;
 }
 
@@ -89,6 +90,17 @@ export function InvestigationHome({
     api.investigationOverview(invId).then(setOv).catch(() => {});
   }, [invId]);
   useEffect(load, [load]);
+
+  // While any job is pending/running, refresh so progress and terminal
+  // states show up without a manual reload.
+  const activeJobs = (ov?.jobs ?? []).some(
+    (j) => j.status === "running" || j.status === "pending"
+  );
+  useEffect(() => {
+    if (!activeJobs) return;
+    const t = setInterval(load, 1500);
+    return () => clearInterval(t);
+  }, [activeJobs, load]);
 
   // Hypothesis review queue for the selected sample (proposed only).
   useEffect(() => {
@@ -331,7 +343,24 @@ export function InvestigationHome({
               <div key={j.id} className="ledger-row">
                 <span className="mono" style={{ flex: 1 }}>
                   {j.kind}
+                  {j.status === "running" &&
+                    typeof j.progress === "number" &&
+                    ` ${Math.round(j.progress * 100)}%`}
                 </span>
+                {(j.status === "running" || j.status === "pending") && (
+                  <button
+                    className="jobcancel"
+                    title="Cancel this job"
+                    onClick={() =>
+                      api
+                        .cancelJob(j.id)
+                        .then(load)
+                        .catch(() => {})
+                    }
+                  >
+                    cancel
+                  </button>
+                )}
                 <span
                   className={
                     j.status === "failed"

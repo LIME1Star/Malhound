@@ -85,6 +85,7 @@ export function MenuBar({
     if (!sample || busy) return;
     setBusy(label);
     fn(sample.id)
+      .then((r) => (r && r.job_id ? api.waitJob(r.job_id) : r))
       .then(onRan)
       .catch(() => {})
       .finally(() => setBusy(""));
@@ -218,6 +219,7 @@ export function ToolBar({
             if (!sample) return;
             setBusy(key);
             fn(sample.id)
+              .then((r) => (r && r.job_id ? api.waitJob(r.job_id) : r))
               .then(onRan)
               .catch(() => {})
               .finally(() => setBusy(""));

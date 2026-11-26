@@ -469,6 +469,10 @@ td .mono, td.mono { color: var(--info); }
 .rtws .note { color: var(--text-dim); font-size: 12.5px; margin-top: 10px; }
 .rtws .steps { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .rtws .step { display: flex; gap: 10px; align-items: flex-start; }
+.jobcancel { background: none; border: 1px solid var(--line-strong);
+  color: var(--text-dim); font-size: 10.5px; padding: 1px 7px;
+  border-radius: 3px; cursor: pointer; margin-right: 6px; }
+.jobcancel:hover { border-color: var(--bad, #b35555); color: var(--bad, #b35555); }
 .rtws .stepnum { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%;
   background: var(--panel-2); border: 1px solid var(--line-strong);
   color: var(--accent-soft); font-size: 11px; font-weight: 650;
