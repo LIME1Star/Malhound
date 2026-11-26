@@ -75,3 +75,18 @@ def test_emulation_caps_runaway(tmp_path):
     assert out["ran"] is True
     assert out["instructions_executed"] <= 5000 + 1
     assert "cap" in out["stop_reason"] or "exhausted" in out["stop_reason"]
+
+
+def test_find_stubs_scales_on_large_code(tmp_path):
+    # Regression: the candidate finder used to rescan the whole instruction
+    # list per backward jump (O(n^2)); on a large section it must stay fast.
+    import time
+    buf = bytearray()
+    for i in range(40000):
+        buf += b"\x48\x83\xf8\x00"          # cmp rax, 0
+        buf += b"\x0f\x85\xf0\xff\xff\xff"  # jnz -16 (backward)
+    code = bytes(buf)
+    pe = make_pe_with_code(tmp_path / "big.exe", code, [])
+    t0 = time.time()
+    find_decode_stub_candidates(pe.read_bytes())
+    assert time.time() - t0 < 10

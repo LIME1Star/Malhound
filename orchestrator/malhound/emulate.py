@@ -18,6 +18,8 @@ emulation coverage is stated honestly.
 """
 from __future__ import annotations
 
+import bisect
+
 import string as _string
 from typing import Any
 
@@ -240,6 +242,7 @@ def find_decode_stub_candidates(data: bytes) -> list[dict[str, Any]]:
         if not r["exec"]:
             continue
         insns = list(md.disasm(r["bytes"], r["va"]))
+        addrs = [i.address for i in insns]
         # backward jumps with an xor inside the loop body
         for idx, ins in enumerate(insns):
             m = ins.mnemonic
@@ -254,7 +257,8 @@ def find_decode_stub_candidates(data: bytes) -> list[dict[str, Any]]:
                 continue
             if tgt >= ins.address:  # only backward jumps = loops
                 continue
-            body = [i for i in insns if tgt <= i.address < ins.address]
+            lo = bisect.bisect_left(addrs, tgt)
+            body = insns[lo:idx]
             if len(body) > 64:
                 continue
             if any(i.mnemonic == "xor" and "[" in i.op_str for i in body):
