@@ -201,11 +201,12 @@ class Store:
     # ---- findings ----
 
     def add_finding(self, sample_id: int, stage: str, kind: str,
-                    data: Any) -> int:
+                    data: Any, created_at: float | None = None) -> int:
         cur = self.db.execute(
             "INSERT INTO findings (sample_id, stage, kind, data, created_at)"
             " VALUES (?,?,?,?,?)",
-            (sample_id, stage, kind, json.dumps(data), time.time()))
+            (sample_id, stage, kind, json.dumps(data),
+             created_at if created_at is not None else time.time()))
         self.db.commit()
         return int(cur.lastrowid)
 
@@ -278,6 +279,78 @@ class Store:
             "INSERT INTO annotations (target_type, target_id, body, created_at)"
             " VALUES (?,?,?,?)",
             (target_type, target_id, body, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    # ---- project restore (M5): reinsert recorded rows as-is ----
+
+    def restore_sample(self, inv_id: int, raw: bytes, *, sha256: str,
+                       md5: str, sha1: str, file_name: str,
+                       imported_at: float, detected_type: str,
+                       analysis_status: str) -> int:
+        dest = self.root / "samples" / sha256
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            dest.write_bytes(raw)
+        cur = self.db.execute(
+            "INSERT INTO samples (investigation_id, sha256, md5, sha1,"
+            " size, file_name, stored_path, imported_at, detected_type,"
+            " analysis_status) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (inv_id, sha256, md5, sha1, len(raw), file_name,
+             str(dest), imported_at, detected_type,
+             analysis_status))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def restore_run(self, sample_id: int, r: dict[str, Any]) -> int:
+        cur = self.db.execute(
+            "INSERT INTO analysis_runs (sample_id, vm_profile, started_at,"
+            " ended_at, status, isolation_report, limitations)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (sample_id, r["vm_profile"], r.get("started_at"),
+             r.get("ended_at"), r["status"],
+             r.get("isolation_report", "{}"), r.get("limitations", "[]")))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def restore_runtime_event(self, run_id: int, e: dict[str, Any]) -> int:
+        cur = self.db.execute(
+            "INSERT INTO runtime_events (run_id, ts, process, thread,"
+            " category, operation, args, result, source, status)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (run_id, e["ts"], e.get("process"), e.get("thread"),
+             e["category"], e["operation"], e.get("args", "{}"),
+             e.get("result"), e.get("source", "frida"),
+             e.get("status", "collected")))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def restore_hypothesis(self, sample_id: int, h: dict[str, Any]) -> int:
+        cur = self.db.execute(
+            "INSERT INTO hypotheses (sample_id, kind, explanation, source,"
+            " confidence, confidence_basis, state, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (sample_id, h["kind"], h["explanation"], h["source"],
+             h["confidence"], h["confidence_basis"], h["state"],
+             h.get("created_at", time.time())))
+        hid = int(cur.lastrowid)
+        for e in h.get("evidence", []):
+            self.db.execute(
+                "INSERT INTO evidence (hypothesis_id, direction, ref_type,"
+                " ref_id, ref_detail, created_at) VALUES (?,?,?,?,?,?)",
+                (hid, e["direction"], e["ref_type"], e.get("ref_id"),
+                 e.get("ref_detail", "{}"),
+                 e.get("created_at", time.time())))
+        self.db.commit()
+        return hid
+
+    def restore_annotation(self, target_type: str, target_id: int,
+                           a: dict[str, Any]) -> int:
+        cur = self.db.execute(
+            "INSERT INTO annotations (target_type, target_id, body,"
+            " created_at) VALUES (?,?,?,?)",
+            (target_type, target_id, a["body"],
+             a.get("created_at", time.time())))
         self.db.commit()
         return int(cur.lastrowid)
 

@@ -417,6 +417,15 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             else:
                 render_html(store, payload["investigation_id"], dest)
             return {"dest": dest}
+        if action == "export_project":
+            from .project import export_project
+            dest = export_project(store, payload["investigation_id"],
+                                  payload["dest"])
+            return {"dest": dest}
+        if action == "import_project":
+            from .project import import_project
+            return import_project(store, payload["src"],
+                                  payload.get("name"))
         if action == "analyze_memory_dump":
             from .memanalysis import analyze_memory_dump_file
             out = analyze_memory_dump_file(payload["path"])
