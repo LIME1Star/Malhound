@@ -44,3 +44,26 @@ def test_audit_marks_non_pe_not_applicable(tmp_path):
     assert cov["structure"] == "present"
     assert cov["strings"] == "not_applicable_not_pe"
     store.close()
+
+
+def test_audit_failed_or_refused_run_is_not_dynamic_evidence(tmp_path):
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("a")
+    sid = import_sample(store, inv, make_min_pe(tmp_path / "x.exe"))
+    store.restore_run(sid, {"vm_profile": "p", "status": "refused"})
+    store.restore_run(sid, {"vm_profile": "p", "status": "failed"})
+    sm = audit_investigation(store, inv)["samples"][0]
+    assert sm["dynamic_evidence"] == "attempted_no_completion"
+    assert sm["run_states"] == {"refused": 1, "failed": 1}
+    store.restore_run(sid, {"vm_profile": "p", "status": "completed"})
+    sm = audit_investigation(store, inv)["samples"][0]
+    assert sm["dynamic_evidence"] == "present"
+    store.close()
+
+
+def test_audit_unknown_investigation_raises(tmp_path):
+    import pytest
+    store = Store(tmp_path / "data")
+    with pytest.raises(KeyError):
+        audit_investigation(store, 999)
+    store.close()
