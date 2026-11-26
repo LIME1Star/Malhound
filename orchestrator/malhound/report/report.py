@@ -74,12 +74,15 @@ def export_json(store: Store, inv_id: int, dest: str) -> str:
 
 
 _CSS = """
+html{min-height:100%;background:#0d1117}
 body{font-family:ui-monospace,Menlo,Consolas,monospace;background:#0d1117;
-color:#c9d1d9;max-width:1100px;margin:2rem auto;padding:0 1rem}
+color:#c9d1d9;max-width:1100px;min-height:100%;margin:0 auto;padding:2rem 1rem}
 h1,h2,h3{color:#e6edf3} .card{background:#161b22;border:1px solid #30363d;
 border-radius:8px;padding:1rem;margin:1rem 0}
-table{border-collapse:collapse;width:100%} td,th{border:1px solid #30363d;
-padding:.3rem .5rem;text-align:left;font-size:.85rem}
+table{border-collapse:collapse;width:100%;table-layout:fixed}
+td,th{border:1px solid #30363d;padding:.3rem .5rem;text-align:left;
+font-size:.85rem;overflow-wrap:anywhere}
+td code{word-break:break-all}
 .analyst{border-left:4px solid #d29922;padding-left:.5rem}
 .warn{color:#d29922}.bad{color:#f85149}.ok{color:#3fb950}
 code{color:#79c0ff}
