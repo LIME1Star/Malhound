@@ -420,6 +420,9 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                     | {"ioc_counts": {k: len(v)
                                       for k, v in out["iocs"].items()}})
             return out
+        if action == "link_run_evidence":
+            from .correlation.dynamic_links import link_run_evidence
+            return {"links": link_run_evidence(store, payload["run_id"])}
         if action == "list_jobs":
             return store.jobs()
         return {"error": f"unknown action: {action}"}
