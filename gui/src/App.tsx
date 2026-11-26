@@ -38,7 +38,9 @@ export default function App() {
   const [sample, setSample] = useState<Sample | null>(
     fx.initialSample ?? null
   );
-  const [invId, setInvId] = useState<number | null>(null);
+  const [invId, setInvId] = useState<number | null>(
+    fx.initialInvId ?? null
+  );
   const [findings, setFindings] = useState<Finding[]>([]);
   const [error, setError] = useState<string>("");
 

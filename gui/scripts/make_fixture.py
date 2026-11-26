@@ -58,6 +58,31 @@ print(json.dumps(out, default=str))
 """
 
 
+DIFF_RUNS = """
+import sys, json
+sys.path.insert(0, '.')
+from malhound import cli
+rows = None
+from malhound.db import Store
+s = Store(%r)
+ids = [r['id'] for r in s.db.execute(
+    'SELECT id FROM analysis_runs ORDER BY id').fetchall()]
+s.close()
+if len(ids) >= 2:
+    print(json.dumps(cli.dispatch('diff_runs',
+                     {'run_id_a': ids[0], 'run_id_b': ids[1]}), default=str))
+else:
+    print('null')
+"""
+
+COMPARE = """
+import sys, json
+sys.path.insert(0, '.')
+from malhound import cli
+print(json.dumps(cli.dispatch('compare_samples',
+                 {'investigation_id': 1}), default=str))
+"""
+
 OVERVIEW = """
 import sys, json
 sys.path.insert(0, '.')
@@ -86,11 +111,14 @@ def main() -> None:
     cfg = json.load(open(os.path.join(DATA, "artifacts/sample-1-cfg.json")))
     overview = json.loads(orch(OVERVIEW))
     pseudoc = json.loads(orch(PSEUDOC))
+    diff_runs = json.loads(orch(DIFF_RUNS % DATA))
+    compare = json.loads(orch(COMPARE))
     rep_html = open(report_path).read()
 
     sample = o["sample"]
     f = {
         "initialWorkspace": "Investigation Home",
+        "initialInvId": o["inv"]["id"],
         "initialSample": sample,
         "list_investigations": [o["inv"]],
         "investigation_overview": overview,
@@ -123,7 +151,12 @@ def main() -> None:
         "request_dynamic_run": {"status": "refused",
                                 "reason": "isolation verification "
                                           "unavailable"},
+        "diff_runs": diff_runs,
+        "compare_samples": compare,
     }
+    if diff_runs:
+        f["initialDiffA"] = diff_runs["run_a"]
+        f["initialDiffB"] = diff_runs["run_b"]
     pfx = "window.__MALHOUND_FIXTURE__ = "
     with open(os.path.join(DIST, "fixture-data.js"), "w") as fh:
         fh.write(pfx + json.dumps(f, default=str) + ";")
@@ -146,6 +179,20 @@ def main() -> None:
                                       default=str) + ";")
         with open(os.path.join(DIST, f"fx-{out}.html"), "w") as fh:
             fh.write(fx.replace("/fixture-data.js", f"/fd-{out}.js"))
+    # Run-diff preview (Runtime workspace with the diff auto-run) and
+    # cross-sample compare preview (Investigation Home, auto-compared).
+    with open(os.path.join(DIST, "fd-rundiff.js"), "w") as fh:
+        fh.write(pfx + json.dumps(
+            {**f, "initialWorkspace": "Runtime Analysis"},
+            default=str) + ";")
+    with open(os.path.join(DIST, "fx-rundiff.html"), "w") as fh:
+        fh.write(fx.replace("/fixture-data.js", "/fd-rundiff.js"))
+    with open(os.path.join(DIST, "fd-compare.js"), "w") as fh:
+        fh.write(pfx + json.dumps(
+            {**f, "initialWorkspace": "Investigation Home",
+             "initialCompare": True}, default=str) + ";")
+    with open(os.path.join(DIST, "fx-compare.html"), "w") as fh:
+        fh.write(fx.replace("/fixture-data.js", "/fd-compare.js"))
     # Pseudocode-tab preview page.
     with open(os.path.join(DIST, "fd-pseudoc.js"), "w") as fh:
         fh.write(pfx + json.dumps(
