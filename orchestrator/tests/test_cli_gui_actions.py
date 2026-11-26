@@ -101,3 +101,29 @@ def test_preview_report_returns_html(data_env):
     out = cli.dispatch("preview_report", {"investigation_id": inv})
     assert "MALHOUND investigation report" in out["html"]
     assert out["path"].endswith(".html")
+
+
+def test_investigation_overview(data_env):
+    inv = cli.dispatch("create_investigation", {"name": "overview"})
+    inv = inv["id"] if isinstance(inv, dict) else inv
+    pe = make_min_pe(data_env / "ov.exe")
+    sid = cli.dispatch("import_sample",
+                       {"investigation_id": inv, "path": str(pe)})["sample_id"]
+    cli.dispatch("run_static_analysis", {"sample_id": sid})
+    out = cli.dispatch("investigation_overview", {"investigation_id": inv})
+    assert out["investigation"]["id"] == inv
+    assert len(out["samples"]) == 1
+    smp = out["samples"][0]
+    assert smp["identity"]["id"] == sid
+    assert smp["identity"]["sha256"]
+    assert "structure" in smp["finding_counts"]
+    # honest gaps: static ran but disasm/correlation/dynamic never did
+    joined = " ".join(smp["gaps"])
+    assert "disasm" in joined and "dynamic analysis: never run" in joined
+    assert smp["run_count"] == 0
+    assert isinstance(out["jobs"], list)
+
+
+def test_investigation_overview_unknown_investigation(data_env):
+    out = cli.dispatch("investigation_overview", {"investigation_id": 4242})
+    assert "error" in out

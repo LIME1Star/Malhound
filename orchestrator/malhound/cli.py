@@ -216,6 +216,45 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "add_annotation":
             return {"id": store.add_annotation(
                 payload["target_type"], payload["target_id"], payload["body"])}
+        if action == "investigation_overview":
+            from .report.report import _STAGE_ORDER
+            inv_id = payload["investigation_id"]
+            inv = next((i for i in store.list_investigations()
+                        if i["id"] == inv_id), None)
+            if not inv:
+                return {"error": f"no investigation {inv_id}"}
+            out_samples = []
+            for smp in store.list_samples(inv_id):
+                fnd = store.findings_for(smp["id"])
+                present = {f["stage"] for f in fnd}
+                counts: dict[str, int] = {}
+                for f in fnd:
+                    counts[f["stage"]] = counts.get(f["stage"], 0) + 1
+                gaps = []
+                if smp["analysis_status"] == "static_failed_not_pe":
+                    gaps.append("static analysis: file is not a supported "
+                                "PE; deeper inspection was not attempted")
+                for st in _STAGE_ORDER:
+                    if st not in present and st != "dynamic":
+                        gaps.append(f"stage '{st}' has no results")
+                runs = store.db.execute(
+                    "SELECT COUNT(*) FROM analysis_runs WHERE sample_id=?",
+                    (smp["id"],)).fetchone()[0]
+                if not runs:
+                    gaps.append("dynamic analysis: never run; no runtime "
+                                "evidence exists")
+                out_samples.append({
+                    "identity": {k: smp[k] for k in (
+                        "id", "sha256", "md5", "sha1", "size", "file_name",
+                        "detected_type", "imported_at", "analysis_status")},
+                    "finding_counts": counts,
+                    "hypothesis_count": len(store.hypotheses_for(smp["id"])),
+                    "annotations": store.annotations_for("sample", smp["id"]),
+                    "run_count": runs,
+                    "gaps": gaps,
+                })
+            return {"investigation": inv, "samples": out_samples,
+                    "jobs": store.jobs(20)}
         if action == "verify_vm":
             profile = VMProfile(
                 name=payload.get("vm_name", ""),
