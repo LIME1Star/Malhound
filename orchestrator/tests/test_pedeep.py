@@ -87,3 +87,18 @@ def test_non_pe_safe():
     out = deep_analyze(b"not a pe")
     assert out["parse_status"] != "ok"
     assert "note" in out
+
+
+def test_resource_leaf_entries_enumerated():
+    # putty64 has version/manifest/icon resources: leaves must appear with
+    # size and entropy, and named types must not be dropped silently.
+    from malhound.pedeep import deep_analyze
+    data = Path("/tmp/putty64.exe").read_bytes()
+    r = deep_analyze(data)["resources"]
+    assert r["present"] is True
+    assert r["entry_count"] >= 1
+    for e in r["entries"]:
+        assert e["size"] > 0 and "rva" in e
+    # entries are sorted by size descending
+    sizes = [e["size"] for e in r["entries"]]
+    assert sizes == sorted(sizes, reverse=True)

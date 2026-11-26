@@ -212,8 +212,19 @@ def analyze_resources(data: bytes, st: dict[str, Any]) -> dict[str, Any]:
               11: "message_table", 12: "group_cursor", 14: "group_icon",
               16: "version", 24: "manifest"}
     types: dict[str, int] = {}
+    entries: list[dict[str, Any]] = []
 
-    def walk(dir_off: int, depth: int) -> None:
+    def read_name(name_field: int) -> str | None:
+        if not name_field & 0x80000000:
+            return None
+        raw = image.read(base_va + (name_field & 0x7FFFFFFF), 2)
+        if not raw or len(raw) < 2:
+            return None
+        ln = struct.unpack("<H", raw)[0]
+        s = image.read(base_va + (name_field & 0x7FFFFFFF) + 2, ln * 2)
+        return s.decode("utf-16le", "replace") if s else None
+
+    def walk(dir_off: int, depth: int, type_name: str, name_id: str) -> None:
         if depth > 3:
             return
         hdr = image.read(base_va + dir_off, 16)
@@ -225,16 +236,56 @@ def analyze_resources(data: bytes, st: dict[str, Any]) -> dict[str, Any]:
             if not ent or len(ent) < 8:
                 return
             name, child = struct.unpack_from("<II", ent)
-            if depth == 0 and name < 0x80000000:
-                tname = _TYPES.get(name, f"type_{name}")
+            if depth == 0:
+                if name & 0x80000000:
+                    tname = "named:" + (read_name(name) or "?")
+                else:
+                    tname = _TYPES.get(name, f"type_{name}")
                 types[tname] = types.get(tname, 0) + 1
+            else:
+                tname = type_name
+            nid = ("named:" + read_name(name)) if name & 0x80000000 \
+                else str(name)
             if child & 0x80000000:
-                walk(child & 0x7FFFFFFF, depth + 1)
+                walk(child & 0x7FFFFFFF, depth + 1, tname, nid)
+            else:
+                # Leaf: child is a RESOURCE_DATA_ENTRY (rva, size, ...).
+                dent = image.read(base_va + child, 16)
+                if not dent or len(dent) < 16:
+                    continue
+                data_rva, size, _, _ = struct.unpack_from("<IIII", dent)
+                payload = image.read(image.base + data_rva, min(size, 1 << 20))
+                ent_entry: dict[str, Any] = {
+                    "type": tname, "name": nid,
+                    "rva": f"0x{data_rva:x}", "size": size,
+                }
+                if payload:
+                    import math
+                    cnt = [0] * 256
+                    for b in payload:
+                        cnt[b] += 1
+                    n = len(payload)
+                    ent_entry["entropy"] = round(
+                        -sum(c / n * math.log2(c / n)
+                             for c in cnt if c), 4)
+                    ent_entry["first_bytes"] = payload[:8].hex()
+                entries.append(ent_entry)
 
-    walk(0, 0)
-    return {"present": True, "types": types,
-            "note": "Resource summary only; payloads are not extracted in "
-                    "this pass."}
+    walk(0, 0, "", "")
+    entries.sort(key=lambda e: -e["size"])
+    out: dict[str, Any] = {"present": True, "types": types,
+                           "entries": entries[:50],
+                           "entry_count": len(entries)}
+    big = [e for e in entries if e["size"] > 0x10000]
+    if big:
+        out["large_entries_note"] = (
+            f"{len(big)} resource entries over 64KB; large high-entropy "
+            "resources are a classic embedded-payload location. Contents "
+            "are identified by size/entropy/header bytes only - never "
+            "parsed as code and never executed.")
+    out["note"] = ("Resource entries enumerated with size and entropy; "
+                   "contents are not parsed or executed.")
+    return out
 
 
 def deep_analyze(data: bytes) -> dict[str, Any]:
