@@ -46,6 +46,18 @@ render_html(Store(%r), 1, %r)
 """
 
 
+PSEUDOC = """
+import sys, json
+sys.path.insert(0, '.')
+from malhound import cli
+out = cli.dispatch('run_pseudoc', {'sample_id': 1})
+if out.get('available'):
+    pc = out['pseudocode']
+    out['pseudocode'] = dict(list(pc.items())[:8])
+print(json.dumps(out, default=str))
+"""
+
+
 OVERVIEW = """
 import sys, json
 sys.path.insert(0, '.')
@@ -73,6 +85,7 @@ def main() -> None:
     orch(REPORT_RENDER % (DATA, report_path))
     cfg = json.load(open(os.path.join(DATA, "artifacts/sample-1-cfg.json")))
     overview = json.loads(orch(OVERVIEW))
+    pseudoc = json.loads(orch(PSEUDOC))
     rep_html = open(report_path).read()
 
     sample = o["sample"]
@@ -86,6 +99,7 @@ def main() -> None:
         "get_hypotheses": o.get("hypotheses", []),
         "list_annotations": [],
         "get_cfg": {"available": True, **cfg},
+        "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
         "verify_vm": {
             "provider_available": False,
@@ -132,6 +146,13 @@ def main() -> None:
                                       default=str) + ";")
         with open(os.path.join(DIST, f"fx-{out}.html"), "w") as fh:
             fh.write(fx.replace("/fixture-data.js", f"/fd-{out}.js"))
+    # Pseudocode-tab preview page.
+    with open(os.path.join(DIST, "fd-pseudoc.js"), "w") as fh:
+        fh.write(pfx + json.dumps(
+            {**f, "initialWorkspace": "Disassembly",
+             "initialMidTab": "pseudoc"}, default=str) + ";")
+    with open(os.path.join(DIST, "fx-pseudoc.html"), "w") as fh:
+        fh.write(fx.replace("/fixture-data.js", "/fd-pseudoc.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "
           f"{len(o['runs'])} runs, {len(cfg['functions'])} functions")
 

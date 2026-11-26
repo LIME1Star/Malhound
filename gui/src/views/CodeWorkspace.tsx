@@ -230,6 +230,10 @@ export function CodeWorkspace({
   const [blkSel, setBlkSel] = useState<string>("");
   const [insSel, setInsSel] = useState<Ins | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
+  const fxTab = (window as any).__MALHOUND_FIXTURE__?.initialMidTab;
+  const [midTab, setMidTab] = useState<"listing" | "pseudoc">(
+    fxTab === "pseudoc" ? "pseudoc" : "listing");
+  const [pseudoc, setPseudoc] = useState<any>(null);
   const [noteKind, setNoteKind] = useState("comment");
   const [noteText, setNoteText] = useState("");
   const [view, setView] = useState({ x: 20, y: 20, k: 1 });
@@ -242,8 +246,17 @@ export function CodeWorkspace({
   useEffect(() => {
     if (!sample) return;
     setNotes([]);
+    setPseudoc(null);
     api.listAddressNotes(sample.id).then(setNotes).catch(() => {});
   }, [sample?.id]);
+
+  const openPseudoc = () => setMidTab("pseudoc");
+
+  useEffect(() => {
+    if (midTab !== "pseudoc" || !sample || pseudoc) return;
+    api.runPseudoc(sample.id).then(setPseudoc).catch((e) =>
+      setPseudoc({ available: false, note: String(e) }));
+  }, [midTab, sample?.id, pseudoc]);
 
   const saveNote = () => {
     if (!sample || !insSel) return;
@@ -508,8 +521,55 @@ export function CodeWorkspace({
 
         <Splitter onDrag={(dx) => setLeftW((w) => Math.min(480, Math.max(190, w + dx)))} />
 
-        {/* linear listing */}
+        {/* linear listing / pseudocode */}
         <div className="code-mid">
+          <div className="codetabs">
+            <button
+              className={"codetab" + (midTab === "listing" ? " sel" : "")}
+              onClick={() => setMidTab("listing")}
+            >
+              Listing
+            </button>
+            <button
+              className={"codetab" + (midTab === "pseudoc" ? " sel" : "")}
+              onClick={openPseudoc}
+              title="Stage-1 pseudo-C: straight-line + calls; unrecognized instructions kept as asm comments"
+            >
+              Pseudocode (stage 1)
+            </button>
+          </div>
+          {midTab === "pseudoc" && (
+            <div className="pseudocview mono">
+              {!pseudoc ? (
+                <div className="empty">Lifting…</div>
+              ) : !pseudoc.available ? (
+                <div className="empty">
+                  {pseudoc.note || "Pseudocode unavailable."}
+                </div>
+              ) : (
+                (() => {
+                  const key = fnSel
+                    ? "sub_" + hex8(fnSel)
+                    : Object.keys(pseudoc.pseudocode)[0];
+                  const text =
+                    pseudoc.pseudocode[key] ??
+                    pseudoc.pseudocode[Object.keys(pseudoc.pseudocode)[0]];
+                  return (
+                    <>
+                      <div className="pseudoc-meta">
+                        {key} — stage {pseudoc.stage} lifting. Not C
+                        decompilation: no type recovery, no control-flow
+                        structuring; unrecognized instructions are preserved
+                        as asm comments.
+                      </div>
+                      <pre>{text}</pre>
+                    </>
+                  );
+                })()
+              )}
+            </div>
+          )}
+          {midTab === "listing" && (
           <div className="inslist ida-list" ref={listRef}>
             <svg
               className="gutter"
@@ -580,6 +640,7 @@ export function CodeWorkspace({
               );
             })}
           </div>
+          )}
           {insSel && (
             <div className="insdetail">
               <span className="mono insd-va">

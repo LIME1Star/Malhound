@@ -76,6 +76,8 @@ export const api = {
     call<any>("run_recursive_disasm", { sample_id }),
   getCfg: (sample_id: number) =>
     call<any>("get_cfg", { sample_id }),
+  runPseudoc: (sample_id: number, function_va?: string) =>
+    call<any>("run_pseudoc", { sample_id, ...(function_va ? { function_va } : {}) }),
   runStringDecoding: (sample_id: number) =>
     call<any>("run_string_decoding", { sample_id }),
   findDecodeStubs: (sample_id: number) =>
