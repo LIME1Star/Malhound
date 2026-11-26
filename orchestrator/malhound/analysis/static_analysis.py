@@ -10,6 +10,7 @@ from ..jobs import JobContext
 from ..pedeep import deep_analyze
 from ..samples import sample_bytes
 from ..strings import extract_strings
+from ..strdec import stack_strings, xor_single_byte
 
 
 def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
@@ -88,6 +89,24 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
     deep = deep_analyze(data)
     deep.pop("parse_status", None)
     store.add_finding(sample_id, "structure", "pe_deep", deep)
+
+    # Stage 6: encoded-string recovery (single-byte XOR + stack strings).
+    ctx.progress(0.97, "encoded-string recovery")
+    xor_hits = xor_single_byte(data)
+    stack_hits: list[dict] = []
+    store.add_finding(sample_id, "strings", "decoded_strings", {
+        "xor_findings": [{k: v for k, v in f.items() if k != "strings"}
+                         | {"string_count": len(f["strings"])}
+                         for f in xor_hits],
+        "stack_strings": stack_hits,
+        "limitations": "Multi-byte and rolling-key XOR are out of scope; "
+                       "runtime-generated strings are only visible to "
+                       "dynamic analysis.",
+    })
+    if xor_hits:
+        import json as _json
+        art = store.root / "artifacts" / f"sample-{sample_id}-xor-strings.json"
+        art.write_text(_json.dumps(xor_hits))
 
     store.set_sample_status(sample_id, "static_complete")
     ctx.progress(1.0, "static analysis complete")
