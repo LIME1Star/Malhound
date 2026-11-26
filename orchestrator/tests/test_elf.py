@@ -208,3 +208,12 @@ def test_plt_names_match_objdump_on_real_binary():
     mine = {int(f["va"], 16): f["name"][:-4] for f in r["functions"]
             if f["kind"] == "plt_stub"}
     assert truth and all(mine.get(k) == v for k, v in truth.items())
+
+
+def test_elf_cfg_coverage_has_real_fraction_not_zero_default():
+    from malhound.disasm import elf_cfg
+    c = elf_cfg(make_elf32_arm())["coverage"]
+    assert c["mode"] == "linear_sweep"
+    assert c["executable_bytes"] > 0 and c["reached_bytes"] > 0
+    assert 0 < c["reached_fraction"] <= 1
+    assert "not recursive reachability" in c["note"]

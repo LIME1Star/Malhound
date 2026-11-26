@@ -502,10 +502,35 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
         "stubs and returns have no out-edges. Not a recursive CFG.")
     return {"blocks": [blocks[s] for s in starts], "edges": edges,
             "functions": out_funcs, "jump_tables": [],
-            "coverage": {"mode": "linear_sweep",
-                         "instructions": len(insns)},
+            "coverage": _linear_coverage(data, insns),
             "seeding": {"entry": lin.get("arch")},
             "limitations": limits}
+
+
+def _linear_coverage(data: bytes, insns: list) -> dict[str, Any]:
+    """Decoded fraction of executable-section bytes. Linear sweep decodes
+    everything it can, so this is NOT reachability: data inside code
+    sections is counted as decoded."""
+    from .elf import parse_elf
+    secs = [s for s in parse_elf(data).get("sections", [])
+            if "X" in str(s.get("flags", "")) and s.get("size")]
+    total = sum(s["size"] for s in secs)
+    spans = [(int(s["addr"], 16), int(s["addr"], 16) + s["size"])
+             for s in secs]
+    got = 0
+    for i in insns:
+        va = int(i["va"], 16)
+        n = len(i["bytes"].replace(" ", "")) // 2
+        if any(lo <= va < hi for lo, hi in spans):
+            got += n
+    return {
+        "mode": "linear_sweep", "instructions": len(insns),
+        "executable_bytes": total, "reached_bytes": min(got, total),
+        "reached_fraction": round(min(got, total) / total, 4)
+        if total else 0.0,
+        "note": "Linear sweep: bytes decoded as instructions in "
+                "executable sections. This is not recursive reachability; "
+                "data embedded in code is counted as decoded."}
 
 
 _PLT_LAYOUT = {  # arch -> (header bytes, entry bytes) for a classic .plt
