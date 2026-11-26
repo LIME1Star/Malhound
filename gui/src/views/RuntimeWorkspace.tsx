@@ -27,6 +27,29 @@ interface Run {
   isolation_report: string | null;
 }
 
+// The exact checks verify_or_refuse runs before any launch (mirrors
+// malhound/dynamic/vm.py VirtualBoxProvider.verify).
+const ISOLATION_CHECKS: [string, string][] = [
+  ["guest_os_windows", "the guest OS must be Windows"],
+  ["snapshot_present", "a clean snapshot exists to restore after the run"],
+  ["clipboard_disabled", "host/guest clipboard sharing is off"],
+  ["drag_and_drop_disabled", "host/guest drag-and-drop is off"],
+  ["no_shared_folders", "no shared folders between host and guest"],
+  ["network_contained", "all NICs detached, or a contained network explicitly allowed"],
+  ["guest_additions_no_host_fs", "guest additions expose no host filesystem channel"],
+];
+
+// The API hooks the guest agent attaches during a run (mirrors
+// malhound/dynamic/run.py FRIDA_AGENT_SCRIPT). Collection limits are
+// reported, never hidden.
+const RUN_HOOKS: [string, string][] = [
+  ["process", "CreateProcessW, CreateRemoteThread"],
+  ["file", "CreateFileW, WriteFile"],
+  ["memory", "VirtualAlloc, VirtualProtect"],
+  ["registry", "RegSetValueExW, RegCreateKeyExW"],
+  ["network", "connect, send"],
+];
+
 export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
   const [vmName, setVmName] = useState("win11-analysis");
   const [allowNet, setAllowNet] = useState(false);
@@ -172,6 +195,40 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
               )}
             </div>
           )}
+        </div>
+      </div>
+      <div className="rtgrid">
+        <div className="card">
+          <h3>Isolation requirements (checked before every run)</h3>
+          <div className="checks">
+            {ISOLATION_CHECKS.map(([name, desc]) => (
+              <div key={name} className="check">
+                <span className="cname">{name}</span>
+                <span className="cdetail">{desc}</span>
+              </div>
+            ))}
+          </div>
+          <div className="note">
+            Every check must pass or the run is refused, and the refusal is
+            recorded with its reason.
+          </div>
+        </div>
+        <div className="card">
+          <h3>What a run records</h3>
+          <div className="checks">
+            {RUN_HOOKS.map(([cat, apis]) => (
+              <div key={cat} className="check">
+                <span className="evcat">{cat}</span>
+                <span className="cdetail">{apis}</span>
+              </div>
+            ))}
+          </div>
+          <div className="note">
+            Hooks are attached by a Frida agent inside the guest. Hook
+            coverage is partial: APIs that fail to attach, and arguments this
+            build cannot decode, are reported as collection limitations in the
+            timeline, never implied as observed.
+          </div>
         </div>
       </div>
     </div>
