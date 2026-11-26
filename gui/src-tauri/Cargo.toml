@@ -3,6 +3,7 @@ name = "malhound"
 version = "0.1.0"
 description = "MALHOUND desktop shell"
 edition = "2021"
+build = "build.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
