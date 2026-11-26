@@ -91,11 +91,16 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             out = recursive_disassemble(sample_bytes(store, sid))
             blocks = out.pop("blocks")
             edges = out.pop("edges")
+            functions = out.pop("functions")
             art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
-            art.write_text(json.dumps({"blocks": blocks, "edges": edges}))
+            art.write_text(json.dumps({
+                "blocks": blocks, "edges": edges, "functions": functions,
+                "jump_tables": out.get("jump_tables", []),
+                "coverage": out.get("coverage", {}),
+                "seeding": out.get("seeding", {})}))
             store.add_finding(sid, "disasm", "cfg_summary",
                               {**out, "artifact": art.name})
-            return {"functions": len(out["functions"]),
+            return {"functions": len(functions),
                     "blocks": len(blocks), "edges": len(edges),
                     "coverage": out["coverage"],
                     "jump_tables": len(out["jump_tables"])}
