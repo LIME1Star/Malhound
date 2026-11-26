@@ -20,8 +20,16 @@ _REGS_64 = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
 _REGS_32 = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp"}
 
 _STACK_RE = re.compile(
-    r"(?:dword|qword|word|byte)\s+ptr\s+\[(e?[sb]p)\s*([+-])\s*(0x[0-9a-f]+)\]",
+    r"(?:dword|qword|word|byte)\s+ptr\s+\[(e?[sb]p)\s*([+-])\s*"
+    r"(0x[0-9a-f]+|\d+)\]",
     re.IGNORECASE)
+
+_SIZE_PREFIX = re.compile(r"^(?:dword|qword|word|byte)\s+ptr\s+",
+                          re.IGNORECASE)
+_MEM_ABS = re.compile(r"^\[(0x[0-9a-f]+|\d+)\]$", re.IGNORECASE)
+_MEM_REG = re.compile(
+    r"^\[((?:e[a-z]{2})|(?:r(?:[a-z]{2}|1?[0-9])))"
+    r"(?:\s*([+-])\s*(0x[0-9a-f]+|\d+))?\]$", re.IGNORECASE)
 
 _PROLOGUE = {("push", "ebp"), ("mov", "ebp, esp"), ("push", "rbp"),
              ("mov", "rbp, esp"), ("sub", None)}  # sub esp, N handled by re
@@ -32,7 +40,8 @@ def _stack_var(op: str) -> str | None:
     m = _STACK_RE.search(op.strip())
     if not m:
         return None
-    off = int(m.group(3), 16)
+    off_s = m.group(3).lower()
+    off = int(off_s, 16) if off_s.startswith("0x") else int(off_s)
     sign = -off if m.group(2) == "-" else off
     return f"var_{abs(sign):02X}"
 
@@ -50,6 +59,21 @@ def _operand(op: str) -> str | None:
         return low
     if re.fullmatch(r"-?\d+", low):
         return low
+    if _SIZE_PREFIX.match(op):
+        width = op.strip().split()[0].lower()  # dword/qword/word/byte
+        mem = _SIZE_PREFIX.sub("", op).strip().lower()
+        m = _MEM_ABS.fullmatch(mem)
+        if m:
+            addr = int(m.group(1), 0)
+            return f"{width}_{addr:08X}"  # global; width from prefix only
+        m = _MEM_REG.fullmatch(mem)
+        if m:
+            base, sign, off = m.group(1), m.group(2), m.group(3)
+            if off is None:
+                return f"*{base}"
+            n = int(off, 0)
+            arrow = "-" if sign == "-" else "+"
+            return f"*({base} {arrow} {n})"
     return None
 
 
@@ -107,17 +131,24 @@ _JCC = {"je": "==", "jz": "==", "jne": "!=", "jnz": "!=",
         "jg": ">", "ja": ">", "jge": ">=", "jae": ">="}
 
 
-def _block_condition(block: dict[str, Any]) -> str | None:
-    """'cmp a, b' + jcc at a block's tail -> 'a <rel> b', else None."""
+_FLAG_SAFE = {"push", "pop", "mov", "lea", "nop"}  # never touch EFLAGS
+
+
+def _cond_split(block: dict[str, Any]) -> tuple[str, int] | None:
+    """(condition, index of the cmp/test) for a block ending in cmp/test
+    + jcc, allowing only flag-preserving instructions in between."""
     insns = block.get("instructions", [])
     if len(insns) < 2:
         return None
     jcc = insns[-1].get("mnemonic", "")
     if jcc not in _JCC:
         return None
-    cmp_ins = insns[-2]
-    if cmp_ins.get("mnemonic") not in ("cmp", "test"):
+    idx = len(insns) - 2
+    while idx >= 0 and insns[idx].get("mnemonic") in _FLAG_SAFE:
+        idx -= 1
+    if idx < 0 or insns[idx].get("mnemonic") not in ("cmp", "test"):
         return None
+    cmp_ins = insns[idx]
     parts = _split_operands(cmp_ins.get("operands", ""))
     if len(parts) != 2:
         return None
@@ -126,7 +157,27 @@ def _block_condition(block: dict[str, Any]) -> str | None:
         b = "0"
     if a is None or b is None:
         return None
-    return f"{a} {_JCC[jcc]} {b}"
+    return f"{a} {_JCC[jcc]} {b}", idx
+
+
+def _block_condition(block: dict[str, Any]) -> str | None:
+    """'cmp a, b' + jcc at a block's tail -> 'a <rel> b', else None.
+    Flag-preserving instructions (push/pop/mov/lea) may sit between."""
+    r = _cond_split(block)
+    return r[0] if r else None
+
+
+def _head_body(block: dict[str, Any]) -> list[str]:
+    """Lift a conditional head's instructions except its cmp/test + jcc."""
+    r = _cond_split(block)
+    insns = block.get("instructions", [])
+    keep = [i for k, i in enumerate(insns[:-1]) if r is None or k != r[1]]
+    out = []
+    for ins in keep:
+        line = lift_instruction(ins)
+        if line:
+            out.append(line)
+    return out
 
 
 def _lift_block_body(block: dict[str, Any], drop_tail: int = 0) -> list[str]:
@@ -215,7 +266,7 @@ def structure_function(name: str, fn_blocks: list[str],
             for body_addr, exit_addr, arm in ((t, f, "true"), (f, t, "false")):
                 if (in_fn(body_addr) and body_addr in bmap
                         and single_jump_to(body_addr) == cur):
-                    lines.extend(_lift_block_body(blk, drop_tail=2))
+                    lines.extend(_head_body(blk))
                     c = cond if arm == "true" else f"!({cond})"
                     lines.append(f"while ({c}) {{")
                     body = _lift_block_body(bmap[body_addr], drop_tail=1)
@@ -232,7 +283,7 @@ def structure_function(name: str, fn_blocks: list[str],
                 f_fall = fallthrough_target(f) if f in bmap else None
                 if t in bmap and t_merge is not None and in_fn(t) and (
                         f == t_merge or f_fall == t_merge):
-                    lines.extend(_lift_block_body(blk, drop_tail=2))
+                    lines.extend(_head_body(blk))
                     lines.append(f"if ({cond}) {{")
                     lines.extend("    " + ln
                                  for ln in _lift_block_body(bmap[t],

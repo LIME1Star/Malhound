@@ -229,3 +229,14 @@ def test_run_pseudoc_action_stage2(tmp_path, monkeypatch):
     assert fnd[-1]["data"]["stage"] == 2
     assert any("diamonds" in l for l in fnd[-1]["data"]["limitations"])
     store.close()
+
+
+def test_operand_widening_memory_forms():
+    from malhound.pseudoc import _operand
+    assert _operand("dword ptr [ebp - 4]") == "var_04"
+    assert _operand("dword ptr [ebp - 8]") == "var_08"
+    assert _operand("dword ptr [0x40f878]") == "dword_0040F878"
+    assert _operand("byte ptr [0x40f878]") == "byte_0040F878"
+    assert _operand("dword ptr [esi + 8]") == "*(esi + 8)"
+    assert _operand("dword ptr [esi]") == "*esi"
+    assert _operand("dword ptr [eax*4 + 8]") is None  # not guessed
