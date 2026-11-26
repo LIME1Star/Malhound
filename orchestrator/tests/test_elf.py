@@ -98,3 +98,45 @@ def test_real_system_elf_matches_readelf():
                          text=True).stdout
     assert r["needed"] == re.findall(r"Shared library: \[(.*?)\]", out)
     assert r["status"] == "ok" and r["imports"]
+
+
+ARM_CODE = bytes.fromhex(
+    "0100a0e3"   # 0x8054 mov r0, #1
+    "000000eb"   # 0x8058 bl 0x8060
+    "1eff2fe1"   # 0x805c bx lr
+    "0000a0e3"   # 0x8060 mov r0, #0
+    "1eff2fe1")  # 0x8064 bx lr
+
+
+def test_arm_linear_disassembly_finds_call_target_and_entry():
+    from malhound.disasm import disassemble_elf
+    r = disassemble_elf(make_elf32_arm(ARM_CODE))
+    assert r["arch"] == "arm" and r["instruction_count"] == 5
+    kinds = {f["va"]: f["kind"] for f in r["functions"]}
+    assert kinds == {"0x8054": "entry_point", "0x8060": "call_target"}
+    call = [f for f in r["functions"] if f["va"] == "0x8060"][0]
+    assert call["called_from"] == ["0x8058"]
+    assert {"from": "0x8058", "to": "0x8060", "type": "bl"} in r["xrefs"]
+    assert any("Thumb" in x or "No recursive" in x
+               for x in r["limitations"])
+
+
+def test_unsupported_arch_is_stated_not_skipped():
+    from malhound.disasm import disassemble_elf
+    d = bytearray(make_elf32_arm(ARM_CODE))
+    struct.pack_into("<H", d, 18, 0xF3)  # riscv
+    r = disassemble_elf(bytes(d))
+    assert r["functions"] == [] and "instruction_count" not in r
+    assert any("not supported" in x for x in r["limitations"])
+
+
+def test_disassembly_of_garbage_elf_never_raises():
+    from malhound.disasm import disassemble_elf
+    base = make_elf32_arm(ARM_CODE)
+    rng = random.Random(7)
+    for _ in range(500):
+        d = bytearray(base)
+        for _ in range(rng.randint(1, 6)):
+            d[rng.randrange(len(d))] = rng.randrange(256)
+        r = disassemble_elf(bytes(d))
+        assert isinstance(r["limitations"], list)
