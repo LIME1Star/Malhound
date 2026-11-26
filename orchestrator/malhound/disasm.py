@@ -57,28 +57,44 @@ def disassemble_sample(data: bytes, max_instructions: int = 200_000) -> dict[str
         vaddr = _hex(sec["virtual_address"])
         code = data[raw_off:raw_off + raw_size]
         base_va = image_base + vaddr
-        count = 0
-        for ins in md.disasm(code, base_va):
-            insns.append({
-                "va": f"0x{ins.address:x}",
-                "rva": f"0x{ins.address - image_base:x}",
-                "file_offset": f"0x{raw_off + (ins.address - base_va):x}",
-                "bytes": ins.bytes.hex(),
-                "mnemonic": ins.mnemonic,
-                "operands": ins.op_str,
-                "size": ins.size,
-                "section": sec["name"],
-            })
-            count += 1
-            if count + len(insns) - count >= max_instructions:
+        # Linear sweep with byte-level resync: Capstone stops at the first
+        # undecodable byte; we record the gap and resume at the next byte,
+        # so data islands inside code don't end coverage for the section.
+        pos = 0
+        undecoded = 0
+        while pos < len(code) and len(insns) < max_instructions:
+            chunk = code[pos:]
+            decoded_here = 0
+            for ins in md.disasm(chunk, base_va + pos):
+                insns.append({
+                    "va": f"0x{ins.address:x}",
+                    "rva": f"0x{ins.address - image_base:x}",
+                    "file_offset": f"0x{raw_off + (ins.address - base_va):x}",
+                    "bytes": ins.bytes.hex(),
+                    "mnemonic": ins.mnemonic,
+                    "operands": ins.op_str,
+                    "size": ins.size,
+                    "section": sec["name"],
+                })
+                decoded_here = ins.address + ins.size - base_va - pos
+                if len(insns) >= max_instructions:
+                    break
+            if decoded_here == 0:
+                # The byte at pos starts nothing decodable; skip and resync.
+                pos += 1
+                undecoded += 1
+                continue
+            consumed = decoded_here
+            if consumed >= len(chunk):
                 break
-        # Capstone stops at bytes it cannot decode; note coverage gaps.
-        decoded = sum(i["size"] for i in insns if i["section"] == sec["name"])
-        if decoded < len(code):
+            # Skip the single undecodable byte and resync.
+            pos += consumed + 1
+            undecoded += 1
+        if undecoded:
             out["limitations"].append(
-                f"Section {sec['name']}: decoded {decoded} of {len(code)} "
-                f"bytes; undecoded regions may be data, padding or anti-"
-                f"disassembly. Coverage is not complete.")
+                f"Section {sec['name']}: {undecoded} of {len(code)} bytes "
+                f"could not be decoded as instructions; these regions may be "
+                f"data, padding or anti-disassembly. Coverage is not complete.")
 
     out["instruction_count"] = len(insns)
 
