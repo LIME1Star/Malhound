@@ -392,3 +392,90 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
         "No recursive disassembly or pseudo-C for ELF yet.")
     out["_instructions"] = insns
     return out
+
+
+_UNCOND = {"jmp", "b", "j"}
+_TERMINAL = {"bx", "br", "jr", "bxj", "eret", "iret", "hlt", "ud2"}
+
+
+def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
+    """CFG-shaped artifact for an ELF from the linear sweep, so the GUI's
+    code workspace has something to show. NOT a recursive CFG: blocks come
+    from linear decoding, functions are call-target heuristics, indirect
+    jumps and PLT calls have no out-edges. Labelled as such in the output.
+    """
+    lin = disassemble_elf(data, max_instructions)
+    insns = lin.pop("_instructions", [])
+    limits = list(lin.get("limitations", []))
+    if not insns:
+        return {"blocks": [], "edges": [], "functions": [],
+                "jump_tables": [], "coverage": {}, "seeding": {},
+                "limitations": limits}
+    by_va = {int(i["va"], 16): i for i in insns}
+    order = sorted(by_va)
+    block_starts = sorted(int(b["start"], 16) for b in lin["basic_blocks"])
+    blocks: dict[int, dict[str, Any]] = {}
+    import bisect
+    for k, st in enumerate(block_starts):
+        end_i = block_starts[k + 1] if k + 1 < len(block_starts) else None
+        lo = bisect.bisect_left(order, st)
+        hi = bisect.bisect_left(order, end_i) if end_i is not None \
+            else len(order)
+        body = [by_va[v] for v in order[lo:hi]]
+        if not body:
+            continue
+        blocks[st] = {
+            "start": f"0x{st:x}", "end": body[-1]["va"],
+            "instruction_count": len(body),
+            "instructions": [{"va": x["va"], "bytes": x["bytes"],
+                              "mnemonic": x["mnemonic"],
+                              "operands": x["operands"]} for x in body]}
+    edges: list[dict[str, str]] = []
+    starts = sorted(blocks)
+    for k, st in enumerate(starts):
+        last = blocks[st]["instructions"][-1]
+        mn = last["mnemonic"]
+        tgt = _target(last["operands"])
+        nxt = starts[k + 1] if k + 1 < len(starts) else None
+        contiguous = (nxt is not None and
+                      nxt == int(last["va"], 16) + len(bytes.fromhex(
+                          last["bytes"])))
+
+        def e(to, kind):
+            edges.append({"from": f"0x{st:x}", "to": f"0x{to:x}",
+                          "type": kind})
+        if mn in _CALLS:
+            if tgt in blocks:
+                e(tgt, "call")
+            if contiguous:
+                e(nxt, "fallthrough")
+        elif mn in _UNCOND:
+            if tgt in blocks:
+                e(tgt, "jump")
+        elif mn.startswith("ret") or mn in _TERMINAL:
+            pass
+        elif _is_branch(mn):
+            if tgt in blocks:
+                e(tgt, "cond_true")
+            if contiguous:
+                e(nxt, "cond_false")
+        elif contiguous:
+            e(nxt, "fallthrough")
+    funcs = sorted(lin["functions"], key=lambda f: int(f["va"], 16))
+    fstarts = [int(f["va"], 16) for f in funcs]
+    out_funcs = []
+    for k, f in enumerate(funcs):
+        lo = fstarts[k]
+        hi = fstarts[k + 1] if k + 1 < len(funcs) else 1 << 64
+        out_funcs.append({
+            **f, "blocks": [f"0x{s:x}" for s in starts if lo <= s < hi]})
+    limits.append(
+        "GUI graph for ELF is built from the linear sweep: function "
+        "membership is address-range based and indirect branches, PLT "
+        "stubs and returns have no out-edges. Not a recursive CFG.")
+    return {"blocks": [blocks[s] for s in starts], "edges": edges,
+            "functions": out_funcs, "jump_tables": [],
+            "coverage": {"mode": "linear_sweep",
+                         "instructions": len(insns)},
+            "seeding": {"entry": lin.get("arch")},
+            "limitations": limits}

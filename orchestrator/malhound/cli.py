@@ -90,7 +90,13 @@ def _job_disassembly(store, ctx, payload):
 
 def _job_recursive_disasm(store, ctx, payload):
     sid = payload["sample_id"]
-    out = recursive_disassemble(sample_bytes(store, sid))
+    raw = sample_bytes(store, sid)
+    if raw[:4] == b"\x7fELF":
+        from .disasm import elf_cfg
+        out = elf_cfg(raw)
+        out["linear_only"] = True
+    else:
+        out = recursive_disassemble(raw)
     blocks = out.pop("blocks")
     edges = out.pop("edges")
     functions = out.pop("functions")

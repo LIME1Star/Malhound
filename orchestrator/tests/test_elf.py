@@ -140,3 +140,37 @@ def test_disassembly_of_garbage_elf_never_raises():
             d[rng.randrange(len(d))] = rng.randrange(256)
         r = disassemble_elf(bytes(d))
         assert isinstance(r["limitations"], list)
+
+
+def test_elf_cfg_shapes_and_edge_integrity():
+    from malhound.disasm import elf_cfg
+    c = elf_cfg(make_elf32_arm(ARM_CODE))
+    assert c["coverage"]["mode"] == "linear_sweep"
+    starts = {b["start"] for b in c["blocks"]}
+    assert "0x8054" in starts and "0x8060" in starts
+    for e in c["edges"]:
+        assert e["from"] in starts and e["to"] in starts
+    assert {"from": "0x8054", "to": "0x8060", "type": "call"} in c["edges"] \
+        or any(e["type"] == "call" and e["to"] == "0x8060"
+               for e in c["edges"])
+    f = {x["va"]: x for x in c["functions"]}
+    assert "0x8060" in f and "0x8060" in f["0x8060"]["blocks"]
+    assert any("linear sweep" in x for x in c["limitations"])
+
+
+@pytest.mark.skipif(not os.path.exists("/bin/ls"), reason="no system ELF")
+def test_elf_cfg_on_real_binary_has_consistent_edges():
+    from malhound.disasm import elf_cfg
+    d = open("/bin/ls", "rb").read()
+    if d[:4] != b"\x7fELF":
+        pytest.skip("not ELF")
+    c = elf_cfg(d)
+    starts = {b["start"] for b in c["blocks"]}
+    assert len(c["blocks"]) > 100
+    assert all(e["from"] in starts and e["to"] in starts for e in c["edges"])
+    # every block belongs to at most one function
+    seen = {}
+    for fn in c["functions"]:
+        for b in fn["blocks"]:
+            assert b not in seen
+            seen[b] = fn["va"]

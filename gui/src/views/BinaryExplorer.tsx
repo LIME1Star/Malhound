@@ -74,8 +74,11 @@ export function BinaryExplorer({ sample, findings, onRan }: { sample: Sample | n
   const entropy = latest(findings, "entropy_summary");
   const strings = latest(findings, "string_table");
   const dlls = findings.filter((f) => f.kind === "imported_dll");
+  const elf = latest(findings, "elf_structure");
+  const deb = latest(findings, "deb_package");
+  const syms = findings.filter((f) => f.kind === "imported_symbol");
 
-  if (!structure && !deep)
+  if (!structure && !deep && !elf && !deb)
     return (
       <div className="empty">
         No static structure analysis yet.
@@ -87,8 +90,8 @@ export function BinaryExplorer({ sample, findings, onRan }: { sample: Sample | n
     );
 
   const missing: string[] = [];
-  if (!structure) missing.push("static pipeline (pe_structure)");
-  if (!deep) missing.push("deep PE");
+  if (!structure && !elf && !deb) missing.push("static pipeline (structure)");
+  if (!deep && !elf && !deb) missing.push("deep PE");
 
   return (
     <>
@@ -99,6 +102,69 @@ export function BinaryExplorer({ sample, findings, onRan }: { sample: Sample | n
           Not yet run for this sample: {missing.join(", ")}. Missing stages
           are shown, never implied.
         </div>
+      )}
+
+      {elf && (
+        <>
+          <div className="idstrip">
+            <div className="iditem"><div className="idlbl">format</div>
+              <div className="idval mono">ELF{elf.class} {elf.endian}</div></div>
+            <div className="iditem"><div className="idlbl">machine</div>
+              <div className="idval mono">{elf.machine}</div></div>
+            <div className="iditem"><div className="idlbl">type</div>
+              <div className="idval mono">{elf.type}</div></div>
+            <div className="iditem"><div className="idlbl">sections</div>
+              <div className="idval">{elf.sections}</div></div>
+            <div className="iditem"><div className="idlbl">imports</div>
+              <div className="idval">{elf.imports}</div></div>
+            <div className="iditem"><div className="idlbl">symbols</div>
+              <div className="idval">{elf.stripped ? "stripped" : "present"}</div></div>
+          </div>
+          <div className="card" style={{ marginTop: 8 }}>
+            <div className="kvrow"><span className="k">interpreter</span>
+              <span className="mono">{elf.interpreter ?? "none"}</span></div>
+            <div className="kvrow"><span className="k">needed</span>
+              <span className="mono">{(elf.needed ?? []).join(", ") || "none"}</span></div>
+            {(elf.limitations ?? []).map((l: string, i: number) => (
+              <div key={i} className="note">{l}</div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {deb && (
+        <>
+          <div className="seclabel">Debian package (static inventory)</div>
+          <div className="card">
+            <div className="kvrow"><span className="k">package</span>
+              <span className="mono">{deb.control?.Package ?? "?"} {deb.control?.Version ?? ""}</span></div>
+            <div className="kvrow"><span className="k">arch</span>
+              <span className="mono">{deb.control?.Architecture ?? "?"}</span></div>
+            {(deb.not_analysed ?? []).map((n: any, i: number) => (
+              <div key={i} className="banner warn">Not analysed: {n.reason}</div>
+            ))}
+            <table>
+              <thead><tr><th>file</th><th>kind</th><th>notes</th></tr></thead>
+              <tbody>
+                {(deb.contents ?? []).slice(0, 200).map((r: any, i: number) => (
+                  <tr key={i}>
+                    <td className="mono">{r.name.split("!").slice(1).join("!")}</td>
+                    <td>{r.kind}</td>
+                    <td className="note">
+                      {r.elf ? `ELF ${r.elf.machine} ` : ""}
+                      {r.install_script ? `install script: ${(r.script_indicators ?? []).join(", ") || "no indicators matched"} ` : ""}
+                      {r.unsafe_path ? "unsafe archive path" : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="note" style={{ marginTop: 8 }}>
+              Script indicators are pattern matches, not proof of intent.
+              Nothing in the package was run.
+            </div>
+          </div>
+        </>
       )}
 
       {structure && (
@@ -128,11 +194,39 @@ export function BinaryExplorer({ sample, findings, onRan }: { sample: Sample | n
         </div>
       )}
 
-      {(structure?.indicators?.length || structure?.anomalies?.length) ? (
+      {syms.length > 0 && (
+        <>
+          <div className="seclabel">Imported symbols (dynamic)</div>
+          <div className="card">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <input
+                placeholder="filter imported symbols…"
+                value={impFilter}
+                onChange={(e) => setImpFilter(e.target.value)}
+                style={{ width: 260 }}
+              />
+              <span className="note">{syms.length} symbols</span>
+            </div>
+            <DllGroup
+              dll="dynamic symbols"
+              functions={syms.map((x) => ({ name: x.data.name }))}
+              filter={impFilter}
+            />
+          </div>
+        </>
+      )}
+
+      {((structure ?? elf)?.indicators?.length || (structure ?? elf)?.anomalies?.length) ? (
         <>
           <div className="seclabel">Indicators and anomalies</div>
           <div className="card">
-            {(structure.indicators ?? []).map((ind: any, i: number) => (
+            {((structure ?? elf).indicators ?? []).map((ind: any, i: number) => (
+              typeof ind === "string" ? (
+                <div key={`i${i}`} className="indrow">
+                  <span className="chip warn">indicator</span>
+                  <span>{ind}</span>
+                </div>
+              ) : (
               <div key={`i${i}`} className="indrow">
                 <span className="chip warn">indicator</span>
                 <span>
@@ -140,12 +234,13 @@ export function BinaryExplorer({ sample, findings, onRan }: { sample: Sample | n
                 </span>
                 <div className="note">{ind.reason} {ind.note}</div>
               </div>
+              )
             ))}
-            {(structure.anomalies ?? []).map((a: any, i: number) => (
+            {((structure ?? elf).anomalies ?? []).map((a: any, i: number) => (
               <div key={`a${i}`} className="indrow">
                 <span className="chip bad">anomaly</span>
                 <span>
-                  <span className="mono">{a.offset}</span> {a.message}
+                  <span className="mono">{a.offset ?? ""}</span> {a.message}
                 </span>
                 <div className="note">severity {a.severity}</div>
               </div>

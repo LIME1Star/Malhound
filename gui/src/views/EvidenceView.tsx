@@ -22,6 +22,14 @@ function summarize(f: Finding): string {
       return `PE parse: ${d.status}`;
     case "pe_structure":
       return `${d.machine}, ${d.sections} sections, ${d.imports} imported DLLs, ${d.exports} exports`;
+    case "elf_parse_status":
+      return `ELF parse: ${d.status}, ${d.anomaly_count} anomalies`;
+    case "elf_structure":
+      return `${d.machine} ELF${d.class}, ${d.sections} sections, ${d.imports} imported symbols${d.stripped ? ", stripped" : ""}`;
+    case "imported_symbol":
+      return `${d.name} (${d.bind ?? ""})`;
+    case "deb_package":
+      return `${d.control?.Package ?? "?"} ${d.control?.Version ?? ""}, ${d.contents_total ?? 0} files`;
     case "imported_dll":
       return `${d.dll} - ${(d.functions ?? []).length} functions`;
     case "string_table":
