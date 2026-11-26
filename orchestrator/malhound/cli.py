@@ -2,14 +2,16 @@
 and the analysis stack. JSON in, JSON out. Also usable directly by analysts.
 
 Usage:
-  malhound-orchestrator call <action> <json-payload>
-  malhound-orchestrator serve            # reserved: long-running mode
+  malhound-orchestrator call <action> <json-payload>   (one-shot, sync)
+  malhound-orchestrator serve            (long-running JSONL mode: async,
+                                          cancellable jobs; used by the
+                                          Tauri sidecar)
 
 Actions:
   create_investigation   {name}
   list_investigations    {}
   import_sample          {investigation_id, path}
-  run_static_analysis    {sample_id}            (blocking in this build)
+  run_static_analysis    {sample_id}            (job-tracked; async in serve mode)
   run_unpack           {sample_id, passwords?, max_depth?}  (recursive inert unpacking)
   run_disassembly        {sample_id}
   correlate              {sample_id}
@@ -28,12 +30,13 @@ import json
 import os
 import sys
 import threading
+import traceback
 from pathlib import Path
 from typing import Any
 
 from .db import Store
 from .disasm import disassemble_sample
-from .jobs import JobContext
+from .jobs import JobCanceled, JobContext, JobRunner
 from .samples import import_sample, sample_bytes
 from .analysis.static_analysis import run_static_analysis
 from .correlation.engine import correlate_sample
@@ -56,9 +59,175 @@ def _store(payload: dict[str, Any]) -> Store:
     return Store(data_dir)
 
 
+def _job_static(store, ctx, payload):
+    sid = payload["sample_id"]
+    run_static_analysis(store, ctx, sid)
+    return {"sample_id": sid,
+            "status": store.get_sample(sid)["analysis_status"]}
+
+
+def _job_disassembly(store, ctx, payload):
+    sid = payload["sample_id"]
+    out = disassemble_sample(sample_bytes(store, sid))
+    insns = out.pop("_instructions", [])
+    art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
+    art.write_text(json.dumps(insns))
+    store.add_finding(sid, "disasm", "disassembly_summary",
+                      {k: v for k, v in out.items()})
+    store.add_finding(sid, "disasm", "disassembly_listing",
+                      {"artifact": art.name, "count": len(insns)})
+    return {"functions": len(out["functions"]),
+            "basic_blocks": len(out["basic_blocks"]),
+            "limitations": out["limitations"]}
+
+
+def _job_recursive_disasm(store, ctx, payload):
+    sid = payload["sample_id"]
+    out = recursive_disassemble(sample_bytes(store, sid))
+    blocks = out.pop("blocks")
+    edges = out.pop("edges")
+    functions = out.pop("functions")
+    art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+    art.write_text(json.dumps({
+        "blocks": blocks, "edges": edges, "functions": functions,
+        "jump_tables": out.get("jump_tables", []),
+        "coverage": out.get("coverage", {}),
+        "seeding": out.get("seeding", {})}))
+    store.add_finding(sid, "disasm", "cfg_summary",
+                      {**out, "artifact": art.name})
+    return {"functions": len(functions),
+            "blocks": len(blocks), "edges": len(edges),
+            "coverage": out["coverage"],
+            "jump_tables": len(out["jump_tables"])}
+
+
+def _job_deep_pe(store, ctx, payload):
+    sid = payload["sample_id"]
+    out = deep_analyze(sample_bytes(store, sid))
+    store.add_finding(sid, "structure", "pe_deep", out)
+    return out
+
+
+def _job_unpack(store, ctx, payload):
+    sid = payload["sample_id"]
+    outdir = store.root / "artifacts" / f"sample-{sid}-carved"
+    out = unpack_bytes(
+        f"sample-{sid}", sample_bytes(store, sid), outdir,
+        passwords=payload.get("passwords"),
+        max_depth=int(payload.get("max_depth", 4)))
+    store.add_finding(sid, "unpack", "recursive_unpack",
+                      {k: v for k, v in out.items() if k != "tree"})
+    return out
+
+
+def _job_rules(store, ctx, payload):
+    sid = payload["sample_id"]
+    data = sample_bytes(store, sid)
+    from .core import parse_pe
+    parsed = parse_pe(data)
+    if not parsed.is_pe:
+        return {"yara": [], "capabilities": [],
+                "note": "not a PE; rules skipped"}
+    pe_info = parsed.structure
+    pe_deep = deep_analyze(data)
+    strings_result = {"strings": [
+        {"text": es.value, "offset": es.offset}
+        for es in extract_strings(data)]}
+    recoveries = [
+        {"method": "xor_decode", "value": v}
+        for v, _key, _off in xor_single_byte(data)]
+    repo = Path(__file__).resolve().parents[2]
+    yara_paths, capa_paths = default_rule_dirs(repo)
+    extra = payload.get("extra_rule_paths", [])
+    yara_rules = []
+    for p in list(yara_paths) + [Path(e) for e in extra
+                                 if str(e).endswith(".yar")]:
+        yara_rules.extend(parse_yara_rules(p.read_text()))
+    yhits = yara_match(data, yara_rules)
+    bundle = build_feature_bundle(pe_info, pe_deep, strings_result,
+                                  recoveries, yara_matches=yhits)
+    capa_rules = load_capa_rules(
+        list(capa_paths) + [Path(e) for e in extra
+                            if str(e).endswith((".yaml", ".yml"))])
+    chits = capa_match(bundle, capa_rules)
+    store.add_finding(sid, "rules", "yara_matches",
+                      {"matches": yhits,
+                       "rules_loaded": len(yara_rules)})
+    store.add_finding(sid, "rules", "capabilities",
+                      {"capabilities": chits,
+                       "rules_loaded": len(capa_rules)})
+    return {"yara": [{"rule": h["rule"], "tags": h["tags"]}
+                     for h in yhits],
+            "capabilities": [{"capability": c["capability"],
+                              "attck": c["attck"]} for c in chits]}
+
+
+def _job_string_decoding(store, ctx, payload):
+    sid = payload["sample_id"]
+    data = sample_bytes(store, sid)
+    xor_hits = xor_single_byte(data)
+    store.add_finding(sid, "strings", "xor_decode",
+                      {"recovered": xor_hits,
+                       "count": len(xor_hits)})
+    art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
+    stack: list[dict[str, Any]] = []
+    stack_note = None
+    if art.exists():
+        from .strdec import stack_strings
+        stack = stack_strings(json.loads(art.read_text()))
+        store.add_finding(sid, "strings", "stack_strings",
+                          {"recovered": stack, "count": len(stack)})
+    else:
+        stack_note = ("stack-string recovery skipped: run "
+                      "run_disassembly first to produce the "
+                      "instruction listing artifact")
+    return {"xor_recovered": len(xor_hits),
+            "stack_recovered": len(stack),
+            "stack_note": stack_note}
+
+
+def _job_correlate(store, ctx, payload):
+    return {"created_hypotheses": correlate_sample(
+        store, payload["sample_id"])}
+
+LONG_ACTIONS: dict[str, tuple[str, Any]] = {
+    "run_static_analysis": ("static", _job_static),
+    "run_disassembly": ("disasm", _job_disassembly),
+    "run_recursive_disasm": ("rdisasm", _job_recursive_disasm),
+    "run_deep_pe": ("pedeep", _job_deep_pe),
+    "run_unpack": ("unpack", _job_unpack),
+    "run_rules": ("rules", _job_rules),
+    "run_string_decoding": ("strdec", _job_string_decoding),
+    "correlate": ("correlate", _job_correlate),
+}
+
+
 def dispatch(action: str, payload: dict[str, Any]) -> Any:
     store = _store(payload)
     try:
+        if action == "cancel_job":
+            # One-shot mode has no in-memory runner; cancellation only
+            # exists in serve mode, where the JobRunner lives.
+            return {"canceled": False,
+                    "note": "cancellation requires serve mode "
+                            "(malhound-orchestrator serve)"}
+        if action in LONG_ACTIONS:
+            kind, fn = LONG_ACTIONS[action]
+            job_id = store.job_create(kind, "sample", payload["sample_id"])
+            store.job_update(job_id, status="running")
+            ctx = JobContext(store, job_id, threading.Event())
+            try:
+                result = fn(store, ctx, payload)
+            except JobCanceled:
+                store.job_update(job_id, status="canceled",
+                                 detail="canceled by analyst")
+                return {"job_id": job_id, "status": "canceled"}
+            except Exception:
+                store.job_update(job_id, status="failed",
+                                 detail=traceback.format_exc(limit=5))
+                raise
+            store.job_update(job_id, status="completed", progress=1.0)
+            return result
         if action == "create_investigation":
             return {"id": store.create_investigation(payload["name"])}
         if action == "list_investigations":
@@ -66,59 +235,6 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "import_sample":
             return {"sample_id": import_sample(
                 store, payload["investigation_id"], payload["path"])}
-        if action == "run_static_analysis":
-            sid = payload["sample_id"]
-            ctx = JobContext(store, store.job_create("static", "sample", sid),
-                             threading.Event())
-            run_static_analysis(store, ctx, sid)
-            return {"sample_id": sid,
-                    "status": store.get_sample(sid)["analysis_status"]}
-        if action == "run_disassembly":
-            sid = payload["sample_id"]
-            out = disassemble_sample(sample_bytes(store, sid))
-            insns = out.pop("_instructions", [])
-            art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
-            art.write_text(json.dumps(insns))
-            store.add_finding(sid, "disasm", "disassembly_summary",
-                              {k: v for k, v in out.items()})
-            store.add_finding(sid, "disasm", "disassembly_listing",
-                              {"artifact": art.name, "count": len(insns)})
-            return {"functions": len(out["functions"]),
-                    "basic_blocks": len(out["basic_blocks"]),
-                    "limitations": out["limitations"]}
-        if action == "run_recursive_disasm":
-            sid = payload["sample_id"]
-            out = recursive_disassemble(sample_bytes(store, sid))
-            blocks = out.pop("blocks")
-            edges = out.pop("edges")
-            functions = out.pop("functions")
-            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
-            art.write_text(json.dumps({
-                "blocks": blocks, "edges": edges, "functions": functions,
-                "jump_tables": out.get("jump_tables", []),
-                "coverage": out.get("coverage", {}),
-                "seeding": out.get("seeding", {})}))
-            store.add_finding(sid, "disasm", "cfg_summary",
-                              {**out, "artifact": art.name})
-            return {"functions": len(functions),
-                    "blocks": len(blocks), "edges": len(edges),
-                    "coverage": out["coverage"],
-                    "jump_tables": len(out["jump_tables"])}
-        if action == "run_deep_pe":
-            sid = payload["sample_id"]
-            out = deep_analyze(sample_bytes(store, sid))
-            store.add_finding(sid, "structure", "pe_deep", out)
-            return out
-        if action == "run_unpack":
-            sid = payload["sample_id"]
-            outdir = store.root / "artifacts" / f"sample-{sid}-carved"
-            out = unpack_bytes(
-                f"sample-{sid}", sample_bytes(store, sid), outdir,
-                passwords=payload.get("passwords"),
-                max_depth=int(payload.get("max_depth", 4)))
-            store.add_finding(sid, "unpack", "recursive_unpack",
-                              {k: v for k, v in out.items() if k != "tree"})
-            return out
         if action == "find_decode_stubs":
             return find_decode_stub_candidates(
                 sample_bytes(store, payload["sample_id"]))
@@ -130,73 +246,11 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                               {k: v for k, v in out.items() if k != "recovered"}
                               | {"recovered_preview": out["recovered"][:20]})
             return out
-        if action == "run_rules":
-            sid = payload["sample_id"]
-            data = sample_bytes(store, sid)
-            from .core import parse_pe
-            parsed = parse_pe(data)
-            if not parsed.is_pe:
-                return {"yara": [], "capabilities": [],
-                        "note": "not a PE; rules skipped"}
-            pe_info = parsed.structure
-            pe_deep = deep_analyze(data)
-            strings_result = {"strings": [
-                {"text": es.value, "offset": es.offset}
-                for es in extract_strings(data)]}
-            recoveries = [
-                {"method": "xor_decode", "value": v}
-                for v, _key, _off in xor_single_byte(data)]
-            repo = Path(__file__).resolve().parents[2]
-            yara_paths, capa_paths = default_rule_dirs(repo)
-            extra = payload.get("extra_rule_paths", [])
-            yara_rules = []
-            for p in list(yara_paths) + [Path(e) for e in extra
-                                         if str(e).endswith(".yar")]:
-                yara_rules.extend(parse_yara_rules(p.read_text()))
-            yhits = yara_match(data, yara_rules)
-            bundle = build_feature_bundle(pe_info, pe_deep, strings_result,
-                                          recoveries, yara_matches=yhits)
-            capa_rules = load_capa_rules(
-                list(capa_paths) + [Path(e) for e in extra
-                                    if str(e).endswith((".yaml", ".yml"))])
-            chits = capa_match(bundle, capa_rules)
-            store.add_finding(sid, "rules", "yara_matches",
-                              {"matches": yhits,
-                               "rules_loaded": len(yara_rules)})
-            store.add_finding(sid, "rules", "capabilities",
-                              {"capabilities": chits,
-                               "rules_loaded": len(capa_rules)})
-            return {"yara": [{"rule": h["rule"], "tags": h["tags"]}
-                             for h in yhits],
-                    "capabilities": [{"capability": c["capability"],
-                                      "attck": c["attck"]} for c in chits]}
         if action == "list_samples":
             return store.list_samples(payload["investigation_id"])
         if action == "get_findings":
             return store.findings_for(payload["sample_id"],
                                       payload.get("stage"))
-        if action == "run_string_decoding":
-            sid = payload["sample_id"]
-            data = sample_bytes(store, sid)
-            xor_hits = xor_single_byte(data)
-            store.add_finding(sid, "strings", "xor_decode",
-                              {"recovered": xor_hits,
-                               "count": len(xor_hits)})
-            art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
-            stack: list[dict[str, Any]] = []
-            stack_note = None
-            if art.exists():
-                from .strdec import stack_strings
-                stack = stack_strings(json.loads(art.read_text()))
-                store.add_finding(sid, "strings", "stack_strings",
-                                  {"recovered": stack, "count": len(stack)})
-            else:
-                stack_note = ("stack-string recovery skipped: run "
-                              "run_disassembly first to produce the "
-                              "instruction listing artifact")
-            return {"xor_recovered": len(xor_hits),
-                    "stack_recovered": len(stack),
-                    "stack_note": stack_note}
         if action == "get_cfg":
             sid = payload["sample_id"]
             art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
@@ -204,9 +258,6 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
             return {"available": True, **json.loads(art.read_text())}
-        if action == "correlate":
-            return {"created_hypotheses": correlate_sample(
-                store, payload["sample_id"])}
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":
@@ -366,6 +417,49 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         store.close()
 
 
+def handle_serve_message(runner: JobRunner, msg: dict[str, Any]) -> Any:
+    """One serve-mode message. Long actions are submitted to the
+    JobRunner (returning a job id immediately); everything else runs
+    synchronously through dispatch."""
+    action = msg["action"]
+    payload = dict(msg.get("payload") or {})
+    if action == "cancel_job":
+        return {"canceled": runner.cancel(int(payload["job_id"]))}
+    if action in LONG_ACTIONS:
+        kind, fn = LONG_ACTIONS[action]
+        job_id = runner.submit(
+            kind, "sample", payload["sample_id"],
+            lambda ctx, fn=fn, payload=payload: fn(ctx.store, ctx, payload))
+        return {"job_id": job_id, "status": "running"}
+    return dispatch(action, payload)
+
+
+def serve_main() -> int:
+    """Long-running JSON-lines mode: one request per stdin line
+    ({"id": ..., "action": ..., "payload": {...}}), one response per
+    stdout line ({"id": ..., "ok": true, "result": ...} or ok:false with
+    an error). This is the mode the Tauri sidecar uses; analysis jobs
+    run on worker threads and are cancellable via cancel_job."""
+    store = _store({})
+    runner = JobRunner(store)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        msg_id = None
+        try:
+            msg = json.loads(line)
+            msg_id = msg.get("id")
+            result = handle_serve_message(runner, msg)
+            out = {"id": msg_id, "ok": True, "result": result}
+        except Exception as exc:
+            out = {"id": msg_id, "ok": False, "error": str(exc)}
+        sys.stdout.write(json.dumps(out, default=str) + "\n")
+        sys.stdout.flush()
+    store.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv
     if len(argv) < 2:
@@ -384,10 +478,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, default=str))
         return 0
     if argv[1] == "serve":
-        # Placeholder for a long-running mode; the call-based bridge is the
-        # current interface.
-        print(json.dumps({"status": "serve is not implemented; use call"}))
-        return 1
+        return serve_main()
     print(__doc__)
     return 2
 
