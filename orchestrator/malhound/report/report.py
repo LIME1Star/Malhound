@@ -236,6 +236,59 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                                  f"{_esc(a['offset'])}: {_esc(a['message'])}</li>")
                     p.append("</ul>")
 
+        for f in s["static_findings"]:
+            d = f["data"]
+            if f["kind"] == "elf_structure":
+                p.append(
+                    f"<p>ELF {d.get('class')}-bit {_esc(d.get('endian'))}-"
+                    f"endian, machine {_esc(d.get('machine'))}, type "
+                    f"{_esc(d.get('type'))}, interpreter "
+                    f"{_esc(d.get('interpreter') or 'none')}, "
+                    f"{'stripped' if d.get('stripped') else 'has symbols'}; "
+                    f"{d.get('sections')} sections, {d.get('segments')} "
+                    f"segments, {d.get('imports')} imported symbols, "
+                    f"{d.get('exports')} exported.</p>")
+                if d.get("needed"):
+                    p.append("<p>Needed libraries: <code>"
+                             + _esc(", ".join(d["needed"])) + "</code></p>")
+                for ind in d.get("indicators") or []:
+                    p.append(f"<p>Indicator (not proof): {_esc(ind)}</p>")
+                if d.get("anomalies"):
+                    p.append("<h4 class='bad'>Structural anomalies</h4><ul>")
+                    for a in d["anomalies"]:
+                        p.append(f"<li class='bad'>[{_esc(a['severity'])}] "
+                                 f"{_esc(a.get('offset', ''))}: "
+                                 f"{_esc(a['message'])}</li>")
+                    p.append("</ul>")
+                for lim in d.get("limitations") or []:
+                    p.append(f"<p class='warn'>Limit: {_esc(lim)}</p>")
+            if f["kind"] == "deb_package":
+                c = d.get("control") or {}
+                p.append("<h4>Debian package (static inventory)</h4>")
+                p.append("<p>" + _esc(", ".join(
+                    f"{k}: {v}" for k, v in c.items()
+                    if k in ("Package", "Version", "Architecture",
+                             "Maintainer"))) + "</p>")
+                for na in d.get("not_analysed") or []:
+                    p.append(f"<p class='bad'>Not analysed: "
+                             f"{_esc(na.get('reason'))}</p>")
+                p.append("<table><tr><th>File</th><th>Kind</th>"
+                         "<th>Notes</th></tr>")
+                for row in d.get("contents", [])[:200]:
+                    notes = []
+                    if row.get("elf"):
+                        notes.append(f"ELF {row['elf'].get('machine')}")
+                    if row.get("install_script"):
+                        notes.append("install script; indicators: " + (
+                            ", ".join(row.get("script_indicators", []))
+                            or "none matched"))
+                    if row.get("unsafe_path"):
+                        notes.append("unsafe archive path")
+                    p.append(f"<tr><td><code>{_esc(row['name'])}</code></td>"
+                             f"<td>{_esc(row['kind'])}</td>"
+                             f"<td>{_esc('; '.join(notes))}</td></tr>")
+                p.append("</table>")
+
         if s["runtime_runs"]:
             p.append("<h3>Runtime runs (tool-generated)</h3><ul>")
             for r in s["runtime_runs"]:
