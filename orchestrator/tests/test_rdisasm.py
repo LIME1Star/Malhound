@@ -178,3 +178,23 @@ def test_case_bound_limits_entries():
     b = CFGBuilder(img, True)
     b.descend([(0x140001000, "entry", False)])
     assert b.jump_tables[0]["entry_count"] == 1
+
+
+def test_register_base_defined_in_predecessor_block():
+    # block A: lea rdx,[rip+tab]; jmp 0x140001010 (falls to block B)
+    # block B: jmp qword [rdx + rcx*8]  (base defined one hop back)
+    b_ = bytearray(0x80)
+    lea_va = 0x140001000
+    disp = 0x140001050 - (lea_va + 7)
+    b_[0:7] = b"\x48\x8D\x15" + _struct.pack("<i", disp)   # lea rdx,[rip+..]
+    b_[7:12] = b"\xE9\x04\x00\x00\x00"                     # jmp +4 -> 0x1010
+    b_[0x10:0x13] = b"\xFF\x24\xCA"                        # jmp [rdx+rcx*8]
+    b_[0x20] = 0xC3                                        # case 0
+    b_[0x28] = 0xC3                                        # case 1
+    _struct.pack_into("<QQ", b_, 0x50, 0x140001020, 0x140001028)
+    img = _fake_image64([(".text", 0x140001000, bytes(b_), "r-x")])
+    b = CFGBuilder(img, True)
+    b.descend([(0x140001000, "entry", False)])
+    assert len(b.jump_tables) == 1
+    assert b.jump_tables[0]["resolution"] == "register-base-pred"
+    assert b.jump_tables[0]["entry_count"] == 2

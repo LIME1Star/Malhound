@@ -149,6 +149,34 @@ class CFGBuilder:
             return None  # redefined some other way; bound unknown
         return None
 
+    def _predecessor_insns(self, block_va: int, max_preds: int = 4,
+                           max_insns: int = 64):
+        """Decoded instruction lists of already-visited blocks that branch to
+        block_va. Bounded; used to extend jump-table base resolution one hop
+        back when the base register is defined in a predecessor block."""
+        preds: list[list] = []
+        for e in reversed(self.edges):
+            if e["to"] != f"0x{block_va:x}":
+                continue
+            src = int(e["from"], 16)
+            if src not in self.blocks:
+                continue
+            insns = []
+            va = src
+            for _ in range(max_insns):
+                one = self._disasm_one(va)
+                if one is None:
+                    break
+                insns.append(one)
+                if va + one.size >= int(self.blocks[src]["end"], 16) + 1:
+                    break
+                va += one.size
+            if insns:
+                preds.append(insns)
+            if len(preds) >= max_preds:
+                break
+        return preds
+
     def _try_jump_table(self, ins, block_va: int, block_insns) -> list[int]:
         """Resolve switch tables by reading the table from the image.
         Handles `jmp [idx*scale + disp]` (absolute base) and
@@ -168,11 +196,28 @@ class CFGBuilder:
         if mem.base:
             table_va = self._resolve_base_register(block_insns, ins, mem.base)
             if table_va is None:
+                # one hop back: the base may be defined in a predecessor
+                # block (Go often splits the bounds check and the lea/jmp
+                # across a conditional branch)
+                for pred in self._predecessor_insns(block_va):
+                    table_va = self._resolve_base_register(
+                        pred + list(block_insns), ins, mem.base)
+                    if table_va is not None:
+                        resolution = "register-base-pred"
+                        break
+            else:
+                resolution = "register-base"
+            if table_va is None:
                 return []
-            resolution = "register-base"
         else:
             table_va = mem.disp
         bound = self._case_bound(block_insns, ins, mem.index)
+        if bound is None and mem.base:
+            for pred in self._predecessor_insns(block_va):
+                bound = self._case_bound(pred + list(block_insns), ins,
+                                         mem.index)
+                if bound is not None:
+                    break
         limit = min(256, bound) if bound else 256
         targets: list[int] = []
         fmt, width = ("<Q", 8) if mem.scale == 8 else ("<I", 4)
@@ -193,9 +238,11 @@ class CFGBuilder:
                 "entry_count": len(targets),
                 "resolution": resolution,
                 "note": ("Resolved by reading the table from the image"
-                         + (" (table base from a same-block lea/mov "
-                            "definition of the base register)"
-                            if resolution == "register-base" else "")
+                         + (" (table base from a lea/mov definition of "
+                            "the base register in this block or a "
+                            "predecessor)"
+                            if resolution.startswith("register-base")
+                            else "")
                          + "; the actual case taken depends on runtime "
                          "input."),
             })
