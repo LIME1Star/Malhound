@@ -410,6 +410,16 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             else:
                 render_html(store, payload["investigation_id"], dest)
             return {"dest": dest}
+        if action == "analyze_memory_dump":
+            from .memanalysis import analyze_memory_dump_file
+            out = analyze_memory_dump_file(payload["path"])
+            if payload.get("sample_id"):
+                store.add_finding(
+                    payload["sample_id"], "memory", "memory_dump_analysis",
+                    {k: v for k, v in out.items() if k != "iocs"}
+                    | {"ioc_counts": {k: len(v)
+                                      for k, v in out["iocs"].items()}})
+            return out
         if action == "list_jobs":
             return store.jobs()
         return {"error": f"unknown action: {action}"}

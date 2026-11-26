@@ -209,6 +209,15 @@ class VirtualBoxProvider:
                    guest_path, "--username", profile.guest_user,
                    "--password", profile.guest_password], 300)
 
+    def guest_fetch(self, profile: VMProfile, guest_path: str,
+                    host_path: str):
+        """Pull a file from the guest to the host (artifact collection)."""
+        cmd = ["guestcontrol", profile.name, "copyfrom", "--target-directory",
+               host_path, guest_path, "--username", profile.guest_user]
+        if profile.guest_password:
+            cmd += ["--password", profile.guest_password]
+        self._run(cmd, f"fetch {guest_path} from guest")
+
     def guest_exec(self, profile: VMProfile, exe: str,
                    args: list[str]) -> None:
         if not profile.guest_user:
