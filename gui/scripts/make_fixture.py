@@ -21,6 +21,7 @@ sys.path.insert(0, '.')
 from malhound.db import Store
 s = Store(%r)
 inv = [i for i in s.list_investigations() if i['id'] == 1][0]
+hyps = s.hypotheses_for(1)
 rows = s.db.execute(
     'SELECT id, sample_id, vm_profile, status, started_at, ended_at,'
     ' isolation_report FROM analysis_runs ORDER BY id DESC LIMIT 20'
@@ -32,6 +33,7 @@ print(json.dumps({
     'sample': s.get_sample(1),
     'findings': s.findings_for(1),
     'runs': [dict(zip(cols, r)) for r in rows],
+    'hypotheses': hyps,
 }, default=str))
 """
 
@@ -81,6 +83,8 @@ def main() -> None:
         "investigation_overview": overview,
         "list_samples": [sample],
         "get_findings": o["findings"],
+        "get_hypotheses": o.get("hypotheses", []),
+        "list_annotations": [],
         "get_cfg": {"available": True, **cfg},
         "list_runs": o["runs"],
         "verify_vm": {
@@ -107,9 +111,14 @@ def main() -> None:
     with open(os.path.join(DIST, "fixture.html"), "w") as fh:
         fh.write(fx)
     # Per-workspace entry points for screenshots.
-    for ws, out in [("Runtime Analysis", "runtime"),
-                    ("Report Viewer", "report"),
-                    ("Disassembly", "disasm")]:
+    for ws, out in [("Investigation Home", "home"),
+                    ("Binary Explorer", "binary"),
+                    ("Disassembly", "disasm"),
+                    ("Control Flow", "graph"),
+                    ("Runtime Analysis", "runtime"),
+                    ("Behavioral Analysis", "behavior"),
+                    ("Evidence Explorer", "evidence"),
+                    ("Report Viewer", "report")]:
         with open(os.path.join(DIST, f"fd-{out}.js"), "w") as fh:
             fh.write(pfx + json.dumps({**f, "initialWorkspace": ws},
                                       default=str) + ";")

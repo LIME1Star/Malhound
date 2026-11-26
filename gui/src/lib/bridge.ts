@@ -74,6 +74,8 @@ export const api = {
     call<any>("verify_vm", { vm_name, allow_contained_network }),
   listRuns: (sample_id?: number) =>
     call<any[]>("list_runs", sample_id ? { sample_id } : {}),
+  listAnnotations: (target_type: string, target_id: number) =>
+    call<any[]>("list_annotations", { target_type, target_id }),
   investigationOverview: (investigation_id: number) =>
     call<any>("investigation_overview", { investigation_id }),
   previewReport: (investigation_id: number) =>
