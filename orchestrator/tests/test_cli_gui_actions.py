@@ -71,3 +71,33 @@ def test_get_cfg_absent_then_present(data_env):
     out = cli.dispatch("get_cfg", {"sample_id": sid})
     assert out["available"] is True
     assert "blocks" in out and "edges" in out
+
+
+def test_verify_vm_honest_without_provider(data_env):
+    from malhound.cli import dispatch
+    out = dispatch("verify_vm", {"vm_name": "win11-analysis"})
+    if out["provider_available"]:
+        assert "checks" in out or "verified" in out
+    else:
+        assert out["verified"] is False
+        assert "not found" in out["note"]
+
+
+def test_list_runs_empty_then_recorded(data_env):
+    assert cli.dispatch("list_runs", {}) == []
+    inv = cli.dispatch("create_investigation", {"name": "dyn"})["id"]
+    pe = make_min_pe(data_env / "s.exe")
+    sid = cli.dispatch("import_sample",
+                       {"investigation_id": inv, "path": str(pe)})["sample_id"]
+    cli.dispatch("request_dynamic_run",
+                 {"sample_id": sid, "vm_name": "nope-vm"})
+    runs = cli.dispatch("list_runs", {"sample_id": sid})
+    assert len(runs) == 1
+    assert runs[0]["status"] in ("refused", "pending", "failed")
+
+
+def test_preview_report_returns_html(data_env):
+    inv = cli.dispatch("create_investigation", {"name": "rep"})["id"]
+    out = cli.dispatch("preview_report", {"investigation_id": inv})
+    assert "MALHOUND investigation report" in out["html"]
+    assert out["path"].endswith(".html")

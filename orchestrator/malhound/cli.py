@@ -38,7 +38,7 @@ from .samples import import_sample, sample_bytes
 from .analysis.static_analysis import run_static_analysis
 from .correlation.engine import correlate_sample
 from .dynamic.run import DynamicRunner
-from .dynamic.vm import VMProfile
+from .dynamic.vm import VMProfile, VirtualBoxProvider
 from .emulate import emulate_range, find_decode_stub_candidates
 from .pedeep import deep_analyze
 from .report.report import export_json, render_html
@@ -216,6 +216,38 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "add_annotation":
             return {"id": store.add_annotation(
                 payload["target_type"], payload["target_id"], payload["body"])}
+        if action == "verify_vm":
+            profile = VMProfile(
+                name=payload.get("vm_name", ""),
+                allow_contained_network=payload.get(
+                    "allow_contained_network", False))
+            provider = VirtualBoxProvider()
+            if not provider.available():
+                return {"provider_available": False, "verified": False,
+                        "note": "VirtualBox provider not found on this host; "
+                                "dynamic analysis is unavailable. No run was "
+                                "started and nothing was executed."}
+            rep = provider.verify(profile)
+            out = json.loads(rep.to_json())
+            out["provider_available"] = True
+            return out
+        if action == "list_runs":
+            q = ("SELECT id, sample_id, vm_profile, status, started_at,"
+                 " ended_at, isolation_report FROM analysis_runs")
+            args: tuple = ()
+            if payload.get("sample_id"):
+                q += " WHERE sample_id=?"
+                args = (payload["sample_id"],)
+            q += " ORDER BY id DESC LIMIT 100"
+            rows = store.db.execute(q, args).fetchall()
+            cols = ["id", "sample_id", "vm_profile", "status", "started_at",
+                    "ended_at", "isolation_report"]
+            return [dict(zip(cols, r)) for r in rows]
+        if action == "preview_report":
+            inv_id = payload["investigation_id"]
+            dest = store.root / "artifacts" / f"report-preview-{inv_id}.html"
+            render_html(store, inv_id, str(dest))
+            return {"html": dest.read_text(), "path": str(dest)}
         if action == "request_dynamic_run":
             runner = DynamicRunner(store)
             return runner.request_run(
