@@ -1,0 +1,9 @@
+storage/
+core-c/build/
+gui/node_modules/
+gui/dist/
+gui/src-tauri/target/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
