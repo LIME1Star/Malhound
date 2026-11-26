@@ -81,6 +81,7 @@ class CFGBuilder:
         self.functions: dict[int, dict[str, Any]] = {}
         self.jump_tables: list[dict[str, Any]] = []
         self.limitations: list[str] = []
+        self.visited_block_starts: set[int] = set()
 
     # -- helpers ------------------------------------------------------
 
@@ -261,7 +262,7 @@ class CFGBuilder:
                 self._new_function(va, kind, candidate)
                 worklist.append((va, None))
 
-        visited_block_starts: set[int] = set()
+        visited_block_starts = self.visited_block_starts
         while worklist and len(self.blocks) < self.max_blocks:
             va, parent = worklist.pop()
             if va in visited_block_starts:
@@ -349,6 +350,13 @@ class CFGBuilder:
             if owner is not None:
                 self.functions[owner]["blocks"].append(f"0x{va:x}")
 
+    def reached_bytes(self) -> set[int]:
+        reached: set[int] = set()
+        for b in self.blocks.values():
+            reached.update(range(int(b["start"], 16),
+                                 int(b["end"], 16) + 1))
+        return reached
+
     def _find_owner(self, block_va: int) -> int | None:
         """Nearest function start at or below the block; approximation for
         attribution, not guaranteed ownership."""
@@ -360,7 +368,11 @@ class CFGBuilder:
 
 
 def recursive_disassemble(data: bytes,
-                          extra_roots: Iterable[int] = ()) -> dict[str, Any]:
+                          extra_roots: Iterable[int] = (),
+                          *, seed_from_linear: bool = True,
+                          max_seeds: int = 20_000,
+                          linear_sweep_cap: int = 1_000_000
+                          ) -> dict[str, Any]:
     result = parse_pe(data)
     out: dict[str, Any] = {"parse_status": result.status, "functions": [],
                            "blocks": [], "edges": [], "jump_tables": [],
@@ -406,6 +418,48 @@ def recursive_disassemble(data: bytes,
         roots.append((r, "analyst_root", False))
 
     builder.descend(roots)
+
+    # Phase 2: coverage seeding. The linear sweep sees every direct call and
+    # frame prologue in the executable sections - including code the
+    # recursive descent never reached. Any such candidate not already
+    # covered becomes a candidate root, labeled as heuristic. False seeds
+    # cost a few mislabeled blocks at worst; they are never presented as
+    # guaranteed function boundaries.
+    seeding: dict[str, Any] = {"enabled": seed_from_linear}
+    if seed_from_linear:
+        from .disasm import disassemble_sample
+        lin = disassemble_sample(data, max_instructions=linear_sweep_cap)
+        cands = {int(f["va"], 16) for f in lin.get("functions", [])
+                 if f.get("kind") in ("call_target", "prologue")}
+        # Byte-pattern prologue scan: a linear sweep desyncs on zero padding,
+        # so also look for the two common frame prologues directly in the
+        # section bytes. Same honesty label: heuristic candidate start.
+        for r in image.regions:
+            if not r["exec"]:
+                continue
+            buf = r["bytes"]
+            for pat in (b"\x55\x48\x8b\xec", b"\x55\x8b\xec"):
+                i = buf.find(pat)
+                while i >= 0:
+                    cands.add(r["va"] + i)
+                    i = buf.find(pat, i + 1)
+        cands = sorted(cands)
+        reached = builder.reached_bytes()
+        seeds = [c for c in cands
+                 if image.executable(c) and c not in reached]
+        if len(seeds) > max_seeds:
+            seeding["capped"] = True
+            seeds = seeds[:max_seeds]
+        seeding.update({
+            "linear_candidates": len(cands),
+            "seeds_planted": len(seeds),
+            "note": "Seeds are linear-sweep call targets and frame "
+                    "prologues not reached from declared roots; they are "
+                    "heuristic candidate function starts, never guaranteed "
+                    "boundaries.",
+        })
+        builder.descend([(v, "linear_seed", True) for v in seeds])
+    out["seeding"] = seeding
 
     # Coverage: reached vs unreached bytes per executable region.
     reached: dict[int, int] = {}

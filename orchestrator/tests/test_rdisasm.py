@@ -198,3 +198,35 @@ def test_register_base_defined_in_predecessor_block():
     assert len(b.jump_tables) == 1
     assert b.jump_tables[0]["resolution"] == "register-base-pred"
     assert b.jump_tables[0]["entry_count"] == 2
+
+
+def test_linear_seeding_reaches_uncalled_prologue(tmp_path):
+    # Entry at 0x401000 returns immediately; an uncalled function with a
+    # frame prologue sits at 0x401030. Only linear seeding can reach it.
+    b = bytearray(b"\xcc" * 0x60)     # int3 padding, as real compilers emit
+    b[0x00] = 0xC3                     # 0x401000: ret (entry reaches nothing)
+    b[0x30] = 0x55                     # 0x401030: push ebp  (prologue seed)
+    b[0x31:0x33] = b"\x8B\xEC"         # mov ebp, esp
+    b[0x33:0x35] = b"\x31\xC0"         # xor eax, eax
+    b[0x35] = 0xC3                     # ret
+    pe = make_pe_with_code(tmp_path / "seed.exe", bytes(b), [])
+
+    out_noseed = recursive_disassemble(pe.read_bytes(),
+                                       seed_from_linear=False)
+    assert all(int(f["va"], 16) != 0x401030 for f in out_noseed["functions"])
+
+    out = recursive_disassemble(pe.read_bytes())
+    seed_fn = [f for f in out["functions"] if int(f["va"], 16) == 0x401030]
+    assert seed_fn, out["functions"]
+    assert seed_fn[0]["candidate"] is True     # labeled heuristic, never guaranteed
+    assert out["seeding"]["seeds_planted"] >= 1
+    assert (out["coverage"]["reached_bytes"] >
+            out_noseed["coverage"]["reached_bytes"])
+
+
+def test_seeding_report_structure(tmp_path):
+    pe = make_pe_with_code(tmp_path / "s.exe", _build_code(), [])
+    out = recursive_disassemble(pe.read_bytes())
+    assert out["seeding"]["enabled"] is True
+    assert "linear_candidates" in out["seeding"]
+    assert "note" in out["seeding"]
