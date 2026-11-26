@@ -486,16 +486,17 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                     if only and only.lower() not in (name.lower(),
                                                      f["va"].lower()):
                         continue
-                    out[name] = structure_function(name, f["blocks"],
-                                                   cfg["blocks"],
-                                                   cfg["edges"])
+                    out[name] = structure_function(
+                        name, f["blocks"], cfg["blocks"], cfg["edges"],
+                        jump_tables=cfg.get("jump_tables"))
                 stage = 2
                 limitations = [
                     "control-flow structuring covers if/else diamonds "
-                    "(nested, multi-block arms), early-return guards "
-                    "and single-header while loops; other shapes "
-                    "(do-while, switch, irreducible flow) keep "
-                    "stage-1 lines",
+                    "(nested, multi-block arms), early-return guards, "
+                    "single-header while and do-while loops; other "
+                    "shapes (for-loops, irreducible flow) keep "
+                    "stage-1 lines; jump tables surface as switch "
+                    "comments naming the table and case count",
                     "no type recovery; all values unknown-width ints",
                     "unrecognized instructions preserved as asm comments",
                 ]

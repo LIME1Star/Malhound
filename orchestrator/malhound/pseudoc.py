@@ -198,7 +198,9 @@ def _va(x: str) -> int:
 
 def structure_function(name: str, fn_blocks: list[str],
                        blocks: list[dict[str, Any]],
-                       edges: list[dict[str, Any]]) -> str:
+                       edges: list[dict[str, Any]],
+                       jump_tables: list[dict[str, Any]] | None = None
+                       ) -> str:
     """Stage-2 structured pseudocode for one function. Region
     structuring over the function's CFG: if/else diamonds (nested and
     multi-block arms), early-return guards, and single-header while
@@ -344,6 +346,7 @@ def structure_function(name: str, fn_blocks: list[str],
             line = lift_instruction(i)
             if line:
                 out.append(line)
+        out.extend(table_comments(addr))
         return out
 
     def terminal_arm(start: int, head: int) -> set[int] | None:
@@ -367,6 +370,79 @@ def structure_function(name: str, fn_blocks: list[str],
         if not single_entry(region, head):
             return None
         return region
+
+    tables_by_va: dict[int, list[dict[str, Any]]] = {}
+    for jt in jump_tables or []:
+        try:
+            tables_by_va.setdefault(_va(jt["instruction"]), []).append(jt)
+        except (KeyError, ValueError):
+            continue
+
+    def table_comments(addr: int) -> list[str]:
+        blk = bmap[addr]
+        out = []
+        for i in blk.get("instructions", []):
+            try:
+                v = _va(i["va"])
+            except ValueError:
+                continue
+            for jt in tables_by_va.get(v, []):
+                out.append(
+                    f"/* switch: jump table at {jt['table_va']}, "
+                    f"{jt['entry_count']} resolved cases; the case "
+                    "taken depends on runtime input */")
+        return out
+
+    def do_while_match(h: int) -> tuple[set[int], int, str] | None:
+        """do { body } while (cond) with h the loop header: some
+        conditional foot c inside fwd(h) jumps back toward h on one arm
+        and exits on the other. Strict: single entry at h, no side
+        exits, no indirect edges, nothing already structured."""
+        if h in done:
+            return None
+        reach = fwd(h)
+        for c in sorted(reach):
+            if c == h or c in done or c not in bmap:
+                continue
+            r = _cond_split(bmap[c])
+            if not r:
+                continue
+            outs = out_edges.get(c, [])
+            conds = {e["type"]: e for e in outs
+                     if e["type"] in ("cond_true", "cond_false")}
+            if len(conds) != 2:
+                continue
+            try:
+                ct = _va(conds["cond_true"]["to"])
+                cf = _va(conds["cond_false"]["to"])
+            except (KeyError, ValueError):
+                continue
+            for back, exit_addr, arm in ((ct, cf, "true"),
+                                         (cf, ct, "false")):
+                if back not in order_set or back == c:
+                    continue
+                if h not in fwd(back) or exit_addr not in order_set:
+                    continue
+                region = fwd(h) & bwd(c)
+                body = region - {c}
+                if (h not in body or exit_addr in region
+                        or (region & done)
+                        or any(has_indirect(b) for b in region)):
+                    continue
+                ok = True
+                for b in body:
+                    if b != h and any(p not in region
+                                      for p in rev.get(b, [])):
+                        ok = False
+                        break
+                    if any(t2 not in region for t2 in succ_map[b]):
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                cond = r[0] if arm == "true" else f"!({r[0]})"
+                return body, c, cond
+        return None
 
     def structure_region(allowed: set[int], indent: str,
                          drop_ok: frozenset, depth: int = 0) -> list[str]:
@@ -494,14 +570,28 @@ def structure_function(name: str, fn_blocks: list[str],
                                     lines.append(indent + "}")
                                 structured = True
             if not structured:
-                done.add(cur)
-                lines.extend(indent + l
-                             for l in lift_in_region(cur, drop_ok))
+                dw = do_while_match(cur)
+                if dw is not None:
+                    body, foot, cond = dw
+                    done.add(foot)
+                    lines.append(indent + "do {")
+                    lines.extend(structure_region(
+                        body, indent + "    ",
+                        frozenset({cur}), depth + 1))
+                    # the foot's own non-condition instructions (increments
+                    # etc.) belong to each iteration's tail
+                    lines.extend(indent + "    " + l
+                                 for l in _head_body(bmap[foot]))
+                    lines.append(indent + f"}} while ({cond});")
+                else:
+                    done.add(cur)
+                    lines.extend(indent + l
+                                 for l in lift_in_region(cur, drop_ok))
         return lines
 
     lines = structure_region(order_set, "", frozenset())
     header = [f"// {name} - stage-2 lifting: if/else diamonds, early"
-              " returns and simple while loops structured;",
+              " returns, while and do-while loops structured;",
               "// no type recovery; unshaped regions keep stage-1 asm"
               " comments;",
               f"// structured over {len(order)} blocks."]

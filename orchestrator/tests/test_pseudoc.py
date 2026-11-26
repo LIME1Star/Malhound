@@ -352,3 +352,65 @@ def test_arm_with_side_entry_never_structured():
     out = structure_function("f", fn, blocks, edges)
     assert "if (" not in out and "while (" not in out
     assert "/* asm:" in out  # everything kept as honest stage-1 lines
+
+
+def test_do_while_structured():
+    # body runs first, condition at the foot jumps back while true
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "mov", "eax, 0x0"),
+                                 ins("0x1004", "jmp", "0x1010")]),
+        blk("0x1010", "0x1016", [ins("0x1010", "add", "eax, 0x1"),
+                                 ins("0x1014", "jmp", "0x1020")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "cmp", "eax, 0x5"),
+                                 ins("0x1024", "jl", "0x1010")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "jump"),
+             edge("0x1010", "0x1020", "jump"),
+             edge("0x1020", "0x1010", "cond_true"),
+             edge("0x1020", "0x1030", "cond_false")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "do {" in out
+    assert "} while (eax < 0x5);" in out
+    assert "        eax += 0x1;" in out
+    assert "return;" in out
+
+
+def test_do_while_with_side_exit_refused():
+    # a break-style edge out of the body: not a clean do-while, refuse.
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "mov", "eax, 0x0"),
+                                 ins("0x1004", "jmp", "0x1010")]),
+        blk("0x1010", "0x101a", [ins("0x1010", "add", "eax, 0x1"),
+                                 ins("0x1014", "cmp", "ebx, 0x9"),
+                                 ins("0x1018", "je", "0x1030")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "cmp", "eax, 0x5"),
+                                 ins("0x1024", "jl", "0x1010")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "jump"),
+             edge("0x1010", "0x1030", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false"),
+             edge("0x1020", "0x1010", "cond_true"),
+             edge("0x1020", "0x1030", "cond_false")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "do {" not in out
+
+
+def test_jump_table_surfaces_as_switch_comment():
+    blocks = [
+        blk("0x1000", "0x1005", [ins("0x1000", "mov", "eax, 0x1"),
+                                 ins("0x1004", "jmp", "dword ptr [eax*4 + 0x2000]")]),
+        blk("0x1010", "0x1010", [ins("0x1010", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "jump"),
+             edge("0x1000", "0x-1", "indirect")]
+    jts = [{"instruction": "0x1004", "table_va": "0x2000",
+            "entry_count": 7, "resolution": "absolute-table",
+            "note": "resolved"}]
+    out = structure_function("f", ["0x1000", "0x1010"], blocks, edges,
+                             jump_tables=jts)
+    assert "/* switch: jump table at 0x2000, 7 resolved cases" in out
+    assert "if (" not in out  # indirect exit: shape refused, table noted
