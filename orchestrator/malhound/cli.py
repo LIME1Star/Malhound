@@ -258,11 +258,45 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
         if action == "list_annotations":
             return store.annotations_for(payload["target_type"],
                                          int(payload["target_id"]))
+        if action == "save_vm_profile":
+            from .dynamic.profiles import save_profile
+            return save_profile(store, payload)
+        if action == "list_vm_profiles":
+            from .dynamic.profiles import list_profiles
+            return list_profiles(store)
+        if action == "delete_vm_profile":
+            from .dynamic.profiles import delete_profile
+            return {"deleted": delete_profile(store, payload["name"])}
+        if action == "preflight_vm":
+            # The analyst's own full lifecycle check on their own host:
+            # gate, restore, start, guest-control probe, copy probe,
+            # optional frida probe, poweroff, restore. Never raises.
+            from .dynamic.profiles import get_profile
+            from .scripts.validate_vm_lifecycle import validate_lifecycle
+            try:
+                profile = get_profile(store, payload["vm_name"],
+                                      guest_password=payload.get(
+                                          "guest_password", ""))
+            except KeyError as exc:
+                return {"ok": False, "steps": [],
+                        "error": str(exc)}
+            return validate_lifecycle(
+                VirtualBoxProvider(), profile,
+                frida_probe=bool(profile.frida_address))
         if action == "verify_vm":
-            profile = VMProfile(
-                name=payload.get("vm_name", ""),
-                allow_contained_network=payload.get(
-                    "allow_contained_network", False))
+            vm_name = payload.get("vm_name", "")
+            if payload.get("use_saved_profile"):
+                from .dynamic.profiles import get_profile
+                try:
+                    profile = get_profile(store, vm_name)
+                except KeyError as exc:
+                    return {"provider_available": True, "verified": False,
+                            "checks": [], "note": str(exc)}
+            else:
+                profile = VMProfile(
+                    name=vm_name,
+                    allow_contained_network=payload.get(
+                        "allow_contained_network", False))
             provider = VirtualBoxProvider()
             if not provider.available():
                 return {"provider_available": False, "verified": False,
@@ -291,15 +325,23 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             render_html(store, inv_id, str(dest))
             return {"html": dest.read_text(), "path": str(dest)}
         if action == "request_dynamic_run":
+            from .dynamic.profiles import get_profile
+            try:
+                profile = get_profile(
+                    store, payload["vm_name"],
+                    guest_password=payload.get("guest_password", ""))
+            except KeyError:
+                # Unregistered VM: build an ad-hoc profile from the
+                # payload (no guest control possible without credentials).
+                profile = VMProfile(
+                    name=payload["vm_name"],
+                    allow_contained_network=payload.get(
+                        "allow_contained_network", False),
+                    guest_user=payload.get("guest_user", ""),
+                    guest_password=payload.get("guest_password", ""),
+                    frida_address=payload.get("frida_address", ""))
             runner = DynamicRunner(store)
-            return runner.request_run(
-                payload["sample_id"],
-                VMProfile(name=payload["vm_name"],
-                          allow_contained_network=payload.get(
-                              "allow_contained_network", False),
-                          guest_user=payload.get("guest_user", ""),
-                          guest_password=payload.get("guest_password", ""),
-                          frida_address=payload.get("frida_address", "")))
+            return runner.request_run(payload["sample_id"], profile)
         if action == "stop_dynamic_run":
             runner = DynamicRunner(store)
             runner.stop_run(payload["run_id"])
