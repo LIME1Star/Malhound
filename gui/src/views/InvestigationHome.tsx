@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/bridge";
+import { SampleCompare } from "./SampleCompare";
 import { Sample } from "../lib/types";
 import { AnalysisActions } from "../ui";
 import { Icon } from "../icons";
@@ -381,6 +382,7 @@ export function InvestigationHome({
           </div>
         </div>
       </div>
+      <SampleCompare invId={invId} />
     </>
   );
 }
