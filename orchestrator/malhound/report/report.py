@@ -32,6 +32,12 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
             failed_or_missing.append(
                 "static analysis: file is not a supported PE; deeper "
                 "inspection was not attempted")
+        if s["analysis_status"] == "static_partial_unknown_type":
+            failed_or_missing.append("static analysis: file type not recognised; only "
+                "type-independent stages (strings, IOCs, entropy) ran")
+        if s["analysis_status"] == "static_partial_malformed_elf":
+            failed_or_missing.append("static analysis: ELF is malformed or truncated; "
+                "structure is partial, see anomalies")
         for st in _STAGE_ORDER:
             if st not in stages_present and st != "dynamic":
                 failed_or_missing.append(f"stage '{st}' has no results")

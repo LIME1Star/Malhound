@@ -292,6 +292,12 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                 if smp["analysis_status"] == "static_failed_not_pe":
                     gaps.append("static analysis: file is not a supported "
                                 "PE; deeper inspection was not attempted")
+                if smp["analysis_status"] == "static_partial_unknown_type":
+                    gaps.append("static analysis: file type not recognised; only "
+                        "type-independent stages (strings, IOCs, entropy) ran")
+                if smp["analysis_status"] == "static_partial_malformed_elf":
+                    gaps.append("static analysis: ELF is malformed or truncated; "
+                        "structure is partial, see anomalies")
                 for st in _STAGE_ORDER:
                     if st not in present and st != "dynamic":
                         gaps.append(f"stage '{st}' has no results")

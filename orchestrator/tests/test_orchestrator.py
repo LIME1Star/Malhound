@@ -168,9 +168,23 @@ def test_static_pipeline_rejects_non_pe(store, tmp_path):
     ctx = JobContext(store, store.job_create("static", "sample", sid),
                      threading.Event())
     run_static_analysis(store, ctx, sid)
-    assert store.get_sample(sid)["analysis_status"] == "static_failed_not_pe"
+    # Unknown type: generic stages still run, status says partial.
+    assert store.get_sample(sid)["analysis_status"] == \
+        "static_partial_unknown_type"
     kinds = [f["kind"] for f in store.findings_for(sid, "structure")]
     assert "unsupported_file" in kinds  # failure recorded, not omitted
+    assert store.findings_for(sid, "strings")  # type-independent stage ran
+
+
+def test_static_pipeline_marks_bad_mz_as_failed(store, tmp_path):
+    bad = tmp_path / "bad.exe"
+    bad.write_bytes(b"MZ" + b"\0" * 40)
+    inv = store.create_investigation("case")
+    sid = import_sample(store, inv, bad)
+    ctx = JobContext(store, store.job_create("static", "sample", sid),
+                     threading.Event())
+    run_static_analysis(store, ctx, sid)
+    assert store.get_sample(sid)["analysis_status"] == "static_failed_not_pe"
 
 
 def test_job_runner_success_and_cancel(store):

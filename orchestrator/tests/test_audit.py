@@ -9,7 +9,7 @@ def test_audit_reports_coverage_and_provenance(tmp_path):
     store = Store(tmp_path / "data")
     inv = store.create_investigation("a")
     sid = import_sample(store, inv, make_min_pe(tmp_path / "x.exe"))
-    store.add_finding(sid, "structure", "pe_parse_status", {"status": "ok"})
+    store.add_finding(sid, "structure", "pe_structure", {"status": "ok"})
     store.add_finding(sid, "strings", "string_table", {"count": 5})
     store.add_finding(sid, "dynamic", "runtime_iocs", {"iocs": {}})
     hid = store.add_hypothesis(sid, kind="k", explanation="e",
@@ -31,18 +31,46 @@ def test_audit_reports_coverage_and_provenance(tmp_path):
     store.close()
 
 
-def test_audit_marks_non_pe_not_applicable(tmp_path):
+def test_audit_declined_stage_is_not_coverage(tmp_path):
     store = Store(tmp_path / "data")
     inv = store.create_investigation("a")
     f = tmp_path / "blob.bin"
-    f.write_bytes(b"\x00" * 64)
+    f.write_bytes(b"MZ" + b"\x00" * 64)
     sid = import_sample(store, inv, f)
     store.set_sample_status(sid, "static_failed_not_pe")
     store.add_finding(sid, "structure", "unsupported_file", {})
+    store.add_finding(sid, "disasm", "disassembly_summary",
+                      {"functions": [], "limitations": ["x"]})
     out = audit_investigation(store, inv)
-    cov = {c["stage"]: c["state"] for c in out["samples"][0]["coverage"]}
-    assert cov["structure"] == "present"
-    assert cov["strings"] == "not_applicable_not_pe"
+    sm = out["samples"][0]
+    cov = {c["stage"]: c["state"] for c in sm["coverage"]}
+    assert cov["structure"] == "ran_declined"
+    assert cov["disasm"] == "ran_declined"
+    assert cov["strings"] == "missing"
+    assert sm["coverage_ratio"] == 0.0  # nothing real was produced
+    store.close()
+
+
+def test_audit_elf_uses_elf_stages_and_flags_unsupported(tmp_path):
+    from tests.test_elf import make_elf32_arm
+    import threading
+    from malhound.analysis.static_analysis import run_static_analysis
+    from malhound.jobs import JobContext
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("a")
+    f = tmp_path / "a.elf"
+    f.write_bytes(make_elf32_arm())
+    sid = import_sample(store, inv, f)
+    ctx = JobContext(store, store.job_create("static", "sample", sid),
+                     threading.Event())
+    run_static_analysis(store, ctx, sid)
+    sm = audit_investigation(store, inv)["samples"][0]
+    assert sm["file_type"] == "elf"
+    cov = {c["stage"]: c["state"] for c in sm["coverage"]}
+    assert cov["structure"] == "present" and cov["strings"] == "present"
+    assert cov["disasm"] == "missing"          # not run yet, not assumed
+    assert cov["rules"] == "unsupported_for_type"
+    assert 0 < sm["coverage_ratio"] < 1
     store.close()
 
 

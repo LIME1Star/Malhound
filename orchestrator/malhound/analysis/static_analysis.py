@@ -20,6 +20,15 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
     data = sample_bytes(store, sample_id)
     ctx.check_canceled()
 
+    if data[:4] == b"\x7fELF":
+        from .elf_analysis import run_elf_analysis
+        run_elf_analysis(store, ctx, sample_id, data)
+        return
+    if data[:2] != b"MZ":
+        from .elf_analysis import run_generic_analysis
+        run_generic_analysis(store, ctx, sample_id, data)
+        return
+
     # Stage 1: structure via the C core.
     ctx.progress(0.2, "parsing PE structure")
     result = parse_pe(data)

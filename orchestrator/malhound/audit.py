@@ -35,6 +35,73 @@ EXPECTED_STATIC_STAGES = [
 _RUNTIME_KIND_PREFIXES = ("runtime_", "run_", "behavior")
 
 
+ELF_STAGES = [
+    ("structure", "ELF structure parse"),
+    ("imports", "dynamic symbol indexing"),
+    ("strings", "string extraction"),
+    ("iocs", "indicator extraction"),
+    ("entropy", "entropy analysis"),
+    ("disasm", "disassembly"),
+]
+GENERIC_STAGES = [
+    ("structure", "structure parse"),
+    ("strings", "string extraction"),
+    ("iocs", "indicator extraction"),
+    ("entropy", "entropy analysis"),
+]
+# Stages with no implementation for that file type: shown, never scored.
+UNSUPPORTED = {
+    "elf": [("rules", "rule matching"), ("pseudoc", "pseudo-C lifting")],
+    "unknown": [],
+}
+DECLINE_KINDS = {"unsupported_file"}
+
+
+def _stage_state(stage: str, findings: list, present: set,
+                 kinds: set) -> str:
+    """present: produced real results. ran_declined: the stage ran and
+    said it could not analyse the file. missing: nothing recorded."""
+    if stage == "structure":
+        if kinds & {"pe_structure", "elf_structure"}:
+            return "present"
+        if kinds & DECLINE_KINDS:
+            return "ran_declined"
+        return "missing"
+    if stage == "disasm":
+        for f in findings:
+            if f["kind"] == "disassembly_listing" and \
+                    f["data"].get("count", 0) > 0:
+                return "present"
+        if "cfg_summary" in kinds:
+            return "present"
+        if kinds & {"disassembly_summary", "disassembly_listing"}:
+            return "ran_declined"
+        return "missing"
+    return "present" if stage in present else "missing"
+
+
+def _coverage(s, findings, present, kinds):
+    ftype = s["detected_type"]
+    if ftype == "elf":
+        stages = ELF_STAGES
+    elif ftype == "pe" or s["analysis_status"] == "static_failed_not_pe":
+        stages = [(st, lb) for st, lb in EXPECTED_STATIC_STAGES]
+        stages.append(("pseudoc", "pseudo-C lifting"))
+    else:
+        stages = GENERIC_STAGES
+    out = []
+    for stage, label in stages:
+        if stage == "pseudoc":
+            state = "present" if "pseudoc" in kinds else "missing"
+        else:
+            state = _stage_state(stage, findings, present, kinds)
+        out.append({"stage": stage, "label": label, "state": state})
+    for stage, label in UNSUPPORTED.get(ftype, []):
+        out.append({"stage": stage, "label": label,
+                    "state": "unsupported_for_type"})
+    return out
+
+
 def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
     inv = next((i for i in store.list_investigations() if i["id"] == inv_id),
                None)
@@ -47,23 +114,7 @@ def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
         present = {f["stage"] for f in findings}
         kinds = {f["kind"] for f in findings}
 
-        coverage = []
-        for stage, label in EXPECTED_STATIC_STAGES:
-            if stage in present:
-                state = "present"
-            elif s["analysis_status"] == "static_failed_not_pe":
-                state = "not_applicable_not_pe"
-            else:
-                state = "missing"
-            coverage.append({"stage": stage, "label": label,
-                             "state": state})
-        # pseudoc is a kind under the disasm stage
-        coverage.append({
-            "stage": "pseudoc", "label": "pseudo-C lifting",
-            "state": "present" if "pseudoc" in kinds else
-                     ("not_applicable_not_pe"
-                      if s["analysis_status"] == "static_failed_not_pe"
-                      else "missing")})
+        coverage = _coverage(s, findings, present, kinds)
 
         runs = store.db.execute(
             "SELECT status, count(*) c FROM analysis_runs"
@@ -84,12 +135,15 @@ def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
             states[h["state"]] = states.get(h["state"], 0) + 1
 
         present_n = sum(1 for c in coverage if c["state"] == "present")
+        # Declined and not-attempted stages stay in the denominator: a
+        # stage that ran but produced nothing is not coverage.
         applicable_n = sum(1 for c in coverage
-                           if c["state"] != "not_applicable_not_pe")
+                           if c["state"] != "unsupported_for_type")
         samples.append({
             "sample_id": sid,
             "file_name": s["file_name"],
             "coverage": coverage,
+            "file_type": s["detected_type"],
             "coverage_ratio": round(present_n / applicable_n, 3)
                               if applicable_n else None,
             "dynamic_evidence": dynamic_state,
