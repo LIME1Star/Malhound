@@ -22,6 +22,9 @@ add_library(malhoundcore SHARED
 
 )
 target_include_directories(malhoundcore PUBLIC include)
+if(NOT WIN32)
+  target_link_libraries(malhoundcore PUBLIC m)
+endif()
 
 # Tests
 enable_testing()
