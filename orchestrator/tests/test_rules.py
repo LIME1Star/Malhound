@@ -121,3 +121,23 @@ class TestCapaLite:
         assert "decode strings with XOR" in caps
         assert "carry appended overlay data" in caps
         assert "reference an embedded PE" in caps
+
+
+def test_in_range_excludes_own_header():
+    # embedded_pe must not fire on a file whose only MZ is its own header.
+    rules = yar('''
+        rule emb {
+            strings: $mz = { 4D 5A 90 00 }
+            condition: uint16(0) == 0x5A4D and any of ($mz*) in (1..filesize)
+        }
+    ''')
+    own_only = b"MZ\x90\x00" + b"\x00" * 500
+    assert not yara_match(own_only, rules)
+    embedded = b"MZ\x90\x00" + b"\x00" * 100 + b"MZ\x90\x00" + b"\x00" * 100
+    assert yara_match(embedded, rules)
+
+
+def test_id_in_range():
+    rules = yar('rule r { strings: $a = "ab" condition: $a in (5..10) }')
+    assert not yara_match(b"ab........", rules)
+    assert yara_match(b".....ab...", rules)

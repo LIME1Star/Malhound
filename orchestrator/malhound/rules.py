@@ -192,7 +192,7 @@ class _Cond:
         self.src = src
         self.toks = re.findall(
             r"\$[\w*]+|\w+\s*\(\s*(?:0x[0-9a-fA-F]+|\d+)\s*\)|"
-            r"==|!=|<=|>=|<|>|0x[0-9a-fA-F]+|\w+|\d+|[()]", src)
+            r"==|!=|<=|>=|<|>|0x[0-9a-fA-F]+|\.\.|\w+|\d+|[()]", src)
         self.pos = 0
         self.ids = ids
         self.hits: dict[str, list[int]] = {}
@@ -249,12 +249,12 @@ class _Cond:
                 self.toks[self.pos + 1] == "of":
             self._next()
             self._next()
-            return ("of", int(mo.group(1)), self._of_set())
+            return self._maybe_in(("of", int(mo.group(1)), self._of_set()))
         if t in ("any", "all") and self.pos + 1 < len(self.toks) and \
                 self.toks[self.pos + 1] == "of":
             self._next()
             self._next()
-            return ("of", t, self._of_set())
+            return self._maybe_in(("of", t, self._of_set()))
         um = re.fullmatch(r"(uint8|uint16|uint32)\s*\(\s*(0x[0-9a-fA-F]+|\d+)"
                           r"\s*\)", t or "")
         if um:
@@ -274,7 +274,7 @@ class _Cond:
         sm = re.fullmatch(r"\$(\w+)", t or "")
         if sm:
             self._next()
-            return ("id", "$" + sm.group(1))
+            return self._maybe_in(("id", "$" + sm.group(1)))
         if t == "true":
             self._next()
             return ("const", True)
@@ -282,6 +282,22 @@ class _Cond:
             self._next()
             return ("const", False)
         raise YaraError(f"unsupported condition token: {t!r} in {self.src!r}")
+
+    def _maybe_in(self, node):
+        """Optional `in (lo..hi)` range on an id or of-expression."""
+        if self._peek() != "in":
+            return node
+        self._next()
+        if self._next() != "(":
+            raise YaraError("expected ( after in")
+        lo = int(self._next(), 0)
+        if self._next() != "..":
+            raise YaraError("expected .. in range")
+        hi_tok = self._next()
+        hi = hi_tok if hi_tok == "filesize" else int(hi_tok, 0)
+        if self._next() != ")":
+            raise YaraError("unbalanced range parens")
+        return ("in", node, lo, hi)
 
     def _of_set(self):
         t = self._peek()
@@ -308,6 +324,13 @@ class _Cond:
 def _eval(node, hits: dict[str, list[int]], ids: list[str],
           size: int, data: bytes) -> bool:
     op = node[0]
+    if op == "in":
+        _, inner, lo, hi = node
+        if hi == "filesize":
+            hi = size
+        filtered = {k: [o for o in v if lo <= o <= hi]
+                    for k, v in hits.items()}
+        return _eval(inner, filtered, ids, size, data)
     if op == "or":
         return _eval(node[1], hits, ids, size, data) or \
             _eval(node[2], hits, ids, size, data)

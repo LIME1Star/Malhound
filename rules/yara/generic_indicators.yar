@@ -3,13 +3,13 @@
 
 rule embedded_pe : packing {
     meta:
-        description = "Embedded MZ/PE signature beyond the file's own header"
+        description = "Embedded MZ/PE signature beyond the file's own header (offset > 0)"
         author = "malhound"
     strings:
         $mz = { 4D 5A 90 00 }
         $mz2 = { 4D 5A ?? ?? 50 45 }
     condition:
-        uint16(0) == 0x5A4D and any of ($mz*) and filesize > 0x400
+        uint16(0) == 0x5A4D and any of ($mz*) in (1..filesize)
 }
 
 rule upx_section_names : packing {
