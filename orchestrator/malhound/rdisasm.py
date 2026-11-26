@@ -1,0 +1,339 @@
+"""Recursive-descent disassembly with a real control-flow graph.
+
+Complements malhound.disasm (linear sweep). Recursive descent follows the
+control flow from known roots (entry point, exports, call targets), builds
+basic blocks with typed edges, resolves switch jump tables where the table
+bytes are readable in the image, and separates reached code from unreached
+bytes instead of guessing that everything is code.
+
+Model:
+  - Function: start VA + set of block start VAs. Functions found from calls
+    are candidates (heuristic, labeled as such).
+  - Block: consecutive instructions ending in a control transfer or at a
+    known boundary. Edges: fallthrough | jump | cond_true | cond_false |
+    call | call_return | indirect.
+  - Unreached bytes are reported as data/unanalyzed with the reason, never
+    silently disassembled as code.
+"""
+from __future__ import annotations
+
+import struct
+from typing import Any, Iterable
+
+import capstone
+
+from .core import parse_pe
+
+
+def _hx(s: str | None) -> int:
+    return int(s, 16) if s else 0
+
+
+class _Image:
+    """Mapped view of the PE: VA <-> file bytes for readable/executable
+    regions."""
+
+    def __init__(self, data: bytes, structure: dict[str, Any]):
+        self.data = data
+        self.structure = structure
+        self.base = _hx(structure.get("optional_header", {}).get("image_base"))
+        self.regions: list[dict[str, Any]] = []
+        for s in structure.get("sections", []):
+            raw_off = _hx(s["raw_offset"])
+            raw_size = min(_hx(s["raw_size"]), len(data) - raw_off)
+            if raw_size <= 0:
+                continue
+            self.regions.append({
+                "name": s["name"],
+                "va": self.base + _hx(s["virtual_address"]),
+                "bytes": data[raw_off:raw_off + raw_size],
+                "exec": "x" in s.get("permissions", ""),
+                "read": "r" in s.get("permissions", ""),
+            })
+
+    def region_at(self, va: int) -> dict[str, Any] | None:
+        for r in self.regions:
+            if r["va"] <= va < r["va"] + len(r["bytes"]):
+                return r
+        return None
+
+    def read(self, va: int, n: int) -> bytes | None:
+        r = self.region_at(va)
+        if not r:
+            return None
+        off = va - r["va"]
+        return r["bytes"][off:off + n]
+
+    def executable(self, va: int) -> bool:
+        r = self.region_at(va)
+        return bool(r and r["exec"])
+
+
+class CFGBuilder:
+    def __init__(self, image: _Image, is64: bool, max_blocks: int = 200_000):
+        self.image = image
+        self.md = capstone.Cs(capstone.CS_ARCH_X86,
+                              capstone.CS_MODE_64 if is64 else capstone.CS_MODE_32)
+        self.md.detail = True
+        self.max_blocks = max_blocks
+        self.blocks: dict[int, dict[str, Any]] = {}
+        self.edges: list[dict[str, Any]] = []
+        self.functions: dict[int, dict[str, Any]] = {}
+        self.jump_tables: list[dict[str, Any]] = []
+        self.limitations: list[str] = []
+
+    # -- helpers ------------------------------------------------------
+
+    def _disasm_one(self, va: int):
+        code = self.image.read(va, 16)
+        if not code:
+            return None
+        for ins in self.md.disasm(code, va, count=1):
+            return ins
+        return None
+
+    def _add_edge(self, src: int, dst: int, kind: str) -> None:
+        self.edges.append({"from": f"0x{src:x}", "to": f"0x{dst:x}",
+                           "type": kind})
+
+    def _new_function(self, va: int, kind: str, candidate: bool) -> None:
+        if va not in self.functions:
+            self.functions[va] = {
+                "va": f"0x{va:x}", "kind": kind, "candidate": candidate,
+                "blocks": [], "note": (
+                    "Declared root." if not candidate else
+                    "Heuristic function start (call target). Not a guaranteed "
+                    "function boundary."),
+            }
+
+    # -- jump tables ---------------------------------------------------
+
+    def _try_jump_table(self, ins, block_va: int) -> list[int]:
+        """Resolve `jmp [reg*N + disp]` style switch tables by reading the
+        table from the image. Only entries pointing into executable regions
+        are accepted; the count is bounded."""
+        if ins.mnemonic != "jmp" or not ins.operands:
+            return []
+        op = ins.operands[0]
+        if op.type != capstone.x86.X86_OP_MEM:
+            return []
+        mem = op.mem
+        if mem.index == 0 or mem.scale not in (4, 8):
+            return []
+        table_va = mem.disp
+        targets: list[int] = []
+        fmt, width = ("<Q", 8) if mem.scale == 8 else ("<I", 4)
+        for i in range(256):  # bounded scan
+            raw = self.image.read(table_va + i * width, width)
+            if not raw or len(raw) < width:
+                break
+            (val,) = struct.unpack(fmt, raw)
+            if self.image.base and val < self.image.base:
+                val += self.image.base
+            if not self.image.executable(val):
+                break
+            targets.append(val)
+        if targets:
+            self.jump_tables.append({
+                "instruction": f"0x{ins.address:x}",
+                "table_va": f"0x{table_va:x}",
+                "entry_count": len(targets),
+                "note": "Resolved by reading the table from the image; the "
+                        "actual case taken depends on runtime input.",
+            })
+            self.limitations.append(
+                f"Jump table at 0x{ins.address:x}: resolved {len(targets)} "
+                "static cases; tables built or patched at runtime are not "
+                "visible statically.")
+        return targets
+
+    # -- main descent ---------------------------------------------------
+
+    def descend(self, roots: Iterable[tuple[int, str, bool]]) -> None:
+        worklist: list[tuple[int, int | None]] = []  # (va, parent_block_va)
+        for va, kind, candidate in roots:
+            if self.image.executable(va):
+                self._new_function(va, kind, candidate)
+                worklist.append((va, None))
+
+        visited_block_starts: set[int] = set()
+        while worklist and len(self.blocks) < self.max_blocks:
+            va, parent = worklist.pop()
+            if va in visited_block_starts:
+                if parent is not None:
+                    self._add_edge(parent, va, "jump")
+                continue
+            if not self.image.executable(va):
+                continue
+
+            block_insns = []
+            cur = va
+            while True:
+                ins = self._disasm_one(cur)
+                if ins is None:
+                    if block_insns:
+                        self.limitations.append(
+                            f"Undecodable byte at 0x{cur:x} ended a block; "
+                            "possible data or anti-disassembly.")
+                    break
+                block_insns.append(ins)
+                cur_next = cur + ins.size
+                m = ins.mnemonic
+
+                if m == "call":
+                    tgt = None
+                    if ins.operands and ins.operands[0].type == capstone.x86.X86_OP_IMM:
+                        tgt = ins.operands[0].imm
+                    if tgt is not None and self.image.executable(tgt):
+                        self._add_edge(va, tgt, "call")
+                        self._new_function(tgt, "call_target", True)
+                        worklist.append((tgt, None))
+                    else:
+                        self._add_edge(va, -1, "call")  # indirect call
+                    # calls return: continue the block through fallthrough
+                    cur = cur_next
+                    continue
+                if m.startswith("j") and m != "jmp":  # conditional
+                    tgt = ins.operands[0].imm if ins.operands else None
+                    if tgt is not None and self.image.executable(tgt):
+                        self._add_edge(va, tgt, "cond_true")
+                        worklist.append((tgt, va))
+                    self._add_edge(va, cur_next, "cond_false")
+                    worklist.append((cur_next, va))
+                    cur = cur_next
+                    break
+                if m == "jmp":
+                    tgt = None
+                    if ins.operands and ins.operands[0].type == capstone.x86.X86_OP_IMM:
+                        tgt = ins.operands[0].imm
+                    if tgt is not None and self.image.executable(tgt):
+                        self._add_edge(va, tgt, "jump")
+                        worklist.append((tgt, va))
+                    else:
+                        cases = self._try_jump_table(ins, va)
+                        if cases:
+                            for t in cases:
+                                self._add_edge(va, t, "jump")
+                                worklist.append((t, va))
+                        else:
+                            self._add_edge(va, -1, "indirect")
+                    break
+                if m.startswith("ret") or m in ("int3", "ud2"):
+                    break
+                if cur_next in visited_block_starts:
+                    self._add_edge(va, cur_next, "jump")
+                    break
+                cur = cur_next
+
+            if not block_insns:
+                continue
+            visited_block_starts.add(va)
+            self.blocks[va] = {
+                "start": f"0x{va:x}",
+                "end": f"0x{block_insns[-1].address:x}",
+                "instruction_count": len(block_insns),
+                "instructions": [{
+                    "va": f"0x{i.address:x}",
+                    "bytes": i.bytes.hex(),
+                    "mnemonic": i.mnemonic,
+                    "operands": i.op_str,
+                } for i in block_insns],
+            }
+            # attach block to the function that owns its root
+            owner = self._find_owner(va)
+            if owner is not None:
+                self.functions[owner]["blocks"].append(f"0x{va:x}")
+
+    def _find_owner(self, block_va: int) -> int | None:
+        """Nearest function start at or below the block; approximation for
+        attribution, not guaranteed ownership."""
+        best = None
+        for fva in self.functions:
+            if fva <= block_va and (best is None or fva > best):
+                best = fva
+        return best
+
+
+def recursive_disassemble(data: bytes,
+                          extra_roots: Iterable[int] = ()) -> dict[str, Any]:
+    result = parse_pe(data)
+    out: dict[str, Any] = {"parse_status": result.status, "functions": [],
+                           "blocks": [], "edges": [], "jump_tables": [],
+                           "coverage": {}, "limitations": []}
+    if not result.is_pe:
+        out["limitations"].append("Not a supported PE; no disassembly attempted.")
+        return out
+
+    st = result.structure
+    image = _Image(data, st)
+    is64 = bool(st.get("pe32plus"))
+    builder = CFGBuilder(image, is64)
+
+    base = image.base
+    roots: list[tuple[int, str, bool]] = []
+    entry = _hx(st.get("optional_header", {}).get("entry_point_rva"))
+    if entry:
+        roots.append((base + entry, "entry_point", False))
+    for exp in st.get("exports", []):
+        roots.append((base + _hx(exp.get("rva")), "export", False))
+    # TLS callbacks
+    tls_rva = 0
+    for i, d in enumerate(st.get("data_directories", [])):
+        if d.get("name") == "tls":
+            tls_rva = _hx(d.get("rva"))
+    if tls_rva:
+        raw = image.read(base + tls_rva + (24 if is64 else 12),
+                         8 if is64 else 4)
+        # TLS directory callback pointer array address
+        if raw:
+            (cb_array,) = struct.unpack("<Q" if is64 else "<I", raw)
+            for i in range(64):
+                p = image.read(cb_array + i * (8 if is64 else 4),
+                               8 if is64 else 4)
+                if not p:
+                    break
+                (cb,) = struct.unpack("<Q" if is64 else "<I", p)
+                if cb == 0:
+                    break
+                if image.executable(cb):
+                    roots.append((cb, "tls_callback", False))
+    for r in extra_roots:
+        roots.append((r, "analyst_root", False))
+
+    builder.descend(roots)
+
+    # Coverage: reached vs unreached bytes per executable region.
+    reached: dict[int, int] = {}
+    total_exec = 0
+    for r in image.regions:
+        if not r["exec"]:
+            continue
+        total_exec += len(r["bytes"])
+        for bva, b in builder.blocks.items():
+            lo, hi = r["va"], r["va"] + len(r["bytes"])
+            start = _hx(b["start"])
+            if lo <= start < hi:
+                span = _hx(b["end"]) - start
+                reached[r["name"]] = reached.get(r["name"], 0) + span
+    reached_total = sum(reached.values())
+    out["coverage"] = {
+        "executable_bytes": total_exec,
+        "reached_bytes": reached_total,
+        "reached_fraction": round(reached_total / total_exec, 4)
+        if total_exec else 0.0,
+        "per_section": {k: v for k, v in reached.items()},
+        "note": "Unreached executable bytes are data, alignment, or code "
+                "reachable only through unresolved indirect flows. They are "
+                "reported, not guessed.",
+    }
+    out["functions"] = sorted(builder.functions.values(),
+                              key=lambda f: _hx(f["va"]))
+    out["blocks"] = [builder.blocks[k] for k in sorted(builder.blocks)]
+    out["edges"] = builder.edges
+    out["jump_tables"] = builder.jump_tables
+    out["limitations"] = builder.limitations + [
+        "Recursive descent follows direct flows and image-resolvable jump "
+        "tables; unresolved indirect branches (virtual calls, dynamic jump "
+        "tables) are marked 'indirect' and their targets are not guessed.",
+    ]
+    return out
