@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,10 +39,46 @@ def call(binary: str, action: str, payload: dict, env: dict) -> dict:
 
 def make_min_pe(dest: Path) -> None:
     """A minimal but real PE32, built from scratch (no payload, .text is
-    zeros with a single ret; nothing here is executable malware)."""
-    sys.path.insert(0, str(REPO / "orchestrator" / "tests"))
-    from test_orchestrator import make_min_pe as _mk  # reuse the fixture
-    _mk(dest)
+    zeros with a single ret; nothing here is executable malware).
+    Self-contained: the smoke test must not import the pytest suite -
+    CI runs it where pytest is not installed. Mirrors the fixture in
+    orchestrator/tests/test_orchestrator.py."""
+    b = bytearray(0xA00)
+    b[0:2] = b"MZ"
+    struct.pack_into("<I", b, 0x3C, 0x80)
+    b[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<H", b, 0x84, 0x014C)
+    struct.pack_into("<H", b, 0x86, 2)
+    struct.pack_into("<H", b, 0x94, 224)
+    struct.pack_into("<H", b, 0x96, 0x0102)
+    o = 0x98
+    struct.pack_into("<H", b, o, 0x10B)
+    struct.pack_into("<I", b, o + 16, 0x1000)
+    struct.pack_into("<I", b, o + 28, 0x400000)
+    struct.pack_into("<I", b, o + 32, 0x1000)
+    struct.pack_into("<I", b, o + 36, 0x200)
+    struct.pack_into("<I", b, o + 56, 0x3000)
+    struct.pack_into("<I", b, o + 60, 0x400)
+    struct.pack_into("<H", b, o + 68, 3)
+    struct.pack_into("<I", b, o + 92, 16)
+    struct.pack_into("<I", b, o + 96 + 8, 0x2000)
+    struct.pack_into("<I", b, o + 96 + 12, 40)
+    s = 0x98 + 224
+    b[s:s + 5] = b".text"
+    struct.pack_into("<IIII", b, s + 8, 0x200, 0x1000, 0x200, 0x400)
+    struct.pack_into("<I", b, s + 36, 0x60000020)
+    b[s + 40:s + 46] = b".idata"
+    struct.pack_into("<IIII", b, s + 48, 0x300, 0x2000, 0x300, 0x600)
+    struct.pack_into("<I", b, s + 76, 0x40000040)
+    b[0x400] = 0xC3
+    struct.pack_into("<I", b, 0x600, 0x2100)
+    struct.pack_into("<I", b, 0x60C, 0x2140)
+    struct.pack_into("<I", b, 0x610, 0x2200)
+    struct.pack_into("<I", b, 0x700, 0x2160)
+    b[0x740:0x74C] = b"KERNEL32.dll"
+    struct.pack_into("<I", b, 0x800, 0x2160)
+    b[0x762:0x76D] = b"ExitProcess"
+    dest.write_bytes(bytes(b))
 
 
 def main() -> int:
