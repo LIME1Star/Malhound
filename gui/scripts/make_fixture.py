@@ -44,10 +44,20 @@ render_html(Store(%r), 1, %r)
 """
 
 
+OVERVIEW = """
+import sys, json
+sys.path.insert(0, '.')
+from malhound import cli
+print(json.dumps(cli.dispatch('investigation_overview',
+                              {'investigation_id': 1}), default=str))
+"""
+
+
 def orch(script: str) -> str:
     env = dict(os.environ)
     env["MH_CORE_LIB"] = os.path.expanduser(
         "~/malhound/core-c/build-release/libmalhoundcore.so")
+    env["MALHOUND_DATA"] = DATA
     r = subprocess.run([sys.executable, "-c", script], cwd=ORCH, env=env,
                        capture_output=True, text=True)
     if r.returncode:
@@ -60,6 +70,7 @@ def main() -> None:
     report_path = "/tmp/mh-fixture-report.html"
     orch(REPORT_RENDER % (DATA, report_path))
     cfg = json.load(open(os.path.join(DATA, "artifacts/sample-1-cfg.json")))
+    overview = json.loads(orch(OVERVIEW))
     rep_html = open(report_path).read()
 
     sample = o["sample"]
@@ -67,6 +78,7 @@ def main() -> None:
         "initialWorkspace": "Investigation Home",
         "initialSample": sample,
         "list_investigations": [o["inv"]],
+        "investigation_overview": overview,
         "list_samples": [sample],
         "get_findings": o["findings"],
         "get_cfg": {"available": True, **cfg},
