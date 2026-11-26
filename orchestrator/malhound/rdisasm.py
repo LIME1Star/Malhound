@@ -108,10 +108,54 @@ class CFGBuilder:
 
     # -- jump tables ---------------------------------------------------
 
-    def _try_jump_table(self, ins, block_va: int) -> list[int]:
-        """Resolve `jmp [reg*N + disp]` style switch tables by reading the
-        table from the image. Only entries pointing into executable regions
-        are accepted; the count is bounded."""
+    def _resolve_base_register(self, block_insns, jmp_ins, reg_id) -> int | None:
+        """Same-block backward scan for the last definition of the jump
+        table's base register. Only two definers are understood:
+        `lea r, [rip/eip + disp]` and `mov r, imm`. Any other definition
+        means the base is data-flow we do not model: return None, never
+        guess."""
+        for prev in reversed(block_insns):
+            if prev.address >= jmp_ins.address or not prev.operands:
+                continue
+            dst = prev.operands[0]
+            if dst.type != capstone.x86.X86_OP_REG or dst.reg != reg_id:
+                continue
+            if prev.mnemonic == "lea" and len(prev.operands) > 1 and \
+                    prev.operands[1].type == capstone.x86.X86_OP_MEM:
+                m = prev.operands[1].mem
+                if m.base in (capstone.x86.X86_REG_RIP, capstone.x86.X86_REG_EIP):
+                    return prev.address + prev.size + m.disp
+                if m.base == 0 and m.index == 0:
+                    return m.disp
+                return None
+            if prev.mnemonic == "mov" and len(prev.operands) > 1 and \
+                    prev.operands[1].type == capstone.x86.X86_OP_IMM:
+                return prev.operands[1].imm
+            return None
+        return None
+
+    def _case_bound(self, block_insns, jmp_ins, index_id) -> int | None:
+        """Same-block backward scan for `cmp index_reg, imm` bounding the
+        switch. Returns the entry count cap, or None when unknown."""
+        for prev in reversed(block_insns):
+            if prev.address >= jmp_ins.address or not prev.operands:
+                continue
+            dst = prev.operands[0]
+            if dst.type != capstone.x86.X86_OP_REG or dst.reg != index_id:
+                continue
+            if prev.mnemonic == "cmp" and len(prev.operands) > 1 and \
+                    prev.operands[1].type == capstone.x86.X86_OP_IMM:
+                return prev.operands[1].imm + 1
+            return None  # redefined some other way; bound unknown
+        return None
+
+    def _try_jump_table(self, ins, block_va: int, block_insns) -> list[int]:
+        """Resolve switch tables by reading the table from the image.
+        Handles `jmp [idx*scale + disp]` (absolute base) and
+        `jmp [base + idx*scale]` where the base register's same-block
+        definition is a lea/mov constant (Go/MSVC register-relative form).
+        Only entries pointing into executable regions are accepted; the
+        count is bounded."""
         if ins.mnemonic != "jmp" or not ins.operands:
             return []
         op = ins.operands[0]
@@ -120,10 +164,19 @@ class CFGBuilder:
         mem = op.mem
         if mem.index == 0 or mem.scale not in (4, 8):
             return []
-        table_va = mem.disp
+        resolution = "absolute-table"
+        if mem.base:
+            table_va = self._resolve_base_register(block_insns, ins, mem.base)
+            if table_va is None:
+                return []
+            resolution = "register-base"
+        else:
+            table_va = mem.disp
+        bound = self._case_bound(block_insns, ins, mem.index)
+        limit = min(256, bound) if bound else 256
         targets: list[int] = []
         fmt, width = ("<Q", 8) if mem.scale == 8 else ("<I", 4)
-        for i in range(256):  # bounded scan
+        for i in range(limit):  # bounded scan
             raw = self.image.read(table_va + i * width, width)
             if not raw or len(raw) < width:
                 break
@@ -138,8 +191,13 @@ class CFGBuilder:
                 "instruction": f"0x{ins.address:x}",
                 "table_va": f"0x{table_va:x}",
                 "entry_count": len(targets),
-                "note": "Resolved by reading the table from the image; the "
-                        "actual case taken depends on runtime input.",
+                "resolution": resolution,
+                "note": ("Resolved by reading the table from the image"
+                         + (" (table base from a same-block lea/mov "
+                            "definition of the base register)"
+                            if resolution == "register-base" else "")
+                         + "; the actual case taken depends on runtime "
+                         "input."),
             })
             self.limitations.append(
                 f"Jump table at 0x{ins.address:x}: resolved {len(targets)} "
@@ -210,7 +268,7 @@ class CFGBuilder:
                         self._add_edge(va, tgt, "jump")
                         worklist.append((tgt, va))
                     else:
-                        cases = self._try_jump_table(ins, va)
+                        cases = self._try_jump_table(ins, va, block_insns)
                         if cases:
                             for t in cases:
                                 self._add_edge(va, t, "jump")

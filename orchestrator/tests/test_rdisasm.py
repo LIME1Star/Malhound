@@ -106,3 +106,75 @@ def test_non_pe_refused(tmp_path):
     out = recursive_disassemble(b"garbage bytes, not a PE")
     assert out["functions"] == []
     assert out["limitations"]
+
+
+# -- register-relative (Go/MSVC) jump tables ------------------------------
+
+import struct as _struct
+
+from malhound.rdisasm import CFGBuilder, _Image
+
+
+def _fake_image64(parts):
+    """parts: [(name, va, bytes, perms)] -> _Image with base 0x140000000."""
+    data = b"".join(p[2] for p in parts)
+    st = {"optional_header": {"image_base": "0x140000000"}, "sections": []}
+    off = 0
+    for name, va, blob, perms in parts:
+        st["sections"].append({
+            "name": name, "virtual_address": hex(va - 0x140000000),
+            "virtual_size": hex(len(blob)), "raw_offset": hex(off),
+            "raw_size": hex(len(blob)), "permissions": perms})
+        off += len(blob)
+    return _Image(data, st)
+
+
+def _regbase_code(target1=0x140001010, target2=0x140001020, bound=None):
+    b = bytearray(0x80)
+    i = 0
+    if bound is not None:
+        b[i:i+4] = b"\x48\x83\xF9" + bytes([bound])  # cmp rcx, bound
+        i += 4
+    # lea rdx, [rip+disp] -> table at section offset 0x50
+    lea_va = 0x140001000 + i
+    disp = 0x140001050 - (lea_va + 7)
+    b[i:i+7] = b"\x48\x8D\x15" + _struct.pack("<i", disp)
+    i += 7
+    b[i:i+3] = b"\xFF\x24\xCA"  # jmp qword [rdx + rcx*8]
+    b[0x10] = 0xC3              # case 0: ret
+    b[0x20] = 0xC3              # case 1: ret
+    _struct.pack_into("<QQ", b, 0x50, target1, target2)
+    return bytes(b)
+
+
+def test_register_relative_jump_table_resolved():
+    img = _fake_image64([(".text", 0x140001000, _regbase_code(), "r-x")])
+    b = CFGBuilder(img, True)
+    b.descend([(0x140001000, "entry", False)])
+    assert len(b.jump_tables) == 1
+    jt = b.jump_tables[0]
+    assert jt["table_va"] == "0x140001050"
+    assert jt["entry_count"] == 2
+    assert jt["resolution"] == "register-base"
+    targets = {e["to"] for e in b.edges if e["type"] == "jump"}
+    assert {"0x140001010", "0x140001020"} <= targets
+
+
+def test_register_base_unknown_def_not_guessed():
+    b_ = bytearray(0x80)
+    b_[0:3] = b"\x48\x8B\x10"        # mov rdx, [rax]  (unknown def)
+    b_[3:6] = b"\xFF\x24\xCA"        # jmp qword [rdx + rcx*8]
+    img = _fake_image64([(".text", 0x140001000, bytes(b_), "r-x")])
+    b = CFGBuilder(img, True)
+    b.descend([(0x140001000, "entry", False)])
+    assert b.jump_tables == []
+    assert any(e["type"] == "indirect" for e in b.edges)
+
+
+def test_case_bound_limits_entries():
+    # table has 2 valid entries but cmp bounds the switch to 1 entry
+    code = _regbase_code(bound=0)  # cmp rcx, 0 -> only entry 0 reachable
+    img = _fake_image64([(".text", 0x140001000, code, "r-x")])
+    b = CFGBuilder(img, True)
+    b.descend([(0x140001000, "entry", False)])
+    assert b.jump_tables[0]["entry_count"] == 1
