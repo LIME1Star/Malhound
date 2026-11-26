@@ -399,3 +399,60 @@ def test_failed_fetch_recorded_other_artifacts_still_processed(store, tmp_path):
     row = store.db.execute(
         "SELECT status FROM analysis_runs WHERE id=?", (rid,)).fetchone()
     assert row["status"] == "stopped"
+
+
+def test_stop_run_extracts_runtime_iocs(store, tmp_path):
+    url = "http://193.168.9.9:8080/gate.php"
+    collector = FakeCollector(events=[
+        {"category": "network", "operation": "connect",
+         "ts": 1.0, "args": {"dest": url}}])
+    provider = FetchProvider(GOOD_VM, guest_files={})
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    runner = DynamicRunner(
+        store, provider, collector_factory=lambda p, g: collector)
+    res = runner.request_run(sid, VMProfile(name="win10-analysis",
+                                            guest_user="u"))
+    runner.stop_run(res["run_id"])
+    fnd = [f for f in store.findings_for(sid, "dynamic")
+           if f["kind"] == "runtime_iocs"]
+    assert len(fnd) == 1
+    assert fnd[0]["data"]["source_run"] == res["run_id"]
+    assert url in fnd[0]["data"]["iocs"]["urls"]
+    assert "193.168.9.9" in fnd[0]["data"]["iocs"]["ipv4"]
+    assert fnd[0]["data"]["iocs"]["emails"] == []  # empty, reported
+
+
+def test_stop_run_rule_matches_fetched_dump(store, tmp_path):
+    provider = FetchProvider(GOOD_VM, guest_files=dict(GUEST_FS))
+    runner, sid, rid = _running_run(store, tmp_path, provider)
+    runner.stop_run(rid)
+    fnd = [f for f in store.findings_for(sid, "dynamic")
+           if f["kind"] == "dump_yara_matches"]
+    assert len(fnd) == 2  # one per fetched dump
+    for f in fnd:
+        assert "rules_loaded" in f["data"]
+        assert f["data"]["source_run"] == rid
+        assert "not confirmed behavior" in f["data"]["note"]
+
+
+def test_stop_run_runtime_iocs_recorded_even_without_profile(store, tmp_path):
+    # Prior-session run: artifacts cannot be fetched, but the run's own
+    # events are still mined for IOCs.
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    rid = store.db.execute(
+        "INSERT INTO analysis_runs (sample_id, vm_profile, status)"
+        " VALUES (?, 'win10-analysis', 'running')", (sid,)).lastrowid
+    store.db.commit()
+    store.add_runtime_event(rid, {
+        "ts": 1.0, "category": "network", "operation": "dns",
+        "args": '{"query": "http://badsrv.example/"}', "source": "frida"})
+    runner = DynamicRunner(store, FetchProvider(GOOD_VM))
+    runner.stop_run(rid)
+    fnd = [f for f in store.findings_for(sid, "dynamic")
+           if f["kind"] == "runtime_iocs"]
+    assert len(fnd) == 1
+    assert "http://badsrv.example/" in fnd[0]["data"]["iocs"]["urls"]

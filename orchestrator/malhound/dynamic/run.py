@@ -28,6 +28,24 @@ from .events import normalize
 from .vm import (IsolationReport, VMProfile, VMVerificationError,
                  VirtualBoxProvider, verify_or_refuse)
 
+
+def _load_yara_rules() -> tuple[list, int]:
+    """Default YARA rules for matching fetched dumps. Returns (rules,
+    files_seen); zero rules is a real state (no rule files installed),
+    reported as such, never hidden."""
+    from ..rules import default_rule_dirs, parse_yara_rules
+    from pathlib import Path
+    repo = Path(__file__).resolve().parents[2]
+    yara_paths, _capa = default_rule_dirs(repo)
+    rules = []
+    for p in yara_paths:
+        try:
+            rules.extend(parse_yara_rules(p.read_text()))
+        except Exception:
+            continue  # an unparseable rule file narrows coverage;
+                      # rules_loaded shows what was usable
+    return rules, len(yara_paths)
+
 # Guest-side manifest the collector writes when it has produced
 # artifacts (memory dumps etc.): one guest path per line. stop_run pulls
 # every listed file before poweroff. Absence of the manifest means the
@@ -144,6 +162,7 @@ class DynamicRunner:
             else:
                 self._fetch_guest_artifacts(
                     run_id, row["sample_id"], profile)
+            self._extract_run_iocs(run_id, row["sample_id"])
             try:
                 self.provider.poweroff(row["vm_profile"])
             except Exception:
@@ -231,6 +250,58 @@ class DynamicRunner:
                 | {"ioc_counts": {k: len(v)
                                   for k, v in out["iocs"].items()},
                    "source_run": run_id, "guest_path": guest_path})
+            try:
+                self._match_dump_rules(run_id, sample_id, host_file,
+                                       guest_path)
+            except Exception as exc:
+                self.store.add_runtime_event(run_id, {
+                    "ts": time.time(), "category": "artifact",
+                    "operation": "dump_rule_match", "args": args,
+                    "result": f"rule matching failed: {exc}",
+                    "source": "orchestrator", "status": "error"})
+
+    def _match_dump_rules(self, run_id: int, sample_id: int,
+                          host_file, guest_path: str) -> None:
+        """YARA-match one fetched dump with the default rules and record
+        the outcome as a finding. Zero loaded rules is reported, not
+        hidden. A match is a signature hit on dump bytes, not proof of
+        behavior - the finding says so."""
+        from ..rules import yara_match
+        rules, files_seen = _load_yara_rules()
+        matches = yara_match(host_file.read_bytes(), rules)
+        self.store.add_finding(
+            sample_id, "dynamic", "dump_yara_matches",
+            {"matches": [{"rule": h["rule"], "tags": h["tags"]}
+                         for h in matches],
+             "rules_loaded": len(rules), "rule_files_seen": files_seen,
+             "source_run": run_id, "guest_path": guest_path,
+             "note": "signature matches over fetched dump bytes; a hit "
+                     "marks resemblance to a rule, not confirmed "
+                     "behavior"})
+
+    def _extract_run_iocs(self, run_id: int, sample_id: int) -> None:
+        """Extract IOCs from the run's recorded event fields into a
+        finding linked to the run. Every category reported, empty ones
+        included."""
+        from ..iocs import extract_iocs
+        from ..memanalysis import _IOC_CATEGORIES
+        rows = self.store.db.execute(
+            "SELECT args, result FROM runtime_events WHERE run_id=?",
+            (run_id,)).fetchall()
+        texts = []
+        for r in rows:
+            if r["args"]:
+                texts.append(r["args"])
+            if r["result"]:
+                texts.append(r["result"])
+        raw = extract_iocs(texts)
+        self.store.add_finding(
+            sample_id, "dynamic", "runtime_iocs",
+            {"iocs": {cat: raw.get(cat, []) for cat in _IOC_CATEGORIES},
+             "source_run": run_id,
+             "note": "extracted from runtime event fields (arguments and "
+                     "results); an indicator observed in an event is "
+                     "still not proof of intent"})
 
     def timeline(self, run_id: int, *, category: str | None = None,
                  process: str | None = None, keyword: str | None = None,
