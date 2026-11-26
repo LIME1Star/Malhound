@@ -8,14 +8,47 @@
 # the frozen binary itself has not been smoke-tested on this host (the
 # smoke test runs in CI on Windows - .github/workflows/windows-build.yml).
 
+import os
 import sys
+
+import glob as _glob
+import importlib.util as _ilu
 
 block_cipher = None
 
+
+def _native_libs(pkg):
+    """Shared libraries shipped inside an installed package (loaded via
+    ctypes at runtime, so static analysis never sees them).
+    collect_dynamic_libs misses versioned names like libunicorn.so.2,
+    so glob the package tree directly."""
+    spec = _ilu.find_spec(pkg)
+    if spec is None or not spec.origin:
+        return []
+    root = os.path.dirname(spec.origin)
+    out = []
+    for pat in ("*.so*", "*.dll", "*.dylib"):
+        for f in _glob.glob(os.path.join(root, "**", pat),
+                            recursive=True):
+            rel = os.path.relpath(os.path.dirname(f), root)
+            out.append((f, os.path.join(pkg, rel)))
+    return out
+
+# Anchor every path to this spec's directory: PyInstaller resolves
+# pathex against the invocation cwd, which differs between local runs
+# and CI (frozen binary reported "No module named 'malhound'").
+SPEC_DIR = os.path.abspath(SPECPATH)  # SPECPATH is the spec file's directory
+
 a = Analysis(
-    ["../orchestrator/malhound/cli.py"],
-    pathex=["../orchestrator"],
-    binaries=[],
+    # Entry is the wrapper, not cli.py itself: freezing cli.py as the
+    # top-level script breaks its relative imports in the frozen binary.
+    [os.path.join(SPEC_DIR, "orchestrator_entry.py")],
+    pathex=[os.path.normpath(os.path.join(SPEC_DIR, "..", "orchestrator"))],
+    # unicorn and capstone load their native libraries dynamically at
+    # runtime, which static analysis cannot see; collect them
+    # explicitly or the frozen binary dies with "Failed to load the
+    # Unicorn dynamic library".
+    binaries=_native_libs("unicorn") + _native_libs("capstone"),
     datas=[],
     hiddenimports=[
         "yaml",
