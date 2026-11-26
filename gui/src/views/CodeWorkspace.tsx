@@ -229,12 +229,30 @@ export function CodeWorkspace({
   const [fnSel, setFnSel] = useState<string>("");
   const [blkSel, setBlkSel] = useState<string>("");
   const [insSel, setInsSel] = useState<Ins | null>(null);
+  const [notes, setNotes] = useState<any[]>([]);
+  const [noteKind, setNoteKind] = useState("comment");
+  const [noteText, setNoteText] = useState("");
   const [view, setView] = useState({ x: 20, y: 20, k: 1 });
   const [leftW, setLeftW] = useState(264);
   const [rightW, setRightW] = useState(560);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!sample) return;
+    setNotes([]);
+    api.listAddressNotes(sample.id).then(setNotes).catch(() => {});
+  }, [sample?.id]);
+
+  const saveNote = () => {
+    if (!sample || !insSel) return;
+    api
+      .setAddressNote(sample.id, insSel.va, noteKind, noteText.trim())
+      .then(() => api.listAddressNotes(sample.id).then(setNotes))
+      .then(() => setNoteText(""))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     if (!sample) return;
@@ -541,6 +559,23 @@ export function CodeWorkspace({
                   <span className="lop">
                     <Ops text={i.operands} targets={targets} />
                   </span>
+                  {notes.some(
+                    (n) =>
+                      n.address.toLowerCase() === i.va.toLowerCase() &&
+                      n.kind === "bookmark"
+                  ) && <span className="lbookmark">★</span>}
+                  {notes
+                    .filter(
+                      (n) =>
+                        n.address.toLowerCase() === i.va.toLowerCase() &&
+                        (n.kind === "comment" || n.kind === "label")
+                    )
+                    .map((n) => (
+                      <span key={n.kind} className={"lcomment " + n.kind}>
+                        {"  ; "}
+                        {n.kind === "label" ? n.body + ":" : n.body}
+                      </span>
+                    ))}
                 </div>
               );
             })}
@@ -555,6 +590,47 @@ export function CodeWorkspace({
                 {insSel.mnemonic} {insSel.operands}
               </span>
               <span className="note">{locName(blkSel)}</span>
+              <span className="insd-annotate">
+                <select
+                  value={noteKind}
+                  onChange={(e) => setNoteKind(e.target.value)}
+                >
+                  <option value="comment">comment</option>
+                  <option value="label">label</option>
+                  <option value="bookmark">bookmark</option>
+                </select>
+                <input
+                  placeholder="analyst note at this address…"
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && saveNote()}
+                />
+                <button className="tb-btn" onClick={saveNote}>
+                  Save
+                </button>
+                <button
+                  className="tb-btn"
+                  title="Remove this kind of note at this address"
+                  onClick={() => {
+                    if (!sample || !insSel) return;
+                    api
+                      .setAddressNote(sample.id, insSel.va, noteKind, "")
+                      .then(() => api.listAddressNotes(sample.id).then(setNotes))
+                      .catch(() => {});
+                  }}
+                >
+                  Clear
+                </button>
+              </span>
+              {notes
+                .filter(
+                  (n) => n.address.toLowerCase() === insSel.va.toLowerCase()
+                )
+                .map((n) => (
+                  <span key={n.kind} className={"note note-" + n.kind}>
+                    {n.kind}: {n.body}
+                  </span>
+                ))}
             </div>
           )}
         </div>

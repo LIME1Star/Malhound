@@ -469,6 +469,13 @@ td .mono, td.mono { color: var(--info); }
 .rtws .note { color: var(--text-dim); font-size: 12.5px; margin-top: 10px; }
 .rtws .steps { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .rtws .step { display: flex; gap: 10px; align-items: flex-start; }
+.lcomment { color: #7ba05b; font-style: italic; white-space: pre; }
+.lcomment.label { color: #6aa3d8; font-style: normal; font-weight: 600; }
+.lbookmark { color: #d8b56a; margin-left: 6px; }
+.insd-annotate { display: flex; gap: 6px; align-items: center;
+  margin-left: 14px; flex: 1; }
+.insd-annotate input { flex: 1; min-width: 120px; font-size: 11.5px; }
+.insd-annotate select { font-size: 11.5px; }
 .jobcancel { background: none; border: 1px solid var(--line-strong);
   color: var(--text-dim); font-size: 10.5px; padding: 1px 7px;
   border-radius: 3px; cursor: pointer; margin-right: 6px; }
