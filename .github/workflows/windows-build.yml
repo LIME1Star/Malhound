@@ -12,6 +12,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write  # tauri-action creates the draft release and uploads the installer
     steps:
       - uses: actions/checkout@v4
 
