@@ -9,6 +9,14 @@ interface BridgeResult {
 }
 
 export async function call<T>(action: string, payload: object): Promise<T> {
+  // Fixture mode (static preview outside Tauri): a page may inject
+  // window.__MALHOUND_FIXTURE__ with canned orchestrator responses.
+  const fx = (window as any).__MALHOUND_FIXTURE__;
+  if (fx) {
+    const v = typeof fx[action] === "function" ? fx[action](payload) : fx[action];
+    if (v === undefined) throw new Error(`fixture missing action ${action}`);
+    return v as T;
+  }
   const res = await invoke<BridgeResult>("orchestrator_call", {
     action,
     payload: JSON.stringify(payload),

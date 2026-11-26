@@ -4,6 +4,7 @@ import { Finding, Sample } from "./lib/types";
 import { SamplePicker } from "./views/SamplePicker";
 import { BinaryExplorer } from "./views/BinaryExplorer";
 import { ControlFlow } from "./views/ControlFlow";
+import { CodeWorkspace } from "./views/CodeWorkspace";
 import { StringsView } from "./views/StringsView";
 import { CapabilitiesView } from "./views/CapabilitiesView";
 
@@ -23,8 +24,16 @@ const WORKSPACES = [
 type Workspace = (typeof WORKSPACES)[number];
 
 export default function App() {
-  const [ws, setWs] = useState<Workspace>("Investigation Home");
-  const [sample, setSample] = useState<Sample | null>(null);
+  // Fixture mode (static previews/tests) may seed the initial view.
+  const fx = (typeof window !== "undefined"
+    ? (window as any).__MALHOUND_FIXTURE__
+    : null) ?? {};
+  const [ws, setWs] = useState<Workspace>(
+    fx.initialWorkspace ?? "Investigation Home"
+  );
+  const [sample, setSample] = useState<Sample | null>(
+    fx.initialSample ?? null
+  );
   const [findings, setFindings] = useState<Finding[]>([]);
   const [error, setError] = useState<string>("");
 
@@ -68,7 +77,7 @@ export default function App() {
         {ws === "Binary Explorer" && (
           <BinaryExplorer findings={byStage("structure")} />
         )}
-        {ws === "Disassembly" && <Disassembly findings={byStage("disasm")} />}
+        {ws === "Disassembly" && <CodeWorkspace sample={sample} />}
         {ws === "Control Flow" && (
           <ControlFlow sample={sample} findings={byStage("disasm")} />
         )}

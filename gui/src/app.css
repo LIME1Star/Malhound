@@ -78,3 +78,38 @@ input, select {
 h3 { font-size: .85rem; color: var(--bright); margin: .2rem 0 .5rem; }
 pre { white-space: pre-wrap; }
 .srow .mono { margin-right: .4rem; }
+
+/* ---- Disassembly workspace (IDA-style tri-pane) ---- */
+.codews { display: flex; gap: 8px; height: calc(100vh - 120px); min-height: 480px; }
+.pane-title { font-size: 12px; color: #8b9bc0; padding: 6px 8px; border-bottom: 1px solid #223050; letter-spacing: .04em; }
+.code-left { width: 250px; min-width: 250px; background: #0f1930; border: 1px solid #223050; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+.fnfilter { margin: 6px; background: #0b1220; border: 1px solid #223050; color: #c9d4e8; border-radius: 5px; padding: 5px 8px; font-size: 12px; }
+.fnlist { flex: 1; overflow-y: auto; }
+.fnrow { display: flex; gap: 6px; align-items: baseline; padding: 3px 8px; font-size: 12px; cursor: pointer; color: #c9d4e8; }
+.fnrow:hover { background: #162240; }
+.fnrow.sel { background: #1c2c52; border-left: 2px solid #2f81f7; }
+.fnkind { color: #6c7fa8; font-size: 11px; }
+.cand { color: #d29922; font-size: 10px; border: 1px solid #d2992255; border-radius: 3px; padding: 0 3px; }
+.covbox { padding: 8px; font-size: 11px; color: #8b9bc0; border-top: 1px solid #223050; }
+.code-mid { width: 520px; min-width: 380px; background: #0f1930; border: 1px solid #223050; border-radius: 8px; overflow-y: auto; }
+.blk { border-bottom: 1px solid #1a2742; padding-bottom: 2px; cursor: pointer; }
+.blk.sel { background: #14203c; }
+.blkhead { color: #d29922; font-size: 11px; padding: 5px 8px 2px; }
+.insrow { display: flex; gap: 10px; padding: 0 8px; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.insva { color: #6c7fa8; min-width: 72px; }
+.insbytes { color: #54688f; min-width: 150px; font-size: 11px; }
+.insmn { color: #7ee0c2; min-width: 76px; }
+.insop { color: #c9d4e8; }
+.code-right { flex: 1; background: #0b1220; border: 1px solid #223050; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+.graphhint { float: right; color: #54688f; font-size: 11px; }
+.cfg { flex: 1; cursor: grab; background: radial-gradient(circle at 30% 20%, #0d1730 0%, #0b1220 60%); }
+.gnode .grect { fill: #141f38; stroke: #3b4a6b; stroke-width: 1; }
+.gnode.entry .grect { fill: #17335e; stroke: #2f81f7; }
+.gnode.cond .grect { fill: #2e2410; stroke: #d29922; }
+.gnode.ret .grect { fill: #34181c; stroke: #f47067; }
+.gnode.sel .grect { stroke: #ffffff; stroke-width: 1.6; }
+.gnode { cursor: pointer; }
+.ghead { fill: #8b9bc0; font-size: 10px; }
+.gnode.entry .ghead { fill: #9cc1ff; }
+.gins { fill: #c9d4e8; font-size: 10px; }
+.gmore { fill: #54688f; font-size: 9px; }
