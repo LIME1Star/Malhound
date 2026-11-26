@@ -1,8 +1,10 @@
 """ctypes binding to libmalhoundcore (the C17 PE-parsing core).
 
 The core is the only component that parses raw PE bytes. This module loads
-the shared library and returns parsed JSON as Python dicts. Loading rules:
-MH_CORE_LIB env var, then the repo's core-c/build directory.
+the shared library and returns parsed JSON as Python dicts. Loading rules,
+in order: MH_CORE_LIB env var, the packaged layout next to a frozen
+executable (core/<name> then <name> beside the exe), then the repo's
+core-c/build directory.
 """
 from __future__ import annotations
 
@@ -22,6 +24,15 @@ def _lib_candidates() -> list[Path]:
     env = os.environ.get("MH_CORE_LIB")
     if env:
         out.append(Path(env))
+    # Packaged layout (PyInstaller-frozen sidecar): the dll ships in a
+    # core/ directory next to the executable, or beside it.
+    import sys
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        for name in names:
+            out.append(exe_dir / "core" / name)
+        for name in names:
+            out.append(exe_dir / name)
     for cfg in ("build", "build/Debug", "build/Release"):
         for name in names:
             out.append(repo / "core-c" / cfg / name)

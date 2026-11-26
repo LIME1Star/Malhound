@@ -39,8 +39,24 @@ struct BridgeResult {
     stderr: String,
 }
 
+/// Resolve the orchestrator: prefer the bundled sidecar next to the app
+/// executable (packaged install), fall back to PATH (development).
+fn orchestrator_command() -> Command {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in ["malhound-orchestrator.exe", "malhound-orchestrator"] {
+                let cand = dir.join(name);
+                if cand.exists() {
+                    return Command::new(cand);
+                }
+            }
+        }
+    }
+    Command::new("malhound-orchestrator")
+}
+
 fn spawn_sidecar() -> Result<Sidecar, String> {
-    let mut child = Command::new("malhound-orchestrator")
+    let mut child = orchestrator_command()
         .arg("serve")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -147,7 +163,7 @@ fn orchestrator_call(
             }
         }
     }
-    let output = Command::new("malhound-orchestrator")
+    let output = orchestrator_command()
         .arg("call")
         .arg(&action)
         .arg(&payload)

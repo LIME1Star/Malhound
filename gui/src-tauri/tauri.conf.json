@@ -21,5 +21,13 @@
     ],
     "security": { "csp": null }
   },
-  "bundle": { "active": true, "targets": ["nsis"], "icon": [] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [],
+    "externalBin": ["binaries/malhound-orchestrator"],
+    "resources": {
+      "binaries/core/": "core/"
+    }
+  }
 }
