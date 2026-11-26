@@ -6,6 +6,7 @@ and declined stages are findings, and nothing is claimed from absence.
 from __future__ import annotations
 
 import json
+import re
 
 from ..db import Store
 from ..elf import parse_elf
@@ -34,10 +35,14 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
                       {"artifact": art.name, "count": len(strings),
                        "by_classification": classified,
                        "note": STRINGS_NOTE})
-    raw = extract_iocs([s.value for s in strings])
+    filtered: list = []
+    raw = extract_iocs([s.value for s in strings], filtered)
     store.add_finding(sid, "iocs", "static_iocs", {
         "iocs": {c: raw.get(c, []) for c in _IOC_CATEGORIES},
-        "note": IOC_NOTE})
+        "filtered": filtered,
+        "note": IOC_NOTE + "; loopback and wildcard/broadcast values are "
+                           "listed under 'filtered', not dropped silently"})
+    _notable_strings(store, sid, strings)
     ctx.check_canceled()
     ctx.progress(0.85, "encoded-string recovery")
     hits = xor_single_byte(data)
@@ -160,3 +165,36 @@ def _deb_package(store: Store, sid: int, data: bytes) -> None:
         "note": "Package contents are listed from static extraction. "
                 "Script indicators are pattern matches, not proof of "
                 "intent; scripts and binaries were never run."})
+
+
+_NOTABLE = [
+    ("discovery_protocol", re.compile(r"M-SEARCH|ssdp:discover|urn:.*:service")),
+    ("power_command", re.compile(r"/(reboot|shutdown|poweroff|halt)$")),
+    ("http_template", re.compile(r"^(GET|POST|HEAD) /|HTTP/1\.[01]")),
+    ("user_agent", re.compile(r"(?i)user-agent:|^Mozilla/")),
+    ("unix_system_path", re.compile(
+        r"^/(proc|etc|usr/bin|usr/sbin|bin|sbin|tmp|dev|var|sys)(/|$)")),
+    ("shell_or_tool", re.compile(
+        r"(?i)\b(busybox|wget|curl|tftp|chmod|iptables|crontab|netcat)\b|/bin/sh")),
+    ("windows_reference", re.compile(r"(?i)\bWindows (XP|NT|7|10|Vista)\b")),
+    ("format_string_path", re.compile(r"/[a-z]+/%[sd]")),
+]
+
+
+def _notable_strings(store, sid, strings) -> None:
+    """Surface strings that look unusual for a Linux binary. These are
+    pattern observations about string content, not evidence of use."""
+    rows = []
+    for s in strings:
+        for cat, rx in _NOTABLE:
+            if rx.search(s.value):
+                rows.append({"category": cat, "value": s.value[:200],
+                             "offset": s.offset})
+                break
+    by_cat: dict[str, int] = {}
+    for r in rows:
+        by_cat[r["category"]] = by_cat.get(r["category"], 0) + 1
+    store.add_finding(sid, "strings", "notable_strings", {
+        "count": len(rows), "by_category": by_cat, "strings": rows[:300],
+        "note": "Pattern matches on string content. They show what the "
+                "binary contains, not that it uses it."})

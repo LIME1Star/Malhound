@@ -88,7 +88,8 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
     # category is reported, empty ones included; a string that looks
     # like an indicator is not evidence it was used at runtime.
     from ..memanalysis import _IOC_CATEGORIES
-    raw_iocs = extract_iocs([s.value for s in strings])
+    filtered: list = []
+    raw_iocs = extract_iocs([s.value for s in strings], filtered)
     # Import module names (kernel32.dll etc.) sit in the string table of
     # nearly every PE; reporting them as filename indicators is noise.
     # They are still visible as imports and in the string table itself.
@@ -101,6 +102,7 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
     store.add_finding(sample_id, "iocs", "static_iocs",
                       {"iocs": {cat: raw_iocs.get(cat, [])
                                 for cat in _IOC_CATEGORIES},
+                       "filtered": filtered,
                        "note": "extracted from static strings; a string "
                                "that looks like an indicator is not "
                                "evidence it was used at runtime; import "

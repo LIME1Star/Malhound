@@ -48,7 +48,7 @@ _DOMAIN_DENY = {
 }
 
 
-def _valid_ipv4(m: re.Match) -> str | None:
+def _valid_ipv4(m: re.Match, filtered: list | None = None) -> str | None:
     octets = [int(g) for g in m.groups()]
     if any(o > 255 for o in octets):
         return None
@@ -57,12 +57,26 @@ def _valid_ipv4(m: re.Match) -> str | None:
     # ambiguous; keep them but the caller sees the raw value. Drop the two
     # wildcard/broadcast sentinels - they carry no targeting information.
     if value in {"0.0.0.0", "255.255.255.255"}:
+        if filtered is not None:
+            filtered.append({"category": "ipv4", "value": value,
+                             "reason": "wildcard/broadcast sentinel"})
+        return None
+    if octets[0] == 127 and filtered is not None:
+        # Opt-in: static strings only. Runtime callers keep loopback,
+        # where a connection to it is an observed event, not noise.
+        filtered.append({"category": "ipv4", "value": value,
+                         "reason": "loopback address (static string)"})
         return None
     return value
 
 
-def extract_iocs(strings: list[str]) -> dict[str, list[str]]:
-    """Return {category: sorted unique values} found in the strings."""
+def extract_iocs(strings: list[str],
+                 filtered: list | None = None) -> dict[str, list[str]]:
+    """Return {category: sorted unique values} found in the strings.
+
+    Noise (loopback, wildcard/broadcast) is not an indicator. When a
+    `filtered` list is passed, every dropped value is appended with its
+    reason so nothing is silently discarded."""
     found: dict[str, set[str]] = defaultdict(set)
     for s in strings:
         for m in _RE_URL.finditer(s):
@@ -70,7 +84,7 @@ def extract_iocs(strings: list[str]) -> dict[str, list[str]]:
         for m in _RE_ONION.finditer(s):
             found["onions"].add(m.group(0))
         for m in _RE_IPV4.finditer(s):
-            v = _valid_ipv4(m)
+            v = _valid_ipv4(m, filtered)
             if v:
                 found["ipv4"].add(v)
         for m in _RE_BTC.finditer(s):

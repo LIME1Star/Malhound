@@ -17,7 +17,12 @@ _WIN_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 _REG = re.compile(r"^(HKLM|HKCU|HKCR|HKU|HKCC|\\Registry\\|SOFTWARE\\)", re.I)
 _CMD = re.compile(r"(cmd\.exe|powershell|/c\s|schtasks|rundll32|regsvr32|"
                   r"wscript|cscript|bitsadmin|certutil|wmic)", re.I)
-_DOMAIN = re.compile(r"^[a-z0-9]([a-z0-9\-]*\.)+[a-z]{2,}$", re.I)
+_DOMAIN = re.compile(r"^[a-z0-9]([a-z0-9\-]*\.)+([a-z]{2,})$", re.I)
+_UNIX_PATH = re.compile(
+    r"^/(proc|etc|usr|bin|sbin|tmp|dev|var|sys|root|home|lib|opt)(/|$)")
+_UNIX_CMD = re.compile(
+    r"(\bbusybox\b|\bwget\b|\bcurl\b|\btftp\b|\bchmod\b|"
+    r"\biptables\b|/bin/sh|\bnetcat\b|\bcrontab\b)", re.I)
 
 
 class ExtractedString(NamedTuple):
@@ -36,10 +41,18 @@ def classify(s: str) -> str:
         return "registry"
     if _WIN_PATH.search(s):
         return "path"
-    if _CMD.search(s):
+    if _CMD.search(s) or _UNIX_CMD.search(s):
         return "command"
-    if _DOMAIN.match(s) and len(s) <= 255:
-        return "domain"
+    if _UNIX_PATH.match(s):
+        return "path"
+    m = _DOMAIN.match(s)
+    if m and len(s) <= 255:
+        # Only a known TLD makes a domain candidate: "index.html" or
+        # "libc.so" look like host names to a bare pattern but are file
+        # names.
+        from .iocs import _RE_TLD
+        if _RE_TLD.match(m.group(2)):
+            return "domain"
     return "none"
 
 

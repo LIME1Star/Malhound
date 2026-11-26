@@ -144,6 +144,10 @@ def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
             "file_name": s["file_name"],
             "coverage": coverage,
             "file_type": s["detected_type"],
+            "scored_stages": applicable_n,
+            "present_stages": present_n,
+            "unsupported_stage_count": sum(
+                1 for c in coverage if c["state"] == "unsupported_for_type"),
             "coverage_ratio": round(present_n / applicable_n, 3)
                               if applicable_n else None,
             "dynamic_evidence": dynamic_state,
