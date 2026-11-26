@@ -12,7 +12,7 @@ export interface Sample {
   id: number;
   investigation_id: number;
   sha256: string;
-  filename: string;
+  file_name: string;
   size: number;
   analysis_status: string;
 }
