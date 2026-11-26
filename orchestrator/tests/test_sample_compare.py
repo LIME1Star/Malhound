@@ -97,3 +97,25 @@ def test_compare_samples_cli_by_investigation(two_samples, monkeypatch):
     assert ids == {sa, sb}
     res = dispatch("compare_samples", {"sample_ids": [sa]})
     assert res["available"] is False
+
+
+def test_string_and_ioc_matching_is_case_insensitive(two_samples):
+    store, sa, sb = two_samples
+    # same string, different case in each sample's table
+    import json as _json
+    pa = store.root / "artifacts" / f"sample-{sa}-strings.json"
+    pb = store.root / "artifacts" / f"sample-{sb}-strings.json"
+    pa.write_text(_json.dumps([{"value": "Global\\SharedMutex-A",
+                                "offset": 1, "encoding": "ascii"}]))
+    pb.write_text(_json.dumps([{"value": "global\\sharedmutex-a",
+                                "offset": 1, "encoding": "ascii"}]))
+    store.add_finding(sa, "iocs", "static_iocs",
+                      {"iocs": {"domains": ["BadSrv.EXAMPLE"]}})
+    store.add_finding(sb, "iocs", "static_iocs",
+                      {"iocs": {"domains": ["badsrv.example"]}})
+    out = compare_samples(store, [sa, sb])
+    strings = {e["value"] for e in out["shared_strings"]}
+    assert len(strings) == 1  # matched despite case; one display variant
+    domains = {e["value"] for e in out["shared_iocs"]["domains"]}
+    assert len(domains) == 1
+    assert domains.pop() in ("BadSrv.EXAMPLE", "badsrv.example")

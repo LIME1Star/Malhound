@@ -66,21 +66,28 @@ def compare_samples(store: Store, sample_ids: list[int]) -> dict[str, Any]:
         sid: (store.root / "artifacts" / f"sample-{sid}-strings.json").exists()
         for sid in sample_ids}
 
-    def shared_values(getset):
-        owners: dict[str, list[int]] = {}
+    def shared_values(getset, fold_case: bool = False):
+        # Case folding: KERNEL32.DLL and kernel32.dll are the same value
+        # to an analyst; matching folds case, display keeps the variant
+        # from the lowest-numbered sample that carries it.
+        owners: dict[str, dict] = {}
         for sid in sample_ids:
-            for v in getset(gathered[sid]):
-                owners.setdefault(v, []).append(sid)
+            for v in sorted(getset(gathered[sid])):
+                key = v.lower() if fold_case else v
+                entry = owners.setdefault(key, {"display": v, "sids": []})
+                entry["sids"].append(sid)
         return sorted(
-            ({"value": v, "samples": sids}
-             for v, sids in owners.items() if len(sids) >= 2),
-            key=lambda e: (e["value"]))
+            ({"value": e["display"], "samples": e["sids"]}
+             for e in owners.values() if len(e["sids"]) >= 2),
+            key=lambda e: (e["value"].lower(), e["value"]))
 
-    shared_strings = shared_values(lambda g: g["features"]["strings"])
+    shared_strings = shared_values(lambda g: g["features"]["strings"],
+                                   fold_case=True)
     shared_iocs: dict[str, list] = {}
     cats = sorted({c for g in gathered.values() for c in g["iocs"]})
     for cat in cats:
-        entries = shared_values(lambda g, c=cat: g["iocs"].get(c, set()))
+        entries = shared_values(lambda g, c=cat: g["iocs"].get(c, set()),
+                                fold_case=True)
         if entries:
             shared_iocs[cat] = entries
 
@@ -107,6 +114,9 @@ def compare_samples(store: Store, sample_ids: list[int]) -> dict[str, Any]:
             "was never analyzed contributes nothing, and that is "
             "visible in string_table_missing_for",
             f"strings shorter than {_MIN_STRING_LEN} chars are excluded",
+            "string and IOC matching is case-insensitive; the displayed "
+            "spelling is the variant from the lowest-numbered sample "
+            "carrying it",
         ],
     }
 
