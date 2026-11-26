@@ -1,10 +1,12 @@
-"""Dynamic run orchestration: gate -> restore snapshot -> instrument with
-Frida inside the verified VM -> normalize events -> record limitations.
+"""Dynamic run orchestration: gate -> (launch, deliver, instrument - NOT
+YET WIRED) -> normalize events -> record limitations.
 
-The Frida session attaches to the target inside the guest. MALHOUND never
-executes a sample on the host: this module's only execution path goes
-through verify_or_refuse first, and the run row records status 'refused'
-with the reason when the gate fails.
+Current state, honestly: the isolation gate (verify_or_refuse) is enforced
+and a refusal is recorded with its reason. When the gate passes, the run
+is recorded as 'gate_passed' - nothing is launched. The VM is not
+started, the sample is not delivered to a guest, and the Frida draft
+script below is never executed. No runtime events can exist yet.
+MALHOUND never executes a sample on the host.
 """
 from __future__ import annotations
 
@@ -16,9 +18,9 @@ from ..db import Store
 from .vm import (IsolationReport, VMProfile, VMVerificationError,
                  VirtualBoxProvider, verify_or_refuse)
 
-# Frida script skeleton: hooks the API categories the PRD lists. Deployed
-# inside the guest agent; collection failures are reported per-hook so the
-# timeline can show collection limitations instead of implying visibility.
+# Frida script DRAFT: hooks the API categories the PRD lists. This script
+# is not deployed or executed anywhere yet - no guest agent exists to
+# receive it. It is kept as the planned collection set.
 FRIDA_AGENT_SCRIPT = r"""
 'use strict';
 const hooks = [
@@ -76,16 +78,20 @@ class DynamicRunner:
             self.store.db.commit()
             return {"run_id": run_id, "status": "refused", "reason": str(exc)}
 
+        # The gate passed. Execution is intentionally not wired yet: no
+        # VM launch, no sample delivery, no instrumentation. Record that
+        # honestly instead of claiming a run is in progress.
         self.store.db.execute(
-            "UPDATE analysis_runs SET status='running', started_at=?,"
+            "UPDATE analysis_runs SET status='gate_passed',"
             " isolation_report=? WHERE id=?",
-            (time.time(), report.to_json(), run_id))
+            (report.to_json(), run_id))
         self.store.db.commit()
-        return {"run_id": run_id, "status": "running",
+        return {"run_id": run_id, "status": "gate_passed",
                 "isolation": json.loads(report.to_json()),
-                "note": "Frida instrumentation attaches inside the verified "
-                        "guest; event collection limitations are recorded on "
-                        "the run as they are reported by the agent."}
+                "note": "Isolation verified. Execution is not implemented "
+                        "yet: the VM was not started, the sample was not "
+                        "delivered, and no Frida agent ran. No runtime "
+                        "events exist for this run."}
 
     def stop_run(self, run_id: int) -> None:
         self.store.db.execute(

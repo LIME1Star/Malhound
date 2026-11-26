@@ -111,7 +111,9 @@ def test_run_acceptance_records_isolation(store, tmp_path):
     sid = import_sample(store, inv, pe)
     runner = DynamicRunner(store, FakeProvider(GOOD_VM))
     res = runner.request_run(sid, VMProfile(name="win10-analysis"))
-    assert res["status"] == "running"
+    # Gate passed, but execution is not wired: nothing was launched, so the
+    # run must not claim to be running.
+    assert res["status"] == "gate_passed"
     assert res["isolation"]["verified"] is True
     runner.stop_run(res["run_id"])
     row = store.db.execute("SELECT status FROM analysis_runs").fetchone()
