@@ -153,6 +153,40 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                              for h in yhits],
                     "capabilities": [{"capability": c["capability"],
                                       "attck": c["attck"]} for c in chits]}
+        if action == "list_samples":
+            return store.list_samples(payload["investigation_id"])
+        if action == "get_findings":
+            return store.findings_for(payload["sample_id"],
+                                      payload.get("stage"))
+        if action == "run_string_decoding":
+            sid = payload["sample_id"]
+            data = sample_bytes(store, sid)
+            xor_hits = xor_single_byte(data)
+            store.add_finding(sid, "strings", "xor_decode",
+                              {"recovered": xor_hits,
+                               "count": len(xor_hits)})
+            art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
+            stack: list[dict[str, Any]] = []
+            stack_note = None
+            if art.exists():
+                from .strdec import stack_strings
+                stack = stack_strings(json.loads(art.read_text()))
+                store.add_finding(sid, "strings", "stack_strings",
+                                  {"recovered": stack, "count": len(stack)})
+            else:
+                stack_note = ("stack-string recovery skipped: run "
+                              "run_disassembly first to produce the "
+                              "instruction listing artifact")
+            return {"xor_recovered": len(xor_hits),
+                    "stack_recovered": len(stack),
+                    "stack_note": stack_note}
+        if action == "get_cfg":
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            return {"available": True, **json.loads(art.read_text())}
         if action == "correlate":
             return {"created_hypotheses": correlate_sample(
                 store, payload["sample_id"])}
