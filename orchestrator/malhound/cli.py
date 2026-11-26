@@ -1,0 +1,150 @@
+"""malhound-orchestrator CLI: the defined interface between the Tauri shell
+and the analysis stack. JSON in, JSON out. Also usable directly by analysts.
+
+Usage:
+  malhound-orchestrator call <action> <json-payload>
+  malhound-orchestrator serve            # reserved: long-running mode
+
+Actions:
+  create_investigation   {name}
+  list_investigations    {}
+  import_sample          {investigation_id, path}
+  run_static_analysis    {sample_id}            (blocking in this build)
+  run_disassembly        {sample_id}
+  correlate              {sample_id}
+  get_hypotheses         {sample_id}
+  set_hypothesis_state   {hypothesis_id, state}
+  add_annotation         {target_type, target_id, body}
+  request_dynamic_run    {sample_id, vm_name, allow_contained_network}
+  stop_dynamic_run       {run_id}
+  timeline               {run_id, category?, process?, keyword?}
+  export_report          {investigation_id, dest, format: html|json}
+  list_jobs              {}
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+from .db import Store
+from .disasm import disassemble_sample
+from .jobs import JobContext
+from .samples import import_sample, sample_bytes
+from .analysis.static_analysis import run_static_analysis
+from .correlation.engine import correlate_sample
+from .dynamic.run import DynamicRunner
+from .dynamic.vm import VMProfile
+from .report.report import export_json, render_html
+
+
+def _store(payload: dict[str, Any]) -> Store:
+    data_dir = payload.pop("data_dir", None) or os.environ.get(
+        "MALHOUND_DATA", str(Path.home() / ".malhound"))
+    return Store(data_dir)
+
+
+def dispatch(action: str, payload: dict[str, Any]) -> Any:
+    store = _store(payload)
+    try:
+        if action == "create_investigation":
+            return {"id": store.create_investigation(payload["name"])}
+        if action == "list_investigations":
+            return store.list_investigations()
+        if action == "import_sample":
+            return {"sample_id": import_sample(
+                store, payload["investigation_id"], payload["path"])}
+        if action == "run_static_analysis":
+            sid = payload["sample_id"]
+            ctx = JobContext(store, store.job_create("static", "sample", sid),
+                             threading.Event())
+            run_static_analysis(store, ctx, sid)
+            return {"sample_id": sid,
+                    "status": store.get_sample(sid)["analysis_status"]}
+        if action == "run_disassembly":
+            sid = payload["sample_id"]
+            out = disassemble_sample(sample_bytes(store, sid))
+            insns = out.pop("_instructions", [])
+            art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
+            art.write_text(json.dumps(insns))
+            store.add_finding(sid, "disasm", "disassembly_summary",
+                              {k: v for k, v in out.items()})
+            store.add_finding(sid, "disasm", "disassembly_listing",
+                              {"artifact": art.name, "count": len(insns)})
+            return {"functions": len(out["functions"]),
+                    "basic_blocks": len(out["basic_blocks"]),
+                    "limitations": out["limitations"]}
+        if action == "correlate":
+            return {"created_hypotheses": correlate_sample(
+                store, payload["sample_id"])}
+        if action == "get_hypotheses":
+            return store.hypotheses_for(payload["sample_id"])
+        if action == "set_hypothesis_state":
+            store.set_hypothesis_state(payload["hypothesis_id"],
+                                       payload["state"])
+            return {"ok": True}
+        if action == "add_annotation":
+            return {"id": store.add_annotation(
+                payload["target_type"], payload["target_id"], payload["body"])}
+        if action == "request_dynamic_run":
+            runner = DynamicRunner(store)
+            return runner.request_run(
+                payload["sample_id"],
+                VMProfile(name=payload["vm_name"],
+                          allow_contained_network=payload.get(
+                              "allow_contained_network", False)))
+        if action == "stop_dynamic_run":
+            runner = DynamicRunner(store)
+            runner.stop_run(payload["run_id"])
+            return {"ok": True}
+        if action == "timeline":
+            runner = DynamicRunner(store)
+            return runner.timeline(
+                payload["run_id"], category=payload.get("category"),
+                process=payload.get("process"),
+                keyword=payload.get("keyword"))
+        if action == "export_report":
+            dest = payload["dest"]
+            if payload.get("format", "html") == "json":
+                export_json(store, payload["investigation_id"], dest)
+            else:
+                render_html(store, payload["investigation_id"], dest)
+            return {"dest": dest}
+        if action == "list_jobs":
+            return store.jobs()
+        return {"error": f"unknown action: {action}"}
+    finally:
+        store.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = argv if argv is not None else sys.argv
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    if argv[1] == "call":
+        if len(argv) != 4:
+            print("usage: malhound-orchestrator call <action> <json>", file=sys.stderr)
+            return 2
+        try:
+            payload = json.loads(argv[3])
+        except json.JSONDecodeError as exc:
+            print(json.dumps({"error": f"bad json payload: {exc}"}))
+            return 2
+        result = dispatch(argv[2], payload)
+        print(json.dumps(result, default=str))
+        return 0
+    if argv[1] == "serve":
+        # Placeholder for a long-running mode; the call-based bridge is the
+        # current interface.
+        print(json.dumps({"status": "serve is not implemented; use call"}))
+        return 1
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
