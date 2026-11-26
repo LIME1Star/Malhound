@@ -125,7 +125,9 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
                     setMsg(
                       r.status === "refused"
                         ? "Run refused by the isolation gate."
-                        : `Run #${r.run_id ?? r.id} ${r.status}`
+                        : `Run #${r.run_id ?? r.id}: ${r.status}${
+                            r.note ? " - " + r.note : ""
+                          }`
                     );
                     refreshRuns();
                   })
@@ -150,7 +152,7 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
               {verify.provider_available && verify.checks && (
                 <div className={"verdict " + (verify.verified ? "ok" : "bad")}>
                   {verify.verified
-                    ? "Isolation verified - runs may be requested."
+                    ? "Isolation verified. Note: execution is not wired yet - requesting a run records the gate result only; nothing is launched."
                     : "Isolation NOT verified - MALHOUND will refuse to launch."}
                 </div>
               )}
@@ -214,7 +216,7 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
           </div>
         </div>
         <div className="card">
-          <h3>What a run records</h3>
+          <h3>Planned collection set (not wired yet)</h3>
           <div className="checks">
             {RUN_HOOKS.map(([cat, apis]) => (
               <div key={cat} className="check">
@@ -224,10 +226,11 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             ))}
           </div>
           <div className="note">
-            Hooks are attached by a Frida agent inside the guest. Hook
-            coverage is partial: APIs that fail to attach, and arguments this
-            build cannot decode, are reported as collection limitations in the
-            timeline, never implied as observed.
+            Instrumentation is not implemented yet: no Frida agent runs,
+            so no runtime events are collected and a "run" only records the
+            isolation gate result. When instrumentation lands, hooks that
+            fail to attach and arguments this build cannot decode will be
+            reported as collection limitations, never implied as observed.
           </div>
         </div>
       </div>
