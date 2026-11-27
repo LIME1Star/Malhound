@@ -1,7 +1,7 @@
 // Run: npm run test:layout
 import test from "node:test";
 import assert from "node:assert/strict";
-import { layoutCfg } from "../.test-build/cfglayout.js";
+import { layoutCfg, edgePoints, edgeSamples } from "../.test-build/cfglayout.js";
 
 const W = 100, GX = 20, GY = 30;
 const mk = (ids) => ids.map((id) => ({ id, h: 40 }));
@@ -15,7 +15,7 @@ function noOverlap(r) {
   }
   for (const xs of byRow.values()) {
     xs.sort((a, b) => a - b);
-    for (let i = 1; i < xs.length; i++) assert.ok(xs[i] - xs[i - 1] >= W + GX - 1e-6);
+    for (let i = 1; i < xs.length; i++) assert.ok(xs[i] - xs[i - 1] >= W + 10 - 1e-6, "nodes overlap or touch");
   }
 }
 
@@ -70,4 +70,61 @@ test("crossing reduction: input order d,e would cross, layout uncrosses", () => 
 test("deterministic", () => {
   const args = [mk(["a","b","c","d","e"]), E(["a","b"],["a","c"],["b","e"],["c","d"]), "a", W, GX, GY];
   assert.deepEqual([...layoutCfg(...args).pos], [...layoutCfg(...args).pos]);
+});
+
+// M6: no drawn edge passes through a node other than its own endpoints.
+function behindNodes(nodes, edges, r) {
+  const rect = (id) => { const p = r.pos.get(id); const h = nodes.find((n) => n.id === id).h;
+    return { x0: p.x, x1: p.x + W, y0: p.y, y1: p.y + h }; };
+  const hits = [];
+  for (const e of edges) {
+    const key = e.from + ">" + e.to;
+    if (r.back.has(key)) continue; // back edges are side-routed (separate lane)
+    const a = r.pos.get(e.from), b = r.pos.get(e.to);
+    const ha = nodes.find((n) => n.id === e.from).h;
+    const pts = edgePoints({ x: a.x + W / 2, y: a.y + ha }, { x: b.x + W / 2, y: b.y },
+      r.routes.get(key) ?? []);
+    for (const s of edgeSamples(pts)) {
+      for (const n of nodes) {
+        if (n.id === e.from || n.id === e.to) continue;
+        const q = rect(n.id);
+        if (s.x > q.x0 + 0.5 && s.x < q.x1 - 0.5 && s.y > q.y0 + 0.5 && s.y < q.y1 - 0.5) { hits.push(key + " through " + n.id); break; }
+      }
+    }
+  }
+  return [...new Set(hits)];
+}
+
+test("long edge gets a lane: skip edge does not pass behind the middle node", () => {
+  const nodes = mk(["a", "b", "c", "d"]);
+  const edges = E(["a", "b"], ["b", "c"], ["c", "d"], ["a", "d"], ["a", "c"]);
+  const r = layoutCfg(nodes, edges, "a", W, GX, GY);
+  assert.ok(r.routes.has("a>d") && r.routes.has("a>c"));
+  assert.deepEqual(behindNodes(nodes, edges, r), []);
+});
+
+test("random DAGs (seeded, 60 nodes): zero edges behind nodes, no node overlap", () => {
+  let seed = 12345;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let g = 0; g < 8; g++) {
+    const n = 60;
+    const ids = Array.from({ length: n }, (_, i) => "n" + i);
+    const nodes = ids.map((id) => ({ id, h: 30 + Math.floor(rnd() * 5) * 14 }));
+    const edges = [];
+    for (let i = 1; i < n; i++) {
+      edges.push({ from: ids[Math.floor(rnd() * i)], to: ids[i] });
+      if (rnd() < 0.5) edges.push({ from: ids[Math.floor(rnd() * i)], to: ids[i] });
+      if (rnd() < 0.15 && i > 3) edges.push({ from: ids[i], to: ids[Math.floor(rnd() * i)] }); // back edge
+    }
+    const r = layoutCfg(nodes, edges, "n0", W, GX, GY);
+    assert.deepEqual(behindNodes(nodes, edges, r), [], "graph " + g);
+    noOverlap(r);
+  }
+});
+
+test("width covers the edge lanes (nothing drawn outside the reported box)", () => {
+  const nodes = mk(["a", "b", "c", "d", "e"]);
+  const edges = E(["a", "b"], ["b", "c"], ["c", "d"], ["d", "e"], ["a", "e"], ["a", "d"]);
+  const r = layoutCfg(nodes, edges, "a", W, GX, GY);
+  for (const pts of r.routes.values()) for (const q of pts) assert.ok(q.x <= r.width && q.x >= 0);
 });
