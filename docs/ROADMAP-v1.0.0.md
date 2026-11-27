@@ -84,7 +84,7 @@ previews fx-rundiff/fx-compare).
       and argument diffs.
 - [x] Sample compare view: shared imports, strings, IOCs, rule hits
       with per-sample attribution.
-- [ ] Graph view: CFG rendering per function.
+- [x] Graph view: CFG rendering per function (layout rewritten in 0.2.0).
 - [x] Xrefs: to/from per address from the CFG and call edges.
 - [x] Persistent rename and comments on addresses, functions and
       findings, stored per project.
