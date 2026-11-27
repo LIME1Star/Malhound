@@ -8,4 +8,4 @@ The orchestrator never executes a sample: import is a pure read, and dynamic
 execution exists only behind the verified-VM gate in malhound.dynamic.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
