@@ -449,11 +449,16 @@ export function CodeWorkspace({
     const h = el.clientHeight - 48;
     if (w <= 0 || h <= 0) return;
     const fw = lay.width + (lay.back.size ? 56 : 0); // room for back-edge loops
-    // whole-graph fit, but never below 25% (unreadable): large functions
-    // open at the entry block, readable, and the analyst pans down
+    // whole-graph fit, but never below 25% (unreadable): a graph that
+    // needs less opens at 25% centered on the entry block, and the
+    // analyst pans. Hard floor, including when width is the limiter.
     const kAll = Math.min(1, w / fw, h / lay.height);
-    const k = kAll >= 0.25 ? kAll : Math.max(kAll, Math.min(0.25, w / fw));
-    setView({ x: 24 + Math.max(0, (w - fw * k) / 2), y: 24, k });
+    if (kAll >= 0.25) {
+      setView({ x: 24 + Math.max(0, (w - fw * kAll) / 2), y: 24, k: kAll });
+      return;
+    }
+    const e = lay.pos.get(fn!.va) ?? { x: 0, y: 0, h: 0 };
+    setView({ x: 24 + w / 2 - (e.x + NODE_W / 2) * 0.25, y: 24, k: 0.25 });
   }, [lay]);
 
   useEffect(fitGraph, [fnSel, lay?.width, lay?.height]);
