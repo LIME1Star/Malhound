@@ -149,3 +149,29 @@ def test_pe_summary_dlls_and_notable_apis(tmp_path):
     assert "KERNEL32.dll" in s["dlls"]
     assert s["import_count"] > 50
     assert isinstance(s["notable_apis"], list)
+
+
+def test_zip_total_ceiling_and_declared_size_are_enforced(monkeypatch):
+    """MH-015: member reads trusted declared sizes and had no total cap."""
+    import io
+    import zipfile
+    from malhound import unpack
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a.bin", b"A" * 600)
+        z.writestr("b.bin", b"B" * 600)
+    monkeypatch.setattr(unpack, "MAX_ZIP_TOTAL", 1000)
+    entries, notes = unpack._extract_zip(buf.getvalue(), [])
+    got = {e["name"]: e["data"] is not None for e in entries}
+    assert got == {"a.bin": True, "b.bin": False}
+    assert any("exceed" in n for n in notes)
+
+    # Declared size smaller than the real data: refused, not trusted.
+    raw = bytearray(buf.getvalue())
+    monkeypatch.setattr(unpack, "MAX_ZIP_TOTAL", 1 << 30)
+    i = raw.index(b"PK\x01\x02")          # first central-directory header
+    raw[i + 24:i + 28] = (10).to_bytes(4, "little")   # file_size -> 10
+    entries, notes = unpack._extract_zip(bytes(raw), [])
+    first = [e for e in entries if e["name"] == "a.bin"][0]
+    assert first["data"] is None
+    assert any("declared size" in n for n in notes)

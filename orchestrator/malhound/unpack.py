@@ -28,6 +28,7 @@ MAX_DEPTH = 4
 MAX_FILES = 256
 MAX_BLOB = 64 * 1024 * 1024
 MAX_ZIP_ENTRIES = 512
+MAX_ZIP_TOTAL = 256 * 1024 * 1024  # decompressed bytes per archive
 
 # Publicly documented passwords for in-the-wild sample containers. Each one
 # is verified against the actual file (zip CRC) before use is claimed.
@@ -319,6 +320,7 @@ def _extract_zip(blob: bytes, passwords: list[str]) -> tuple[list[dict], list[st
         infos = zf.infolist()[:MAX_ZIP_ENTRIES]
         if len(zf.infolist()) > MAX_ZIP_ENTRIES:
             notes.append(f"zip entry cap hit ({MAX_ZIP_ENTRIES})")
+        total = 0
         for info in infos:
             encrypted = bool(info.flag_bits & 0x1)
             rec = {"name": info.filename, "size": info.file_size,
@@ -327,12 +329,31 @@ def _extract_zip(blob: bytes, passwords: list[str]) -> tuple[list[dict], list[st
                 notes.append(f"skipped {info.filename}: over size cap")
                 entries.append(rec)
                 continue
+            if total + info.file_size > MAX_ZIP_TOTAL:
+                # Declared sizes are attacker-controlled, so the ceiling is
+                # also enforced on what is actually read (MH-015).
+                notes.append(f"skipped {info.filename}: archive total "
+                             f"would exceed {MAX_ZIP_TOTAL} bytes")
+                entries.append(rec)
+                continue
+
+            def _bounded(pwd=None, info=info):
+                with zf.open(info, pwd=pwd) as fh:
+                    data = fh.read(info.file_size + 1)
+                if len(data) > info.file_size:
+                    raise zipfile.BadZipFile("member larger than declared")
+                return data
+
             if not encrypted:
-                rec["data"] = zf.read(info.filename)
+                try:
+                    rec["data"] = _bounded()
+                except zipfile.BadZipFile:
+                    notes.append(f"skipped {info.filename}: size does not "
+                                 f"match the declared size")
             else:
                 for pw in passwords:
                     try:
-                        rec["data"] = zf.read(info.filename, pwd=pw.encode())
+                        rec["data"] = _bounded(pw.encode())
                         rec["password"] = pw
                         break
                     except (RuntimeError, zipfile.BadZipFile):
@@ -340,6 +361,8 @@ def _extract_zip(blob: bytes, passwords: list[str]) -> tuple[list[dict], list[st
                 if rec["data"] is None:
                     notes.append(
                         f"no candidate password verified for {info.filename}")
+            if rec["data"] is not None:
+                total += len(rec["data"])
             entries.append(rec)
     return entries, notes
 
