@@ -502,6 +502,8 @@ def structure_function(name: str, fn_blocks: list[str],
                     return False
         return True
 
+    gotos: set[int] = set()
+
     def lift_in_region(addr: int, drop_ok: frozenset) -> list[str]:
         """Stage-1 lines for one block. A final unconditional jmp whose
         only target is the region's own exit (the merge or the loop
@@ -510,22 +512,40 @@ def structure_function(name: str, fn_blocks: list[str],
         blk = bmap[addr]
         ins = blk.get("instructions", [])
         ss = succ_map.get(addr, [])
+        ci = cond_tbl.get(addr)
+        if ci:
+            # unstructured conditional head: the branch is expressed as a
+            # goto on the lifted condition, never silently dropped. The
+            # false arm is the next line only when it is the block that
+            # follows in address order and nothing was contracted into
+            # this head; otherwise it gets an explicit goto.
+            cond, t, f = ci
+            out = list(_head_body(blk))
+            gotos.add(t)
+            out.append(f"if ({cond}) goto loc_{t:08X};")
+            if addr in absorbed_by or f != fallthrough_target(addr):
+                gotos.add(f)
+                out.append(f"goto loc_{f:08X};")
+            out.extend(table_comments(addr))
+            return out
+        tail_goto = None
         if (ins and ins[-1].get("mnemonic") == "jmp" and len(ss) == 1
                 and ss[0] in drop_ok):
             ins = ins[:-1]
+        elif (ins and ins[-1].get("mnemonic") == "jmp" and len(ss) == 1
+              and ins[-1].get("operands", "").strip().startswith("0x")
+              and ss[0] in order_set):
+            ins = ins[:-1]
+            tail_goto = ss[0]
         out = []
         for i in ins:
             line = lift_instruction(i)
             if line:
                 out.append(line)
         out.extend(table_comments(addr))
-        # blocks contracted into this head's compound condition: when the
-        # head is emitted unstructured their asm must still appear
-        for n in absorbed_by.get(addr, []):
-            for i in bmap[n].get("instructions", []):
-                line = lift_instruction(i)
-                if line:
-                    out.append(line)
+        if tail_goto is not None:
+            gotos.add(tail_goto)
+            out.append(f"goto loc_{tail_goto:08X};")
         return out
 
     def terminal_arm(start: int, head: int) -> set[int] | None:
@@ -628,6 +648,7 @@ def structure_function(name: str, fn_blocks: list[str],
         for cur in sorted(allowed):
             if cur in done or cur not in allowed:
                 continue
+            lines.append(indent + f"\x00L{cur:x}")
             blk = bmap[cur]
             ci = cond_tbl.get(cur)
             structured = False
@@ -644,7 +665,13 @@ def structure_function(name: str, fn_blocks: list[str],
                         body_addr, arm = loop_arm
                         exit_addr = f if body_addr == t else t
                         body = (fwd(body_addr) & bwd(cur)) - {cur}
-                        if (body and exit_addr not in body
+                        # natural loop only: every body block flows to
+                        # another body block or back to the header. A
+                        # block that leaves the loop any other way (a
+                        # break or a second exit) is not a plain while.
+                        closed = all(x in body or x == cur
+                                     for b in body for x in succ_map[b])
+                        if (body and exit_addr not in body and closed
                                 and not (body & done)
                                 and not any(has_indirect(b) for b in body)
                                 and single_entry(body, cur)):
@@ -777,6 +804,23 @@ def structure_function(name: str, fn_blocks: list[str],
         return lines
 
     lines = structure_region(order_set, "", frozenset())
+    # labels: keep only those some goto targets; a goto whose target block
+    # sits inside a structured construct has no label and says so.
+    labelled = {int(m.group(1), 16) for ln in lines
+                for m in [re.search(r"\x00L([0-9a-f]+)$", ln)] if m}
+    final: list[str] = []
+    for ln in lines:
+        m = re.search(r"\x00L([0-9a-f]+)$", ln)
+        if m:
+            if int(m.group(1), 16) in gotos:
+                pad = ln[:m.start()]
+                final.append(f"{pad}loc_{int(m.group(1), 16):08X}:")
+            continue
+        g = re.search(r"goto loc_([0-9A-F]{8});", ln)
+        if g and int(g.group(1), 16) not in labelled:
+            ln += "  /* target is inside a structured construct */"
+        final.append(ln)
+    lines = final
     header = [f"// {name} - stage-2 lifting: if/else diamonds, early"
               " returns, while and do-while loops structured;",
               "// no type recovery; unshaped regions keep stage-1 asm"

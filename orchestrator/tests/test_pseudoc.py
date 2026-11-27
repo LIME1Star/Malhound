@@ -196,8 +196,8 @@ def test_indirect_and_call_edges_never_crash_structuring():
                              edge("0x1010", "0x-1", "indirect")]
     out = structure_function("sub_00001000", DIAMOND_FN,
                              DIAMOND_BLOCKS, edges)
-    assert "if (" not in out and "while (" not in out
-    assert "/* asm: jmp" in out
+    assert " {" not in out.split("\n", 4)[-1]  # no structured construct
+    assert "goto loc_" in out  # the jmp is kept explicit as a goto
 
 
 def test_run_pseudoc_action_stage2(tmp_path, monkeypatch):
@@ -350,8 +350,8 @@ def test_arm_with_side_entry_never_structured():
              edge("0x1040", "0x1020", "jump")]  # side entry mid-arm
     fn = ["0x1000", "0x1010", "0x1020", "0x1030", "0x1040"]
     out = structure_function("f", fn, blocks, edges)
-    assert "if (" not in out and "while (" not in out
-    assert "/* asm:" in out  # everything kept as honest stage-1 lines
+    assert " {" not in out.split("\n", 4)[-1]  # no structured construct
+    assert "goto loc_00001010" in out  # branch kept explicit as a goto
 
 
 def test_do_while_structured():
@@ -518,3 +518,22 @@ def test_short_circuit_unstructured_head_still_shows_absorbed_branch():
     out = pseudoc.structure_function("f", ["0x100", "0x102", "0x104", "0x120"],
                                      [A, B, Y, X], edges)
     assert "eax == 2" in out or "0x102" in out  # the second compare is visible
+
+
+def test_while_with_a_second_exit_is_not_a_plain_while():
+    # H: test eax,eax; jne X.  B (loop body): cmp edi,2; jl H, else falls
+    # to Y (a second way out of the loop). Wrapping B in while(...) would
+    # re-test H's condition after B falls out, which the real flow never
+    # does. Found on a real sample (0x40182c); must stay unstructured.
+    H = _b("0x100", "0x101", ("test", "eax, eax"), ("jne", "0x130"))
+    B = _b("0x102", "0x103", ("inc", "edi"), ("cmp", "edi, 2"),
+           ("jl", "0x100"))
+    Y = _b("0x104", "0x104", ("ret", ""))
+    X = _b("0x130", "0x130", ("mov", "eax, 1"), ("jmp", "0x104"))
+    E = lambda f, t, ty: {"from": f, "to": t, "type": ty}
+    edges = [E("0x100", "0x130", "cond_true"), E("0x100", "0x102", "cond_false"),
+             E("0x102", "0x100", "cond_true"), E("0x102", "0x104", "cond_false"),
+             E("0x130", "0x104", "jump")]
+    out = _fn([H, B, Y, X], edges, "0x100")
+    assert "while (" not in out
+    assert "goto loc_00000100" in out

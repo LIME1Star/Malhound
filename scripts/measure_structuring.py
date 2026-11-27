@@ -4,7 +4,9 @@
 Usage: measure_structuring.py [cfg.json ...]   (default: the fixture data)
 Reports, per file and in total:
   thunks        single-block functions that only `jmp [IAT]` (nothing to structure)
-  full          no conditional/unconditional branch left as asm comment
+  full          every branch inside a structured construct (no asm branch, no goto)
+  goto_only     no asm branch left, but some branches are explicit gotos
+                (readable, NOT structured: reported separately on purpose)
   partial       some constructs structured, some branches left as asm
   none          branches present, nothing structured
 Measured numbers only; nothing is asserted.
@@ -19,6 +21,7 @@ from malhound.pseudoc import structure_function  # noqa: E402
 
 CONSTRUCT = re.compile(r"^\s*(if \(|while \(|do \{|for \(|switch \()", re.M)
 LEFT = re.compile(r"/\* asm: j")
+GOTO = re.compile(r"\bgoto loc_")
 
 
 def measure(path):
@@ -38,8 +41,12 @@ def measure(path):
             if len(ins) == 1 and ins[0]["mnemonic"] == "jmp":
                 res["thunks"] += 1
                 continue
-        if left == 0:
+        gotos = len(GOTO.findall(body))
+        res["goto_branches"] = res.get("goto_branches", 0) + gotos
+        if left == 0 and gotos == 0:
             res["full"] += 1
+        elif left == 0:
+            res["goto_only"] = res.get("goto_only", 0) + 1
         elif built:
             res["partial"] += 1
         else:
