@@ -1,4 +1,5 @@
 import { layoutCfg } from "../lib/cfglayout";
+import { BlockSem, evidenceLines, nodeColor, wrapTitle } from "../lib/graphlabel";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
@@ -46,18 +47,26 @@ interface Cfg {
   functions: Fn[];
   jump_tables: any[];
   coverage: any;
+  semantics?: {
+    blocks: Record<string, BlockSem>;
+    functions: Record<string, { summary: string; categories: string[]; confidence: string }>;
+    stats?: Record<string, number>;
+  } | null;
 }
 
 const NODE_W = 216;
 const LINE_H = 14;
 const HEAD_H = 22;
-const MAX_LINES = 7;
+const MAX_LINES = 4;
+const TITLE_CH = 29;
+const TITLE_LH = 14;
 const ROW_H = 17; // listing row height; gutter geometry depends on it
 const GUTTER_W = 56;
 const LANE_MAX = 7;
 
-function nodeHeight(b: Block): number {
-  return HEAD_H + Math.min(b.instructions.length, MAX_LINES) * LINE_H + 8;
+function nodeHeight(b: Block, sem?: BlockSem): number {
+  const tl = sem ? wrapTitle(sem.title, TITLE_CH, 2).length : 0;
+  return HEAD_H + tl * TITLE_LH + Math.min(b.instructions.length, MAX_LINES) * LINE_H + 8;
 }
 
 function hex8(va: string): string {
@@ -109,7 +118,8 @@ function Ops({ text, targets }: { text: string; targets: Set<string> }) {
 
 // Layered layout from lib/cfglayout (barycenter ordering, centered rows,
 // iterative back-edge detection). Deterministic; no physics.
-function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
+function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[],
+                sems?: Record<string, BlockSem>) {
   const starts = new Set(fn.blocks);
   const out = new Map<string, Edge[]>();
   for (const e of edges) {
@@ -120,7 +130,7 @@ function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
   }
   const nodes = fn.blocks
     .filter((v) => blockMap.has(v))
-    .map((v) => ({ id: v, h: nodeHeight(blockMap.get(v)!) }));
+    .map((v) => ({ id: v, h: nodeHeight(blockMap.get(v)!, sems?.[v]) }));
   const r = layoutCfg(
     nodes,
     edges.filter((e) => starts.has(e.from) && starts.has(e.to)),
@@ -276,7 +286,7 @@ export function CodeWorkspace({
     (f) => f.va.toLowerCase() === fnSel.toLowerCase()
   );
   const lay = useMemo(
-    () => (fn ? layout(fn, blockMap, cfg!.edges) : null),
+    () => (fn ? layout(fn, blockMap, cfg!.edges, cfg!.semantics?.blocks) : null),
     [fn, blockMap, cfg]
   );
 
@@ -452,7 +462,11 @@ export function CodeWorkspace({
     // whole-graph fit, but never below 25% (unreadable): a graph that
     // needs less opens at 25% centered on the entry block, and the
     // analyst pans. Hard floor, including when width is the limiter.
-    const kAll = Math.min(1, w / fw, h / lay.height);
+    const kW = Math.min(1, w / fw);
+    // Readable at a glance: labels are ~11px, so below ~60% they are not
+    // legible. When the width allows 60%, open at 60% from the top and let
+    // the analyst scroll down the graph instead of shrinking it.
+    const kAll = Math.max(Math.min(kW, h / lay.height), Math.min(kW, 0.6));
     if (kAll >= 0.25) {
       setView({ x: 24 + Math.max(0, (w - fw * kAll) / 2), y: 24, k: kAll });
       return;
@@ -743,6 +757,14 @@ export function CodeWorkspace({
               </button>
             </div>
           </div>
+          {fn && cfg.semantics?.functions?.[fn.va] && (
+            <div className="gsum">
+              <b>{cfg.semantics.functions[fn.va].summary}</b>
+              <span className={"gconf " + cfg.semantics.functions[fn.va].confidence}>
+                {cfg.semantics.functions[fn.va].confidence}
+              </span>
+            </div>
+          )}
           {fn && lay && (
             <svg
               className="cfg"
@@ -827,6 +849,8 @@ export function CodeWorkspace({
                   const p = lay.pos.get(start);
                   if (!b || !p) return null;
                   const kind = blockKind(fn, b, lay.out.get(start));
+                  const sem = cfg.semantics?.blocks?.[start];
+                  const tlines = sem ? wrapTitle(sem.title, TITLE_CH, 2).length : 0;
                   return (
                     <g
                       key={start}
@@ -842,14 +866,28 @@ export function CodeWorkspace({
                         rx={2}
                         className="grect"
                       />
+                      {nodeColor(sem) && (
+                        <rect width={4} height={p.h} rx={2}
+                          fill={nodeColor(sem)!} />
+                      )}
                       <text x={9} y={15} className="ghead mono">
                         {locName(start)}
                       </text>
+                      {sem && (
+                        <text x={NODE_W - 7} y={15} textAnchor="end"
+                          className={"gconf " + sem.confidence}>
+                          {sem.confidence}
+                        </text>
+                      )}
+                      {sem && wrapTitle(sem.title, TITLE_CH, 2).map((ln, j) => (
+                        <text key={"t" + j} x={9} y={HEAD_H + 10 + j * TITLE_LH}
+                          className="gtitle">{ln}</text>
+                      ))}
                       {b.instructions.slice(0, MAX_LINES).map((ins, j) => (
                         <text
                           key={ins.va}
                           x={9}
-                          y={HEAD_H + 11 + j * LINE_H}
+                          y={HEAD_H + tlines * TITLE_LH + 11 + j * LINE_H}
                           className="gins mono"
                         >
                           {ins.mnemonic}{" "}
@@ -861,7 +899,7 @@ export function CodeWorkspace({
                       {b.instructions.length > MAX_LINES && (
                         <text
                           x={9}
-                          y={HEAD_H + 11 + MAX_LINES * LINE_H}
+                          y={HEAD_H + tlines * TITLE_LH + 11 + MAX_LINES * LINE_H}
                           className="gmore mono"
                         >
                           … {b.instructions.length - MAX_LINES} more
@@ -872,6 +910,21 @@ export function CodeWorkspace({
                 })}
               </g>
             </svg>
+          )}
+          {blkSel && cfg.semantics?.blocks?.[blkSel] && (
+            <div className="gwhy">
+              <div><b>{cfg.semantics.blocks[blkSel].title}</b>
+                <span className={"gconf " + cfg.semantics.blocks[blkSel].confidence}>
+                  {cfg.semantics.blocks[blkSel].confidence}
+                </span></div>
+              {evidenceLines(cfg.semantics.blocks[blkSel]).map((l, i) => (
+                <div key={i} className="gwhyl">{l}</div>
+              ))}
+              <div className="gwhyl faint">
+                A behavior is what the API is documented to do. It shows
+                capability, not proven intent.
+              </div>
+            </div>
           )}
         </div>
       </div>

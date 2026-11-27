@@ -705,3 +705,16 @@ td .mono, td.mono { color: var(--info); }
 .tlst.error { background: #e0605f; color: #000; }
 .tlfull { margin: 0 0 4px 4px; padding: 6px 8px; background: #0b0f16; border: 1px solid var(--line);
   font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+
+.gtitle { fill: #e8eef8; font-size: 11px; font-weight: 600; }
+.gconf { font-size: 9px; letter-spacing: .04em; text-transform: uppercase;
+  margin-left: 8px; }
+.gconf.observed { fill: #4ec97b; color: #4ec97b; }
+.gconf.inferred { fill: #d3a040; color: #d3a040; }
+.gconf.unknown { fill: #e0605f; color: #e0605f; }
+.gsum { padding: 6px 14px; border-bottom: 1px solid var(--line);
+  font-size: 12px; background: #0f1826; }
+.gwhy { border-top: 1px solid var(--line); padding: 8px 14px; font-size: 12px;
+  background: #0f1826; max-height: 150px; overflow: auto; }
+.gwhyl { color: var(--text-dim); padding-top: 3px; font-size: 11.5px; }
+.gwhyl.faint { color: var(--text-faint); }

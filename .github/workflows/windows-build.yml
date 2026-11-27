@@ -69,6 +69,7 @@ jobs:
           npm run test:layout
           npm run test:timeline
           npm run test:jobs
+          npm run test:graphlabel
         working-directory: gui
 
       - name: Check whether this version is already published
