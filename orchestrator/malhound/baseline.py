@@ -26,6 +26,7 @@ expectations.json:
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -39,16 +40,57 @@ from .rdisasm import recursive_disassemble
 from .samples import import_sample
 
 
-def _structured_ratio(cfg: dict[str, Any]) -> tuple[int, int]:
-    n = 0
-    fns = cfg.get("functions", [])
-    for fn in fns:
+_CONSTRUCT = re.compile(r"^\s*(if \(.*\) \{|while \(|do \{|for \(|switch \()", re.M)
+_ASM_BRANCH = re.compile(r"/\* asm: j")
+_GOTO = re.compile(r"\bgoto loc_")
+
+
+def structuring_stats(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Strict structuring measurement over a CFG artifact.
+
+    thunks     single-block `jmp [IAT]` functions (nothing to structure)
+    full       branches all inside structured constructs: no goto, no asm
+               branch left
+    goto_only  no asm branch left, but some branches are explicit gotos;
+               readable, NOT counted as structured
+    partial    some structured constructs plus asm branches
+    none       branches present, no structured construct
+    ratio      full / (functions - thunks)
+    """
+    bmap = {b["start"]: b for b in cfg.get("blocks", [])}
+    res = {"functions": 0, "thunks": 0, "full": 0, "goto_only": 0,
+           "partial": 0, "none": 0, "goto_branches": 0, "asm_branches": 0}
+    for fn in cfg.get("functions", []):
+        res["functions"] += 1
         out = structure_function("f", fn["blocks"], cfg["blocks"],
                                  cfg["edges"],
                                  jump_tables=cfg.get("jump_tables"))
-        if "if (" in out or "while (" in out or "do {" in out:
-            n += 1
-    return n, len(fns)
+        # drop the signature line and the leading "//" header comments
+        body = "\n".join(
+            ln for k, ln in enumerate(out.split("\n"))
+            if k > 0 and not (ln.startswith("//")))
+        asm = len(_ASM_BRANCH.findall(body))
+        gts = len(_GOTO.findall(body))
+        built = len(_CONSTRUCT.findall(body))
+        if len(fn["blocks"]) == 1 and asm == 1 and not built:
+            ins = bmap.get(fn["blocks"][0], {}).get("instructions", [])
+            if len(ins) == 1 and ins[0]["mnemonic"] == "jmp":
+                res["thunks"] += 1
+                continue
+        res["goto_branches"] += gts
+        res["asm_branches"] += asm
+        if asm == 0 and gts == 0:
+            res["full"] += 1
+        elif asm == 0:
+            res["goto_only"] += 1
+        elif built:
+            res["partial"] += 1
+        else:
+            res["none"] += 1
+    real = res["functions"] - res["thunks"]
+    res["real_functions"] = real
+    res["ratio"] = round(res["full"] / real, 3) if real else None
+    return res
 
 
 def measure_sample(data: bytes, name: str) -> dict[str, Any]:
@@ -72,12 +114,12 @@ def measure_sample(data: bytes, name: str) -> dict[str, Any]:
         cfg_summary: dict[str, Any] = {}
         try:
             cfg = recursive_disassemble(data)
-            structured, total = _structured_ratio(cfg)
+            st = structuring_stats(cfg)
             cfg_summary = {
-                "functions": total,
-                "structured_functions": structured,
-                "structured_ratio": round(structured / total, 3) if total
-                else None,
+                "functions": st["functions"],
+                "structured_functions": st["full"],
+                "structured_ratio": st["ratio"],
+                "structuring": st,
                 "blocks": len(cfg["blocks"]),
                 "jump_tables": len(cfg.get("jump_tables", [])),
             }

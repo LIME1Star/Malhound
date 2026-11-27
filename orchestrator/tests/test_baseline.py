@@ -46,3 +46,25 @@ def test_baseline_reports_misses_honestly(tmp_path):
     out = run_baseline(str(corpus), str(tmp_path / "b.json"))
     v = out["samples"][0]["verdicts"][0]
     assert v["met"] is False  # a miss is recorded as a miss
+
+
+def test_goto_branches_do_not_count_as_structured():
+    from malhound.baseline import structuring_stats
+    # H: cmp; je X  /  B: loops back, second exit => only gotos possible
+    def b(start, *pairs):
+        return {"start": start, "end": start, "instructions": [
+            {"va": f"0x{int(start, 16) + i:x}", "mnemonic": m, "operands": o}
+            for i, (m, o) in enumerate(pairs)]}
+    H = b("0x100", ("test", "eax, eax"), ("jne", "0x130"))
+    B = b("0x110", ("inc", "edi"), ("cmp", "edi, 2"), ("jl", "0x100"))
+    Y = b("0x120", ("ret", ""))
+    X = b("0x130", ("mov", "eax, 1"), ("jmp", "0x120"))
+    E = lambda f, t, ty: {"from": f, "to": t, "type": ty}
+    cfg = {"blocks": [H, B, Y, X],
+           "edges": [E("0x100", "0x130", "cond_true"), E("0x100", "0x110", "cond_false"),
+                     E("0x110", "0x100", "cond_true"), E("0x110", "0x120", "cond_false"),
+                     E("0x130", "0x120", "jump")],
+           "functions": [{"va": "0x100", "blocks": ["0x100", "0x110", "0x120", "0x130"]}]}
+    st = structuring_stats(cfg)
+    assert st["full"] == 0 and st["goto_only"] == 1
+    assert st["ratio"] == 0.0
