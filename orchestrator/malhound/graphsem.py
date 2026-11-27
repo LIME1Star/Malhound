@@ -524,6 +524,91 @@ def _api_label(dll: str, name: str) -> dict[str, Any]:
             "meaning": info[1] if info else None}
 
 
+_JCC_WORDS = {  # jcc -> (relation to a second operand, relation to zero)
+    "je": ("equal to", "zero"), "jz": ("equal to", "zero"),
+    "jne": ("not equal to", "not zero"), "jnz": ("not equal to", "not zero"),
+    "jl": ("less than (signed)", "negative"), "jnge": ("less than (signed)", "negative"),
+    "jg": ("greater than (signed)", "greater than zero"),
+    "jnle": ("greater than (signed)", "greater than zero"),
+    "jle": ("less than or equal to (signed)", "zero or negative"),
+    "jge": ("greater than or equal to (signed)", "zero or positive"),
+    "jb": ("below (unsigned)", None), "jc": ("below (unsigned)", None),
+    "jae": ("above or equal to (unsigned)", None),
+    "jnc": ("above or equal to (unsigned)", None),
+    "ja": ("above (unsigned)", None), "jbe": ("below or equal to (unsigned)", None),
+    "js": ("negative", "negative"), "jns": ("not negative", "not negative"),
+}
+
+
+def _decision_title(ins: list[dict[str, Any]], calls: list[dict[str, Any]]) -> str | None:
+    """Plain description of the compare behind a conditional jump. Only
+    produced when the compare and the jump are literally the block's last
+    two instructions; otherwise None (caller falls back to the generic
+    title)."""
+    if len(ins) < 2:
+        return None
+    j, c = ins[-1], ins[-2]
+    words = _JCC_WORDS.get(j["mnemonic"])
+    if not words or c["mnemonic"] not in ("cmp", "test"):
+        return None
+    ops = [o.strip() for o in c["operands"].split(",")]
+    if len(ops) != 2:
+        return None
+    a, b = ops
+    zero_test = (c["mnemonic"] == "test" and a == b) or (
+        c["mnemonic"] == "cmp" and b == "0")
+    # result of a just-made API call?
+    last_call = None
+    for k in range(len(ins) - 2, -1, -1):
+        if ins[k]["mnemonic"] == "call":
+            last_call = k
+            break
+    api = None
+    if last_call is not None and a in ("eax", "rax") and zero_test:
+        for lab in calls:
+            if lab["call_va"] == ins[last_call]["va"]:
+                api = lab["api"]
+    if api:
+        if words[1]:
+            return f"Checks the result of {api}: is it {words[1]}?"
+        return f"Checks the result of {api} ({j['mnemonic']})"
+    if zero_test and words[1]:
+        return f"Decision: is {a} {words[1]}?"
+    if c["mnemonic"] == "test":
+        return f"Decision: tests bits of {a} with {b} ({j['mnemonic']})"
+    return f"Decision: is {a} {words[0]} {b}?"
+
+
+def _plain_title(ins: list[dict[str, Any]]) -> str:
+    mns = [i["mnemonic"] for i in ins]
+    if not ins:
+        return "Plain steps"
+    ops0 = [i["operands"] for i in ins]
+    if mns[:2] == ["push", "mov"] and ops0[0] in ("ebp", "rbp") and \
+            ops0[1].replace(" ", "") in ("ebp,esp", "rbp,rsp"):
+        return "Sets up the function (stack frame)"
+    if mns and all(m in ("push", "pop") for m in mns):
+        return "Saves or restores registers" if len(mns) > 1 else \
+            ("Saves a register" if mns[0] == "push" else "Restores a register")
+    if mns == ["jmp"]:
+        return "Jumps ahead (no work done here)"
+    body = [i for i in ins if i["mnemonic"] not in ("jmp", "nop")]
+    if len(body) == 1 and body[0]["mnemonic"] == "xor":
+        a = [o.strip() for o in body[0]["operands"].split(",")]
+        if len(a) == 2 and a[0] == a[1]:
+            if a[0] in ("eax", "rax"):
+                return "Sets the result to 0 (often 'false' or 'fail')"
+            return f"Sets {a[0]} to 0"
+    if len(body) == 1 and body[0]["mnemonic"] == "mov":
+        a = [o.strip() for o in body[0]["operands"].split(",")]
+        if len(a) == 2 and a[0] in ("eax", "rax") and a[1] in ("1", "0x1"):
+            return "Sets the result to 1 (often 'true' or 'ok')"
+    n_push = sum(1 for m in mns if m == "push")
+    if n_push >= 2 and n_push >= len(mns) - 1:
+        return f"Prepares values on the stack ({n_push} pushes)"
+    return f"Moves and combines values ({len(ins)} instructions)"
+
+
 def annotate(data: bytes, structure: dict[str, Any],
              blocks: list[dict[str, Any]], edges: list[dict[str, Any]],
              functions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -607,7 +692,8 @@ def annotate(data: bytes, structure: dict[str, Any],
             title = "Loop: code repeats from here"
             kind, conf = "loop", "inferred"
         elif {"cond_true", "cond_false"} & kinds:
-            title = "Decision: picks one of two paths"
+            title = (_decision_title(b["instructions"], calls)
+                     or "Decision: picks one of two paths")
             kind, conf = "decision", "inferred"
         elif "indirect" in kinds or last == "jmp" and "[" in (
                 b["instructions"][-1]["operands"]):
@@ -617,7 +703,7 @@ def annotate(data: bytes, structure: dict[str, Any],
             title = "Calls another function in this program"
             kind, conf = "internal_call", "observed"
         else:
-            title = "Plain steps (no calls or decisions)"
+            title = _plain_title(b["instructions"])
             kind, conf = "plain", "inferred"
         sem_blocks[b["start"]] = {
             "title": title, "kind": kind, "confidence": conf,

@@ -61,3 +61,27 @@ def test_annotate_labels_evidence_and_unknowns(monkeypatch):
     assert sb["0x401030"]["title"] == "Return to caller"
     assert s["stats"]["calls_unresolved"] == 1  # call eax: not guessed
     assert s["functions"]["0x401000"]["categories"] == ["file"]
+
+
+def test_decision_and_plain_titles_state_what_they_do():
+    from malhound.graphsem import _decision_title, _plain_title
+    I = _ins
+    assert _decision_title([I("1", "cmp", "esi, 0x5"), I("2", "je", "0x9")], []) \
+        == "Decision: is esi equal to 0x5?"
+    assert _decision_title([I("1", "test", "eax, eax"), I("2", "jne", "0x9")], []) \
+        == "Decision: is eax not zero?"
+    # compare is not the last-but-one instruction: no claim
+    assert _decision_title([I("1", "cmp", "a, b"), I("2", "nop"),
+                            I("3", "je", "0x9")], []) is None
+    call = [{"api": "CreateFileW", "call_va": "0x10"}]
+    t = _decision_title([I("0x10", "call", "x"), I("0x12", "test", "eax, eax"),
+                         I("0x14", "je", "0x9")], call)
+    assert t == "Checks the result of CreateFileW: is it zero?"
+    assert _plain_title([I("1", "xor", "eax, eax"), I("2", "jmp", "0x9")]) \
+        == "Sets the result to 0 (often 'false' or 'fail')"
+    assert _plain_title([I("1", "push", "esi"), I("2", "pop", "edi")]) \
+        == "Saves or restores registers"
+    assert _plain_title([I("1", "push", "ebp"), I("2", "mov", "ebp, esp")]) \
+        == "Sets up the function (stack frame)"
+    assert _plain_title([I("1", "mov", "eax, ecx"), I("2", "add", "eax, 1")]) \
+        == "Moves and combines values (2 instructions)"
