@@ -355,7 +355,8 @@ def test_stop_run_without_manifest_reports_nothing_to_fetch(store, tmp_path):
     runner.stop_run(rid)
     events = runner.timeline(rid, category="artifact")
     assert len(events) == 1
-    assert "no artifact manifest" in events[0]["result"]
+    assert "manifest not fetched" in events[0]["result"]
+    assert "file not found in guest" in events[0]["result"]
     assert events[0]["status"] == "collected"  # an empty result, not an error
     assert not store.findings_for(sid, "memory")
     row = store.db.execute(
@@ -488,3 +489,29 @@ def test_report_has_ioc_yara_timeline_sections(tmp_path):
     assert "generic_mutex" in html
     assert "<h2>Timeline</h2>" in html
     store.close()
+
+
+def test_real_guest_fetch_passes_an_int_timeout_and_builds_the_command(monkeypatch):
+    """MH-007: guest_fetch used to pass a description string as the
+    subprocess timeout (TypeError on every call). Mocked subprocess only:
+    implemented, untested on a real VM."""
+    import subprocess
+    import malhound.dynamic.vm as vmmod
+    seen = {}
+
+    class P:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(argv, **kw):
+        seen["argv"], seen["kw"] = argv, kw
+        return P()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    prov = vmmod.VirtualBoxProvider.__new__(vmmod.VirtualBoxProvider)
+    prov.exe = "VBoxManage"
+    prov.guest_fetch(VMProfile(name="vm", guest_user="u", guest_password="p"),
+                     "C:\\x\\a.bin", "/tmp/out")
+    assert isinstance(seen["kw"]["timeout"], int)
+    assert "copyfrom" in seen["argv"] and "C:\\x\\a.bin" in seen["argv"]

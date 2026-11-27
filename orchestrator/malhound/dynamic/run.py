@@ -185,14 +185,17 @@ class DynamicRunner:
         try:
             self.provider.guest_fetch(profile, GUEST_MANIFEST,
                                       str(out_dir))
-        except Exception:
+        except Exception as exc:
+            # A missing manifest and a broken fetch look the same to the
+            # caller, so say what the error was instead of asserting one.
             self.store.add_runtime_event(run_id, {
                 "ts": time.time(), "category": "artifact",
                 "operation": "guest_fetch",
                 "args": json.dumps({"guest_path": GUEST_MANIFEST}),
-                "result": "no artifact manifest in the guest; nothing "
-                          "to fetch",
-                "source": "orchestrator", "status": "collected"})
+                "result": "manifest not fetched (no manifest in the guest, "
+                          f"or the fetch failed): {type(exc).__name__}: "
+                          f"{exc}",
+                "source": "orchestrator", "status": "error"})
             return
         manifest = out_dir / "artifacts.txt"
         if not manifest.exists():

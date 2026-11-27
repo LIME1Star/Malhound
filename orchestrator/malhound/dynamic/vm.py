@@ -216,7 +216,7 @@ class VirtualBoxProvider:
                host_path, guest_path, "--username", profile.guest_user]
         if profile.guest_password:
             cmd += ["--password", profile.guest_password]
-        self._run(cmd, f"fetch {guest_path} from guest")
+        self._run(cmd, 300)  # int seconds: a str here raised TypeError (MH-007)
 
     def guest_exec(self, profile: VMProfile, exe: str,
                    args: list[str]) -> None:
