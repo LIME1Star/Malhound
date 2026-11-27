@@ -85,3 +85,35 @@ def test_decision_and_plain_titles_state_what_they_do():
         == "Sets up the function (stack frame)"
     assert _plain_title([I("1", "mov", "eax, ecx"), I("2", "add", "eax, 1")]) \
         == "Moves and combines values (2 instructions)"
+
+
+def test_loop_label_needs_a_real_cycle_not_a_backward_jump(monkeypatch):
+    monkeypatch.setattr(graphsem, "iat_map", lambda d, s: {})
+    # B (0x401000) is reached by a jump from A (0x401010, lower-address
+    # target) but nothing returns to A: not a loop. D/E form a real cycle.
+    A = _blk("0x401010", "0x401011", [_ins("0x401010", "jmp", "0x401000")])
+    B = _blk("0x401000", "0x401001", [_ins("0x401000", "ret")])
+    D = _blk("0x401020", "0x401021", [_ins("0x401020", "nop"),
+                                       _ins("0x401021", "jmp", "0x401030")])
+    E = _blk("0x401030", "0x401031", [_ins("0x401030", "nop"),
+                                       _ins("0x401031", "jmp", "0x401020")])
+    edges = [{"from": "0x401010", "to": "0x401000", "type": "jump"},
+             {"from": "0x401020", "to": "0x401030", "type": "jump"},
+             {"from": "0x401030", "to": "0x401020", "type": "jump"}]
+    fns = [{"va": "0x401010", "blocks": ["0x401010", "0x401000"]},
+           {"va": "0x401020", "blocks": ["0x401020", "0x401030"]}]
+    X = _blk("0x401018", "0x401019", [_ins("0x401018", "jmp", "0x401020")])
+    edges.append({"from": "0x401018", "to": "0x401020", "type": "jump"})
+    fns[1]["blocks"] = ["0x401018", "0x401020", "0x401030"]
+    s = annotate(b"", {}, [A, B, X, D, E], edges, fns)["blocks"]
+    assert s["0x401000"]["kind"] != "loop"
+    assert s["0x401020"]["kind"] == "loop"  # target of the real back edge
+
+
+def test_push_of_a_constant_is_not_called_a_register_save():
+    from malhound.graphsem import _plain_title
+    assert _plain_title([_ins("1", "push", "0x40e018")]) == \
+        "Pushes a value onto the stack"
+    assert _plain_title([_ins("1", "push", "esi")]) == "Saves a register"
+    assert _plain_title([_ins("1", "push", "dword ptr [ebp + 8]")]) == \
+        "Pushes a value onto the stack"

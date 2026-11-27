@@ -579,6 +579,9 @@ def _decision_title(ins: list[dict[str, Any]], calls: list[dict[str, Any]]) -> s
     return f"Decision: is {a} {words[0]} {b}?"
 
 
+_REG = re.compile(r"^(e|r)?(ax|bx|cx|dx|si|di|bp|sp)$|^r(8|9|1[0-5])[dwb]?$")
+
+
 def _plain_title(ins: list[dict[str, Any]]) -> str:
     mns = [i["mnemonic"] for i in ins]
     if not ins:
@@ -587,9 +590,13 @@ def _plain_title(ins: list[dict[str, Any]]) -> str:
     if mns[:2] == ["push", "mov"] and ops0[0] in ("ebp", "rbp") and \
             ops0[1].replace(" ", "") in ("ebp,esp", "rbp,rsp"):
         return "Sets up the function (stack frame)"
-    if mns and all(m in ("push", "pop") for m in mns):
+    if mns and all(m in ("push", "pop") for m in mns) and \
+            all(_REG.match(o.strip()) for o in ops0):
         return "Saves or restores registers" if len(mns) > 1 else \
             ("Saves a register" if mns[0] == "push" else "Restores a register")
+    if mns and all(m == "push" for m in mns):
+        return "Pushes a value onto the stack" if len(mns) == 1 else \
+            f"Pushes {len(mns)} values onto the stack"
     if mns == ["jmp"]:
         return "Jumps ahead (no work done here)"
     body = [i for i in ins if i["mnemonic"] not in ("jmp", "nop")]
@@ -631,15 +638,34 @@ def annotate(data: bytes, structure: dict[str, Any],
     out_e: dict[str, list[dict[str, Any]]] = {}
     for e in edges:
         out_e.setdefault(e["from"], []).append(e)
-    # back-edge targets (loop heads) per function: edge to a block that
-    # starts at or before the source in address order and is in the same fn
+    # loop heads: targets of DFS back edges (edge to a block still on the
+    # DFS stack), per function from its entry. Address order is NOT used:
+    # a jump to a lower address is not necessarily a loop.
     loop_heads: set[str] = set()
-    for e in edges:
-        if e["type"] == "call" or e["to"] == "0x-1":
+    for fn in functions:
+        if not fn["blocks"]:
             continue
-        if (fn_of.get(e["from"]) == fn_of.get(e["to"]) and fn_of.get(e["to"])
-                and int(e["to"], 16) <= int(e["from"], 16)):
-            loop_heads.add(e["to"])
+        mem = set(fn["blocks"])
+        state: dict[str, int] = {}
+        entry_b = fn["blocks"][0]
+        stack: list[tuple[str, int]] = [(entry_b, 0)]
+        state[entry_b] = 1
+        while stack:
+            node, i = stack[-1]
+            succ = [e["to"] for e in out_e.get(node, [])
+                    if e["type"] != "call" and e["to"] in mem]
+            if i < len(succ):
+                stack[-1] = (node, i + 1)
+                t = succ[i]
+                st_t = state.get(t)
+                if st_t == 1:
+                    loop_heads.add(t)
+                elif st_t is None:
+                    state[t] = 1
+                    stack.append((t, 0))
+            else:
+                state[node] = 2
+                stack.pop()
     entries = {fn["blocks"][0] for fn in functions if fn["blocks"]}
 
     sem_blocks: dict[str, Any] = {}
@@ -689,7 +715,7 @@ def annotate(data: bytes, structure: dict[str, Any],
             title = "Return to caller"
             kind, conf = "exit", "inferred"
         elif b["start"] in loop_heads:
-            title = "Loop: code repeats from here"
+            title = "Loop start: the code below can repeat"
             kind, conf = "loop", "inferred"
         elif {"cond_true", "cond_false"} & kinds:
             title = (_decision_title(b["instructions"], calls)
