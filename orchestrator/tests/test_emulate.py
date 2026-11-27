@@ -90,3 +90,16 @@ def test_find_stubs_scales_on_large_code(tmp_path):
     t0 = time.time()
     find_decode_stub_candidates(pe.read_bytes())
     assert time.time() - t0 < 10
+
+
+def test_overlapping_sections_do_not_crash_emulation(tmp_path):
+    """MH-006: page-rounded section spans that overlap raised UC_ERR_MAP
+    at map time and killed the whole emulation."""
+    pe = make_pe_with_code(tmp_path / "ov.exe", _xor_decode_stub(0x5A, b"http://overlap.test/x"), [])
+    b = bytearray(pe.read_bytes())
+    s = 0x98 + 224
+    # Second section starts inside the first section's page.
+    struct.pack_into("<I", b, s + 40 + 12, 0x1100)
+    out = emulate_range(bytes(b), 0x1000)
+    assert out["ran"] is True
+    assert any("overlap" in x for x in out["limitations"]), out["limitations"]

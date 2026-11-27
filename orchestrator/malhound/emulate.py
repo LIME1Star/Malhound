@@ -88,10 +88,34 @@ def emulate_range(data: bytes, start_rva: int, *,
 
     uc = Uc(UC_ARCH_X86, UC_MODE_64 if is64 else UC_MODE_32)
     # Map the image regions.
+    # Page-granular mapping: a region whose page-rounded span overlaps the
+    # next one (packed binaries, odd raw sizes) used to raise UC_ERR_MAP and
+    # kill the whole run (MH-006). Map only pages not yet mapped, write each
+    # region over the shared pages, and record that overlap happened.
+    mapped_pages: set[int] = set()
+    overlaps: list[str] = []
     for r in image.regions:
-        size = (len(r["bytes"]) + 0xFFF) & ~0xFFF
-        uc.mem_map(r["va"], size)
+        lo = r["va"] & ~0xFFF
+        hi = (r["va"] + len(r["bytes"]) + 0xFFF) & ~0xFFF
+        page = lo
+        while page < hi:
+            if page in mapped_pages:
+                if r["name"] not in overlaps:
+                    overlaps.append(r["name"])
+                page += 0x1000
+                continue
+            run_end = page
+            while run_end < hi and run_end not in mapped_pages:
+                run_end += 0x1000
+            uc.mem_map(page, run_end - page)
+            mapped_pages.update(range(page, run_end, 0x1000))
+            page = run_end
         uc.mem_write(r["va"], bytes(r["bytes"]))
+    if overlaps:
+        out["limitations"].append(
+            "Sections overlap in memory (" + ", ".join(overlaps) +
+            "); later sections overwrite shared pages, so the emulated "
+            "image may differ from what the loader would build.")
     uc.mem_map(STACK_VA, STACK_SIZE)
     sp = STACK_VA + STACK_SIZE - 0x100
     # Scratch buffers for pointer registers: stubs entered mid-function
