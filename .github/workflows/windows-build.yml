@@ -64,6 +64,13 @@ jobs:
         run: npm ci
         working-directory: gui
 
+      - name: GUI unit tests (layout, timeline, jobs)
+        run: |
+          npm run test:layout
+          npm run test:timeline
+          npm run test:jobs
+        working-directory: gui
+
       - name: Build Tauri NSIS bundle
         uses: tauri-apps/tauri-action@v0
         env:
