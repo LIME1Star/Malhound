@@ -537,3 +537,41 @@ def test_while_with_a_second_exit_is_not_a_plain_while():
     out = _fn([H, B, Y, X], edges, "0x100")
     assert "while (" not in out
     assert "goto loc_00000100" in out
+
+
+def test_while_header_instructions_run_every_iteration():
+    # H: mov eax,[esi]; cmp eax,3; jne X.  Body: add ebx,1; jmp H.
+    # The mov must be inside the loop, not hoisted above it.
+    H = _b("0x100", "0x102", ("mov", "eax, dword ptr [esi]"),
+           ("cmp", "eax, 3"), ("je", "0x120"))
+    B = _b("0x104", "0x105", ("add", "ebx, 1"), ("jmp", "0x100"))
+    X = _b("0x120", "0x120", ("ret", ""))
+    E = lambda f, t, ty: {"from": f, "to": t, "type": ty}
+    edges = [E("0x100", "0x120", "cond_true"), E("0x100", "0x104", "cond_false"),
+             E("0x104", "0x100", "jump")]
+    out = _fn([H, B, X], edges, "0x100")
+    body = out.split("\n", 4)[-1]
+    assert "while (1) {" in body
+    lines = [l.strip() for l in body.split("\n")]
+    w = lines.index("while (1) {")
+    assert lines[w + 1].startswith("eax = ")  # header load inside the loop
+    assert "if (!(eax == 3)) break;" in lines or "if (eax == 3) break;" in lines
+
+
+def test_for_loop_recognized_only_with_init_condition_and_step():
+    from malhound.pseudoc import _forify
+    src = ["    i = 0;", "    while (i < 10) {", "        sub_00001000();",
+           "        i += 1;", "    }"]
+    assert _forify(src) == ["    for (i = 0; i < 10; i += 1) {",
+                            "        sub_00001000();", "    }"]
+    # no init directly before the while: untouched
+    src2 = ["    x = 5;", "    y = 1;", "    while (i < 10) {",
+            "        i += 1;", "    }"]
+    assert _forify(src2) == src2
+    # variable not in the condition: untouched
+    src3 = ["    i = 0;", "    while (n < 10) {", "        i += 1;", "    }"]
+    assert _forify(src3) == src3
+    # a label inside the body (goto target): untouched
+    src4 = ["    i = 0;", "    while (i < 3) {", "    loc_00001010:",
+            "        i += 1;", "    }"]
+    assert _forify(src4) == src4

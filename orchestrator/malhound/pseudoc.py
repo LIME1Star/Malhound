@@ -188,6 +188,66 @@ def _clobbers_between(flag_ins: dict[str, Any],
     return False
 
 
+_ID = r"[A-Za-z_][A-Za-z0-9_]*"
+
+
+def _forify(lines: list[str]) -> list[str]:
+    """Rewrite `V = init; while (C) { ...; V += k; }` as a for loop.
+    Text-level and strict: the init is the line right before the while,
+    the step is the last statement of the body, V occurs in C, and no
+    label sits inside the body (a goto into the body would bypass the
+    init). Pseudo-C has no continue, so the rewrite never changes flow."""
+    out = list(lines)
+    i = 1
+    while i < len(out):
+        m = re.match(rf"^(\s*)while \((.*)\) \{{$", out[i])
+        init = re.match(rf"^\s*({_ID}) = (.+);$", out[i - 1])
+        if not (m and init):
+            i += 1
+            continue
+        pad, cond = m.group(1), m.group(2)
+        var = init.group(1)
+        end = None
+        for j in range(i + 1, len(out)):
+            if out[j] == pad + "}":
+                end = j
+                break
+            if not out[j].startswith(pad + "    "):
+                break
+        if end is None or end - i < 2:
+            i += 1
+            continue
+        step = re.match(rf"^\s*{re.escape(var)} ([+-]=) (.+);$", out[end - 1])
+        body = out[i + 1:end - 1]
+        if (step and re.search(rf"\b{re.escape(var)}\b", cond)
+                and not any(re.match(r"^\s*loc_[0-9A-F]{8}:$", b)
+                            for b in body)
+                and not any(re.search(rf"\b{re.escape(var)}\b", b)
+                            and re.match(r"^\s*(break|goto)", b.strip())
+                            for b in body)):
+            head = (f"{pad}for ({var} = {init.group(2)}; {cond}; "
+                    f"{var} {step.group(1)} {step.group(2)}) {{")
+            out[i - 1:end + 1] = [head] + body + [pad + "}"]
+            continue
+        i += 1
+    return out
+
+
+def _not(c: str) -> str:
+    """Logical negation without stacking '!(!(' pairs."""
+    if c.startswith("!(") and c.endswith(")"):
+        inner, depth = c[2:-1], 0
+        ok = True
+        for ch in inner:
+            depth += (ch == "(") - (ch == ")")
+            if depth < 0:
+                ok = False
+                break
+        if ok and depth == 0:
+            return inner
+    return f"!({c})"
+
+
 def _cond_split(block: dict[str, Any]) -> tuple[str, int] | None:
     """(condition, index of the cmp/test) for a block ending in cmp/test
     + jcc, allowing only flag-preserving instructions in between."""
@@ -631,7 +691,7 @@ def structure_function(name: str, fn_blocks: list[str],
                         break
                 if not ok:
                     continue
-                cond = r[0] if arm == "true" else f"!({r[0]})"
+                cond = r[0] if arm == "true" else _not(r[0])
                 return body, c, cond
         return None
 
@@ -676,10 +736,17 @@ def structure_function(name: str, fn_blocks: list[str],
                                 and not any(has_indirect(b) for b in body)
                                 and single_entry(body, cur)):
                             done.add(cur)
-                            lines.extend(indent + l
-                                         for l in _head_body(blk))
-                            c = cond if arm == "true" else f"!({cond})"
-                            lines.append(indent + f"while ({c}) {{")
+                            c = cond if arm == "true" else _not(cond)
+                            hb = _head_body(blk)
+                            if hb:
+                                # the header's own instructions run on
+                                # every iteration, before the test:
+                                # while (1) { head; if (!c) break; ... }
+                                lines.append(indent + "while (1) {")
+                                lines.extend(indent + "    " + l for l in hb)
+                                lines.append(indent + f"    if ({_not(c)}) break;")
+                            else:
+                                lines.append(indent + f"while ({c}) {{")
                             lines.extend(structure_region(
                                 body, indent + "    ",
                                 frozenset({cur}), depth + 1))
@@ -703,7 +770,7 @@ def structure_function(name: str, fn_blocks: list[str],
                             done.add(cur)
                             lines.extend(indent + l
                                          for l in _head_body(blk))
-                            c = cond if arm == "true" else f"!({cond})"
+                            c = cond if arm == "true" else _not(cond)
                             lines.append(indent + f"if ({c}) {{")
                             lines.extend(structure_region(
                                 region, indent + "    ",
@@ -777,7 +844,7 @@ def structure_function(name: str, fn_blocks: list[str],
                                     lines.append(indent + "}")
                                 else:
                                     lines.append(
-                                        indent + f"if (!({cond})) {{")
+                                        indent + f"if ({_not(cond)}) {{")
                                     lines.extend(structure_region(
                                         else_set, indent + "    ",
                                         frozenset({m}), depth + 1))
@@ -820,7 +887,7 @@ def structure_function(name: str, fn_blocks: list[str],
         if g and int(g.group(1), 16) not in labelled:
             ln += "  /* target is inside a structured construct */"
         final.append(ln)
-    lines = final
+    lines = _forify(final)
     header = [f"// {name} - stage-2 lifting: if/else diamonds, early"
               " returns, while and do-while loops structured;",
               "// no type recovery; unshaped regions keep stage-1 asm"
