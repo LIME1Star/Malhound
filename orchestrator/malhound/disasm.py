@@ -98,6 +98,10 @@ def disassemble_sample(data: bytes, max_instructions: int = 200_000) -> dict[str
                 f"could not be decoded as instructions; these regions may be "
                 f"data, padding or anti-disassembly. Coverage is not complete.")
 
+    if len(insns) >= max_instructions:
+        out["limitations"].append(
+            f"Stopped at the {max_instructions} instruction limit; later "
+            f"code was not disassembled. Coverage is incomplete.")
     out["instruction_count"] = len(insns)
 
     # Candidate functions: targets of direct calls + function prologues.

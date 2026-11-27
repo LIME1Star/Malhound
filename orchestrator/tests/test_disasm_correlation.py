@@ -162,3 +162,14 @@ def test_no_imports_no_hypotheses(store, tmp_path):
     run_static_analysis(store, ctx, sid)
     assert correlate_sample(store, sid) == []
     assert store.hypotheses_for(sid) == []
+
+
+def test_pe_sweep_truncation_is_disclosed(tmp_path):
+    """MH-010: the PE path stopped at the instruction cap silently."""
+    from malhound.disasm import disassemble_sample
+    pe = make_pe_with_code(tmp_path / "c.exe", b"\x90" * 64 + b"\xc3", [])
+    r = disassemble_sample(pe.read_bytes(), max_instructions=10)
+    assert r["instruction_count"] == 10
+    assert any("instruction limit" in x for x in r["limitations"])
+    full = disassemble_sample(pe.read_bytes())
+    assert not any("instruction limit" in x for x in full["limitations"])
