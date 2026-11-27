@@ -129,6 +129,9 @@ class CFGBuilder:
         # original block start -> block now owning its terminator, so
         # edges added after a split still come from the right block
         self._edge_src: dict[int, int] = {}
+        # indexes so a block split is not O(all edges + all functions)
+        self._edges_from: dict[str, list[dict[str, Any]]] = {}
+        self._block_fn: dict[str, int] = {}
 
     # -- helpers ------------------------------------------------------
 
@@ -152,9 +155,11 @@ class CFGBuilder:
         if pair in self._edge_pairs:
             return  # one edge per (from, to); first discovery's type wins
         self._edge_pairs.add(pair)
-        self.edges.append({"from": f"0x{src:x}" if src >= 0 else "0x-1",
-                           "to": f"0x{dst:x}" if dst >= 0 else "0x-1",
-                           "type": kind})
+        e = {"from": f"0x{src:x}" if src >= 0 else "0x-1",
+             "to": f"0x{dst:x}" if dst >= 0 else "0x-1",
+             "type": kind}
+        self.edges.append(e)
+        self._edges_from.setdefault(e["from"], []).append(e)
 
     def _covering_block(self, va: int) -> int | None:
         """Start of the already-built block whose span strictly contains
@@ -192,19 +197,23 @@ class CFGBuilder:
         self.visited_block_starts.add(va)
         self._edge_src[start] = va
         src_hex, dst_hex = f"0x{start:x}", f"0x{va:x}"
-        for e in self.edges:
-            if e["from"] == src_hex:
+        moved = self._edges_from.pop(src_hex, [])
+        self._edges_from[dst_hex] = moved
+        for e in moved:
+            if True:
                 to = -1 if e["to"] == "0x-1" else int(e["to"], 16)
                 self._edge_pairs.discard((start, to))
                 e["from"] = dst_hex
                 self._edge_pairs.add((va, to))
         # head now falls through into the tail
         self._edge_pairs.add((start, va))
-        self.edges.append({"from": src_hex, "to": dst_hex, "type": "jump"})
-        for fn in self.functions.values():
-            if src_hex in fn["blocks"]:
-                fn["blocks"].append(dst_hex)
-                break
+        ne = {"from": src_hex, "to": dst_hex, "type": "jump"}
+        self.edges.append(ne)
+        self._edges_from[src_hex] = [ne]
+        owner = self._block_fn.get(src_hex)
+        if owner is not None:
+            self.functions[owner]["blocks"].append(dst_hex)
+            self._block_fn[dst_hex] = owner
         return True
 
     def _new_function(self, va: int, kind: str, candidate: bool) -> None:
@@ -483,6 +492,7 @@ class CFGBuilder:
             owner = self._find_owner(va)
             if owner is not None:
                 self.functions[owner]["blocks"].append(f"0x{va:x}")
+                self._block_fn.setdefault(f"0x{va:x}", owner)
 
     def reached_bytes(self) -> RangeSet:
         return self.covered_bytes
