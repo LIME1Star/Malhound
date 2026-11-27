@@ -57,7 +57,7 @@ region structuring over the CFG: if/else diamonds (nested, multi-block
 arms), early-return guards and single-header while loops, matched via
 post-dominator analysis with strict single-entry and no-indirect-exit
 guards; everything else keeps stage-1 lines. Progress on the current
-real sample: 2 of 125 functions structured -> 72 of 125 (57%),
+real sample: 2 of 125 functions structured -> 44 of 110 non-thunk functions (40%, strict, goto not counted),
 measured 2026-11-26; conditions lift on 735 of 842 conditional heads.
 Two builder bugs this exposed were fixed first: mid-block branch
 targets now split blocks, and duplicate edges are gone.
