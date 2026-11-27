@@ -1,3 +1,4 @@
+import { layoutCfg } from "../lib/cfglayout";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
@@ -106,8 +107,8 @@ function Ops({ text, targets }: { text: string; targets: Set<string> }) {
   return <>{out}</>;
 }
 
-// Layered layout: longest-path layering from the entry block, back edges
-// ignored for layering but drawn. Deterministic; no physics.
+// Layered layout from lib/cfglayout (barycenter ordering, centered rows,
+// iterative back-edge detection). Deterministic; no physics.
 function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
   const starts = new Set(fn.blocks);
   const out = new Map<string, Edge[]>();
@@ -117,48 +118,23 @@ function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[]) {
       out.get(e.from)!.push(e);
     }
   }
-  const layer = new Map<string, number>();
-  const order: string[] = [];
-  const visit = (va: string, l: number, stack: Set<string>) => {
-    if (stack.has(va)) return; // back edge
-    if ((layer.get(va) ?? -1) < l) layer.set(va, l);
-    if (!order.includes(va)) order.push(va);
-    stack.add(va);
-    for (const e of out.get(va) ?? []) visit(e.to, l + 1, stack);
-    stack.delete(va);
-  };
-  visit(fn.va, 0, new Set());
-  for (const s of fn.blocks) if (!layer.has(s)) visit(s, 0, new Set());
-
-  const byLayer = new Map<number, string[]>();
-  for (const [va, l] of layer) {
-    if (!byLayer.has(l)) byLayer.set(l, []);
-    byLayer.get(l)!.push(va);
-  }
-  for (const arr of byLayer.values())
-    arr.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-
+  const nodes = fn.blocks
+    .filter((v) => blockMap.has(v))
+    .map((v) => ({ id: v, h: nodeHeight(blockMap.get(v)!) }));
+  const r = layoutCfg(
+    nodes,
+    edges.filter((e) => starts.has(e.from) && starts.has(e.to)),
+    fn.va,
+    NODE_W,
+    40,
+    64
+  );
   const pos = new Map<string, { x: number; y: number; h: number }>();
-  const GAP_X = 40;
-  const GAP_Y = 64;
-  const layers = [...byLayer.keys()].sort((a, b) => a - b);
-  let y = 0;
-  let maxW = 100;
-  for (const l of layers) {
-    const row = byLayer.get(l)!;
-    let x = 0;
-    let rowH = 0;
-    for (const va of row) {
-      const b = blockMap.get(va)!;
-      const h = nodeHeight(b);
-      pos.set(va, { x, y, h });
-      x += NODE_W + GAP_X;
-      rowH = Math.max(rowH, h);
-    }
-    maxW = Math.max(maxW, x - GAP_X);
-    y += rowH + GAP_Y;
+  for (const n of nodes) {
+    const p = r.pos.get(n.id)!;
+    pos.set(n.id, { x: p.x, y: p.y, h: n.h });
   }
-  return { pos, out, width: maxW, height: y - GAP_Y };
+  return { pos, out, back: r.back, width: r.width, height: r.height };
 }
 
 function edgeColor(t: string): string {
@@ -472,8 +448,12 @@ export function CodeWorkspace({
     const w = el.clientWidth - 48;
     const h = el.clientHeight - 48;
     if (w <= 0 || h <= 0) return;
-    const k = Math.min(1, w / lay.width, h / lay.height);
-    setView({ x: 24 + Math.max(0, (w - lay.width * k) / 2), y: 24, k });
+    const fw = lay.width + (lay.back.size ? 56 : 0); // room for back-edge loops
+    // whole-graph fit, but never below 25% (unreadable): large functions
+    // open at the entry block, readable, and the analyst pans down
+    const kAll = Math.min(1, w / fw, h / lay.height);
+    const k = kAll >= 0.25 ? kAll : Math.max(kAll, Math.min(0.25, w / fw));
+    setView({ x: 24 + Math.max(0, (w - fw * k) / 2), y: 24, k });
   }, [lay]);
 
   useEffect(fitGraph, [fnSel, lay?.width, lay?.height]);
@@ -804,10 +784,10 @@ export function CodeWorkspace({
                     const a = lay.pos.get(e.from);
                     const bpos = lay.pos.get(e.to);
                     if (!a || !bpos) return null;
-                    const back = bpos.y <= a.y;
-                    const x1 = a.x + NODE_W / 2;
+                    const back = lay.back.has(e.from + ">" + e.to);
+                    const x1 = back ? a.x + NODE_W : a.x + NODE_W / 2;
                     const y1 = back ? a.y + a.h / 2 : a.y + a.h;
-                    const x2 = bpos.x + NODE_W / 2;
+                    const x2 = back ? bpos.x + NODE_W : bpos.x + NODE_W / 2;
                     const y2 = back ? bpos.y + bpos.h / 2 : bpos.y;
                     const col = edgeColor(e.type);
                     const mk =
@@ -819,10 +799,15 @@ export function CodeWorkspace({
                         ? "arr-c"
                         : "arr-j";
                     const mx = (x1 + x2) / 2;
+                    const side = lay.width + 24 + (i % 4) * 8;
                     return (
                       <path
                         key={from + e.to + i}
-                        d={`M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`}
+                        d={
+                          back
+                            ? `M ${x1} ${y1} C ${side} ${y1}, ${side} ${y2}, ${x2} ${y2}`
+                            : `M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`
+                        }
                         fill="none"
                         stroke={col}
                         strokeWidth={1.5}
