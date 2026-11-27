@@ -1,6 +1,7 @@
 import { edgePoints, edgeSvgPath, layoutCfg } from "../lib/cfglayout";
 import { BlockSem, evidenceLines, nodeColor, wrapTitle } from "../lib/graphlabel";
 import { buildView, GView } from "../lib/graphgroup";
+import { CallGraph } from "./CallGraph";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
@@ -218,8 +219,8 @@ export function CodeWorkspace({
   const [insSel, setInsSel] = useState<Ins | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
   const fxTab = (window as any).__MALHOUND_FIXTURE__?.initialMidTab;
-  const [midTab, setMidTab] = useState<"listing" | "pseudoc">(
-    fxTab === "pseudoc" ? "pseudoc" : "listing");
+  const [midTab, setMidTab] = useState<"listing" | "pseudoc" | "callgraph">(
+    fxTab === "pseudoc" ? "pseudoc" : fxTab === "callgraph" ? "callgraph" : "listing");
   const [pseudoc, setPseudoc] = useState<any>(null);
   const [noteKind, setNoteKind] = useState("comment");
   const [noteText, setNoteText] = useState("");
@@ -589,7 +590,20 @@ export function CodeWorkspace({
             >
               Pseudocode
             </button>
+            <button
+              className={"codetab" + (midTab === "callgraph" ? " sel" : "")}
+              onClick={() => setMidTab("callgraph")}
+              title="Who calls this function and what it calls, with behaviors rolled up from callees"
+            >
+              Call graph
+            </button>
           </div>
+          {midTab === "callgraph" && fn && (
+            <div style={{ overflow: "auto", flex: 1 }}>
+              <CallGraph cfg={cfg} focus={fn.va} nameOf={nameOf}
+                onPick={(va) => setFnSel(va)} />
+            </div>
+          )}
           {midTab === "pseudoc" && (
             <div className="pseudocview mono">
               {!pseudoc ? (

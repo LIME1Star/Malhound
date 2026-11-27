@@ -723,3 +723,6 @@ td .mono, td.mono { color: var(--info); }
   border: 1px solid var(--line); cursor: crosshair; max-width: 140px; }
 .gminin { fill: #38506a; }
 .gminiv { fill: #5ea2ef22; stroke: #5ea2ef; stroke-width: 1; }
+.cgview { min-width: 0; }
+.cgsvg .gnode { cursor: pointer; }
+.tb-btn.sel { background: #1d3a5c; border-color: #5ea2ef; }
