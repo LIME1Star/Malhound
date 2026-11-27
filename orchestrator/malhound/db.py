@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
     vm_profile TEXT NOT NULL,
     started_at REAL,
     ended_at REAL,
-    status TEXT NOT NULL DEFAULT 'pending',  -- pending | running | stopped | completed | failed | refused
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | running | stopped | stop_failed | completed | failed | refused
     isolation_report TEXT NOT NULL DEFAULT '{}',  -- JSON: what was verified
     limitations TEXT NOT NULL DEFAULT '[]'        -- JSON: collection gaps
 );

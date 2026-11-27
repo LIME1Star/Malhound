@@ -538,3 +538,19 @@ def test_report_coverage_follows_sample_id_not_file_name(tmp_path):
     data = build_report_data(store, inv)
     by_id = {s["sample_id"]: s for s in data["samples"]}
     assert by_id[sa]["coverage_ratio"] > by_id[sb]["coverage_ratio"]
+
+
+def test_stop_run_reports_stop_failed_when_poweroff_fails(store, tmp_path):
+    """MH-016: status was 'stopped' even if poweroff raised."""
+    class NoPoweroff(FetchProvider):
+        def poweroff(self, name):
+            raise RuntimeError("VBoxManage controlvm poweroff failed")
+
+    provider = NoPoweroff(GOOD_VM, guest_files={})
+    runner, sid, rid = _running_run(store, tmp_path, provider)
+    runner.stop_run(rid)
+    status = store.db.execute(
+        "SELECT status FROM analysis_runs WHERE id=?", (rid,)).fetchone()[0]
+    assert status == "stop_failed"
+    ev = [e for e in runner.timeline(rid) if e["operation"] == "poweroff"]
+    assert ev and "poweroff failed" in ev[0]["result"]

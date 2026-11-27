@@ -149,6 +149,7 @@ class DynamicRunner:
         row = self.store.db.execute(
             "SELECT sample_id, vm_profile FROM analysis_runs WHERE id=?",
             (run_id,)).fetchone()
+        poweroff_error = ""
         profile = self._profiles.pop(run_id, None)
         if row:
             if profile is None:
@@ -166,12 +167,19 @@ class DynamicRunner:
             self._extract_run_iocs(run_id, row["sample_id"])
             try:
                 self.provider.poweroff(row["vm_profile"])
-            except Exception:
-                pass  # recorded as stopped either way; power loss also
-                      # ends the guest - nothing left running on the host
+            except Exception as exc:
+                # Do not claim 'stopped' when the VM may still be running
+                # (MH-016): record the failure and a distinct state.
+                poweroff_error = f"{type(exc).__name__}: {exc}"
+                self.store.add_runtime_event(run_id, {
+                    "ts": time.time(), "category": "vm",
+                    "operation": "poweroff", "args": "{}",
+                    "result": f"poweroff failed: {poweroff_error}",
+                    "source": "orchestrator", "status": "error"})
         self.store.db.execute(
-            "UPDATE analysis_runs SET status='stopped', ended_at=? WHERE id=?",
-            (time.time(), run_id))
+            "UPDATE analysis_runs SET status=?, ended_at=? WHERE id=?",
+            ("stop_failed" if poweroff_error else "stopped",
+             time.time(), run_id))
         self.store.db.commit()
 
     def _fetch_guest_artifacts(self, run_id: int, sample_id: int,

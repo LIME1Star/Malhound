@@ -460,6 +460,7 @@ td .mono, td.mono { color: var(--info); }
 .chip.refused { border-color: #e06c6055; color: var(--bad); }
 .chip.pending { border-color: #d3a04055; color: var(--warn); }
 .chip.running { border-color: #46b16455; color: var(--ok); }
+.chip.stop_failed { border-color: #d3a04066; color: var(--warn); }
 .chip.stopped, .chip.completed { border-color: #5ea2ef44; color: var(--info); }
 .rvm { color: var(--text-faint); font-size: 12.5px; }
 .timeline { margin-top: 12px; border-top: 1px solid var(--line);
