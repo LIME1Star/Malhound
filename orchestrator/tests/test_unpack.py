@@ -140,6 +140,12 @@ def test_find_carve_candidates_no_overlap(tmp_path):
     assert find_carve_candidates(pe, deep, st) == []
 
 
+needs_putty = pytest.mark.skipif(
+    not Path("/tmp/putty64.exe").exists(),
+    reason="/tmp/putty64.exe (real sample) not present")
+
+
+@needs_putty
 def test_pe_summary_dlls_and_notable_apis(tmp_path):
     # putty64: real PE with a normal import table
     from malhound.unpack import _pe_summary

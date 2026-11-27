@@ -1,4 +1,5 @@
 """Deep PE analysis tests, including real binaries."""
+import pytest
 import struct
 from pathlib import Path
 
@@ -71,6 +72,12 @@ def test_rich_header_decoded(tmp_path):
     assert rich["entries"][0]["count"] == 7
 
 
+needs_putty = pytest.mark.skipif(
+    not Path("/tmp/putty64.exe").exists(),
+    reason="/tmp/putty64.exe (real sample) not present")
+
+
+@needs_putty
 def test_real_putty64():
     data = Path("/tmp/putty64.exe").read_bytes()
     if not data:
@@ -89,6 +96,7 @@ def test_non_pe_safe():
     assert "note" in out
 
 
+@needs_putty
 def test_resource_leaf_entries_enumerated():
     # putty64 has version/manifest/icon resources: leaves must appear with
     # size and entropy, and named types must not be dropped silently.
