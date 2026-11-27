@@ -414,3 +414,16 @@ def test_jump_table_surfaces_as_switch_comment():
                              jump_tables=jts)
     assert "/* switch: jump table at 0x2000, 7 resolved cases" in out
     assert "if (" not in out  # indirect exit: shape refused, table noted
+
+
+def test_x64_frame_registers_and_no_slot_collision():
+    """MH-005: rbp/rsp slots were left as raw pointer math, and
+    [ebp-0x10] / [ebp+0x10] both became var_10."""
+    assert lift_instruction(
+        ins("0x1", "mov", "qword ptr [rbp - 0x10], rax")) == "var_10 = rax;"
+    assert lift_instruction(
+        ins("0x2", "mov", "rax, qword ptr [rsp + 0x8]")) == "rax = var_08;"
+    local = lift_instruction(ins("0x3", "mov", "eax, dword ptr [ebp - 0x10]"))
+    arg = lift_instruction(ins("0x4", "mov", "eax, dword ptr [ebp + 0x10]"))
+    assert local == "eax = var_10;" and arg == "eax = arg_10;"
+    assert local != arg

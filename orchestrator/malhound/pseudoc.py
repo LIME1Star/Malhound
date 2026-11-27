@@ -20,7 +20,7 @@ _REGS_64 = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
 _REGS_32 = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp"}
 
 _STACK_RE = re.compile(
-    r"(?:dword|qword|word|byte)\s+ptr\s+\[(e?[sb]p)\s*([+-])\s*"
+    r"(?:dword|qword|word|byte)\s+ptr\s+\[([er]?[sb]p)\s*([+-])\s*"
     r"(0x[0-9a-f]+|\d+)\]",
     re.IGNORECASE)
 
@@ -43,7 +43,14 @@ def _stack_var(op: str) -> str | None:
     off_s = m.group(3).lower()
     off = int(off_s, 16) if off_s.startswith("0x") else int(off_s)
     sign = -off if m.group(2) == "-" else off
-    return f"var_{abs(sign):02X}"
+    base = m.group(1).lower()
+    if base.endswith("bp"):
+        # Frame-pointer based: below the frame pointer is a local, above it
+        # is the saved frame/return address/arguments. Separate namespaces
+        # so [ebp-0x10] and [ebp+0x10] cannot collide (MH-005).
+        return f"var_{-sign:02X}" if sign < 0 else f"arg_{sign:02X}"
+    # Stack-pointer based: offsets are slots above the current sp.
+    return f"var_{sign:02X}" if sign >= 0 else f"var_m{-sign:02X}"
 
 
 def _operand(op: str) -> str | None:
