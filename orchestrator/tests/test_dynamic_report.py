@@ -516,3 +516,25 @@ def test_real_guest_fetch_passes_an_int_timeout_and_builds_the_command(monkeypat
                      "C:\\x\\a.bin", "/tmp/out")
     assert isinstance(seen["kw"]["timeout"], int)
     assert "copyfrom" in seen["argv"] and "C:\\x\\a.bin" in seen["argv"]
+
+
+def test_report_coverage_follows_sample_id_not_file_name(tmp_path):
+    """MH-013: two samples sharing a file name got each other's coverage."""
+    import threading
+    from malhound.analysis.static_analysis import run_static_analysis
+    from malhound.jobs import JobContext
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("dup")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    pa = make_min_pe(tmp_path / "a" / "same.exe")
+    pb = tmp_path / "b" / "same.exe"
+    pb.write_bytes(pa.read_bytes() + b"\x00extra")
+    sa = import_sample(store, inv, pa)
+    sb = import_sample(store, inv, pb)
+    ctx = JobContext(store, store.job_create("static", "sample", sa),
+                     threading.Event())
+    run_static_analysis(store, ctx, sa)          # only the first is analysed
+    data = build_report_data(store, inv)
+    by_id = {s["sample_id"]: s for s in data["samples"]}
+    assert by_id[sa]["coverage_ratio"] > by_id[sb]["coverage_ratio"]

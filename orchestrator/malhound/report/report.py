@@ -65,6 +65,7 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                     if m["rule"] not in yara:
                         yara.append(m["rule"])
         samples.append({
+            "sample_id": s["id"],
             "identity": {k: s[k] for k in
                          ("sha256", "md5", "sha1", "size", "file_name",
                           "detected_type", "imported_at", "analysis_status")},
@@ -109,9 +110,8 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
     audit = audit_investigation(store, inv_id)
     audit_by_sid = {a["sample_id"]: a for a in audit["samples"]}
     for sm in samples:
-        a = audit_by_sid.get(
-            next(s2["id"] for s2 in store.list_samples(inv_id)
-                 if s2["file_name"] == sm["identity"]["file_name"]))
+        # Keyed by sample id: two samples may share a file name (MH-013).
+        a = audit_by_sid.get(sm["sample_id"])
         if a:
             sm["coverage"] = a["coverage"]
             sm["coverage_ratio"] = a["coverage_ratio"]
