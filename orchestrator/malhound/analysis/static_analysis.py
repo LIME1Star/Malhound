@@ -135,7 +135,11 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
                          | {"string_count": len(f["strings"])}
                          for f in xor_hits],
         "stack_strings": stack_hits,
-        "limitations": "Multi-byte and rolling-key XOR are out of scope; "
+        "stack_strings_status": "not_attempted",
+        "limitations": "Stack strings were NOT searched in this pipeline "
+                       "(empty list means not attempted, not none found; "
+                       "run Decode strings after disassembly). "
+                       "Multi-byte and rolling-key XOR are out of scope; "
                        "runtime-generated strings are only visible to "
                        "dynamic analysis.",
     })

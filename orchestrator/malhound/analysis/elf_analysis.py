@@ -51,7 +51,11 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
                          | {"string_count": len(f["strings"])}
                          for f in hits],
         "stack_strings": [],
-        "limitations": "Multi-byte and rolling-key XOR are out of scope; "
+        "stack_strings_status": "not_attempted",
+        "limitations": "Stack strings were NOT searched in this pipeline "
+                       "(empty list means not attempted, not none found; "
+                       "run Decode strings after disassembly). "
+                       "Multi-byte and rolling-key XOR are out of scope; "
                        "runtime-generated strings are only visible to "
                        "dynamic analysis.",
     })

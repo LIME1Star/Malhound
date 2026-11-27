@@ -32,3 +32,18 @@ def test_rules_job_completes_on_xor_pe(tmp_path):
     dispatch("run_static_analysis", {"sample_id": sid, "data_dir": d})
     r = dispatch("run_rules", {"sample_id": sid, "data_dir": d})
     assert "capabilities" in r and "yara" in r
+
+
+def test_default_pipeline_says_stack_strings_were_not_attempted(tmp_path):
+    """MH-011: an empty stack_strings list read as 'none found'."""
+    pe = make_min_pe(tmp_path / "x.exe")
+    d = str(tmp_path / "data")
+    inv = dispatch("create_investigation", {"name": "t", "data_dir": d})["id"]
+    sid = dispatch("import_sample", {"investigation_id": inv, "path": str(pe),
+                                     "data_dir": d})["sample_id"]
+    dispatch("run_static_analysis", {"sample_id": sid, "data_dir": d})
+    f = [x for x in dispatch("get_findings", {"sample_id": sid, "data_dir": d})
+         if x["kind"] == "decoded_strings"][-1]["data"]
+    assert f["stack_strings"] == []
+    assert f["stack_strings_status"] == "not_attempted"
+    assert "NOT searched" in f["limitations"]
