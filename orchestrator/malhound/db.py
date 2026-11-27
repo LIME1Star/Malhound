@@ -288,6 +288,18 @@ class Store:
                        md5: str, sha1: str, file_name: str,
                        imported_at: float, detected_type: str,
                        analysis_status: str) -> int:
+        import hashlib
+        actual = {"sha256": hashlib.sha256(raw).hexdigest(),
+                  "md5": hashlib.md5(raw).hexdigest(),
+                  "sha1": hashlib.sha1(raw).hexdigest()}
+        claimed = {"sha256": sha256, "md5": md5, "sha1": sha1}
+        bad = [k for k in actual if actual[k] != str(claimed[k]).lower()]
+        if bad:
+            # A tampered or corrupt project must not store bytes under a
+            # hash they do not have (MH-014).
+            raise ValueError(
+                f"project sample '{file_name}' does not match its recorded "
+                f"{'/'.join(bad)}; refusing to import it")
         dest = self.root / "samples" / sha256
         dest.parent.mkdir(parents=True, exist_ok=True)
         if not dest.exists():

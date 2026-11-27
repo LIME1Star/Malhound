@@ -73,3 +73,22 @@ def test_import_rejects_foreign_files(tmp_path):
     with pytest.raises(ValueError):
         import_project(store, str(bad))
     store.close()
+
+
+def test_import_rejects_bytes_that_do_not_match_recorded_hash(tmp_path):
+    """MH-014: samples were stored under the claimed sha256 unchecked."""
+    import base64
+    import json
+    import pytest
+    store, inv, sid = _filled_store(tmp_path)
+    dest = tmp_path / "p.json"
+    export_project(store, inv, str(dest))
+    doc = json.loads(dest.read_text())
+    raw = bytearray(base64.b64decode(doc["samples"][0]["bytes_b64"]))
+    raw[-1] ^= 0xFF
+    doc["samples"][0]["bytes_b64"] = base64.b64encode(bytes(raw)).decode()
+    dest.write_text(json.dumps(doc))
+    fresh = Store(tmp_path / "data2")
+    with pytest.raises(ValueError, match="does not match"):
+        import_project(fresh, str(dest))
+    assert not list((fresh.root / "samples").glob("*"))
