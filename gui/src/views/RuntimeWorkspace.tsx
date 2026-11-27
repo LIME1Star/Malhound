@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Timeline } from "./Timeline";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
 import { RunDiff } from "./RunDiff";
@@ -396,24 +397,11 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             </div>
           ))}
           {runSel != null && (
-            <div className="timeline">
-              <h4>Timeline — run #{runSel}</h4>
-              {events == null ? (
-                <div className="empty">Loading…</div>
-              ) : events.length === 0 ? (
-                <div className="empty">
-                  No runtime events collected for this run. Collection only
-                  exists inside a verified VM with instrumentation attached;
-                  an empty timeline is reported, not padded.
-                </div>
-              ) : (
-                events.slice(0, 500).map((e, i) => (
-                  <div key={i} className="evrow mono">
-                    <span className="evcat">{e.category}</span> {e.summary}
-                  </div>
-                ))
-              )}
-            </div>
+            events == null ? (
+              <div className="empty">Loading…</div>
+            ) : (
+              <Timeline run={runSel} events={events} />
+            )
           )}
         </div>
         <RunDiff runs={runs} />
