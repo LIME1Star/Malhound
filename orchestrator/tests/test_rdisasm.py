@@ -278,3 +278,19 @@ def test_branch_into_mid_block_splits_it(tmp_path):
     tails = [blk for blk in out["blocks"] if blk["instructions"]
              and blk["instructions"][-1]["mnemonic"] == "ret"]
     assert tails
+
+
+def test_loop_instruction_is_a_conditional_branch(tmp_path):
+    """MH-018: loop/loope/loopne were not treated as branches, so the
+    loop back-edge was missing from the CFG."""
+    from tests.test_disasm_correlation import make_pe_with_code
+    code = (b"\xb9\x03\x00\x00\x00"   # mov ecx, 3
+            b"\x90"                  # nop      <- loop target
+            b"\xe2\xfd"              # loop -3
+            b"\xc3")                 # ret
+    pe = make_pe_with_code(tmp_path / "l.exe", code, [])
+    out = recursive_disassemble(pe.read_bytes())
+    types = {(e["type"]) for e in out["edges"]}
+    assert "cond_true" in types and "cond_false" in types
+    assert any(e["type"] == "cond_true" and int(e["to"], 16) == 0x401005
+               for e in out["edges"]), out["edges"]

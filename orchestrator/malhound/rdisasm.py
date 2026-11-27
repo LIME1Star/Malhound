@@ -386,7 +386,8 @@ class CFGBuilder:
                     # calls return: continue the block through fallthrough
                     cur = cur_next
                     continue
-                if m.startswith("j") and m != "jmp":  # conditional
+                if (m.startswith("j") and m != "jmp") or m.startswith("loop"):
+                    # conditional; loop/loope/loopne branch back like jcc (MH-018)
                     tgt = ins.operands[0].imm if ins.operands else None
                     if tgt is not None and self.image.executable(tgt):
                         self._add_edge(va, tgt, "cond_true")
