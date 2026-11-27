@@ -281,3 +281,13 @@ def test_linear_disassembly_job_survives_non_pe(tmp_path):
     out = cli.dispatch("run_disassembly", {"sample_id": sid, "data_dir": str(cli_data)})
     assert out["functions"] == 0 and out["basic_blocks"] == 0
     assert out["limitations"]
+
+
+def test_utf16_strings_found_at_odd_offsets():
+    """MH-012: the scan stepped by 2 and missed strings at odd offsets."""
+    from malhound.strings import extract_strings
+    wide = "kernel32.dll".encode("utf-16le")
+    for pad in (b"\xff\xff", b"\xff\xff\xff"):
+        vals = [s.value for s in extract_strings(pad + wide + b"\xff\xff")
+                if s.encoding == "utf16le"]
+        assert "kernel32.dll" in vals, (len(pad), vals)

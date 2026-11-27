@@ -84,7 +84,7 @@ def _utf16le_strings(data: bytes, min_len: int) -> Iterator[tuple[str, int]]:
             if len(chars) >= min_len:
                 yield bytes(chars).decode("ascii"), start
         else:
-            i += 2
+            i += 1  # odd alignment is legal in a blob; do not skip it
 
 
 def extract_strings(data: bytes, min_len: int = MIN_LEN,
