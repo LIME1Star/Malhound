@@ -1,4 +1,4 @@
-import { layoutCfg } from "../lib/cfglayout";
+import { edgePoints, edgeSvgPath, layoutCfg } from "../lib/cfglayout";
 import { BlockSem, evidenceLines, nodeColor, wrapTitle } from "../lib/graphlabel";
 import { buildView, GView } from "../lib/graphgroup";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -143,7 +143,7 @@ function layout(fn: Fn, blockMap: Map<string, Block>, gv: GView) {
     const p = r.pos.get(n.id)!;
     pos.set(n.id, { x: p.x, y: p.y, h: n.h });
   }
-  return { pos, out, back: r.back, width: r.width, height: r.height };
+  return { pos, out, back: r.back, routes: r.routes, width: r.width, height: r.height };
 }
 
 function edgeColor(t: string): string {
@@ -874,7 +874,8 @@ export function CodeWorkspace({
                         d={
                           back
                             ? `M ${x1} ${y1} C ${side} ${y1}, ${side} ${y2}, ${x2} ${y2}`
-                            : `M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`
+                            : edgeSvgPath(edgePoints({ x: x1, y: y1 }, { x: x2, y: y2 },
+                                lay.routes.get(e.from + ">" + e.to) ?? []))
                         }
                         fill="none"
                         stroke={col}
@@ -962,6 +963,27 @@ export function CodeWorkspace({
               </g>
             </svg>
           )}
+          {fn && lay && graphRef.current && (lay.width * view.k > graphRef.current.clientWidth - 8 || lay.height * view.k > graphRef.current.clientHeight - 140) && (() => {
+            const pw = graphRef.current!.clientWidth, ph = graphRef.current!.clientHeight;
+            const sc = 96 / Math.max(lay.width, lay.height * 0.8, 1);
+            const vx = -view.x / view.k, vy = -view.y / view.k;
+            return (
+              <svg className="gmini" width={lay.width * sc + 4} height={lay.height * sc + 4}
+                onMouseDown={(e) => {
+                  const r = (e.currentTarget as SVGElement).getBoundingClientRect();
+                  const gx = (e.clientX - r.left) / sc, gy = (e.clientY - r.top) / sc;
+                  setView((v) => ({ ...v, x: pw / 2 - gx * v.k, y: ph / 2 - gy * v.k }));
+                  e.stopPropagation();
+                }}>
+                {[...lay.pos.entries()].map(([id, q]) => (
+                  <rect key={id} x={q.x * sc + 2} y={q.y * sc + 2} width={NODE_W * sc}
+                    height={Math.max(2, q.h * sc)} className="gminin" />
+                ))}
+                <rect x={vx * sc + 2} y={vy * sc + 2} width={(pw / view.k) * sc}
+                  height={(ph / view.k) * sc} className="gminiv" />
+              </svg>
+            );
+          })()}
           {blkSel && cfg.semantics?.blocks?.[blkSel] && (
             <div className="gwhy">
               <div><b>{cfg.semantics.blocks[blkSel].title}</b>
