@@ -17,6 +17,7 @@ export interface GNodeIn {
 export interface GEdgeIn { from: string; to: string; type: string }
 export interface GNode {
   id: string;          // id of the first member
+  repId: string;       // member whose title/evidence represents the node
   members: string[];
   title: string;
   kind: string;
@@ -83,7 +84,7 @@ export function buildView(
     while (cur && !guard.has(cur)) { guard.add(cur); mem.push(byId.get(cur)!); cur = next.get(cur); }
     const b = best(mem);
     gnodes.push({
-      id: n.id, members: mem.map((m) => m.id), title: b.title, kind: b.kind,
+      id: n.id, repId: b.id, members: mem.map((m) => m.id), title: b.title, kind: b.kind,
       confidence: b.confidence, ninstr: mem.reduce((s, m) => s + m.ninstr, 0),
       hidden: 0,
     });
@@ -92,7 +93,7 @@ export function buildView(
   // a pure cycle of chained nodes would have no head; keep any left over
   for (const n of nodes) {
     if (group.has(n.id)) continue;
-    gnodes.push({ id: n.id, members: [n.id], title: n.title, kind: n.kind,
+    gnodes.push({ id: n.id, repId: n.id, members: [n.id], title: n.title, kind: n.kind,
       confidence: n.confidence, ninstr: n.ninstr, hidden: 0 });
     group.set(n.id, n.id);
   }

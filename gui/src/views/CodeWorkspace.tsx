@@ -1,5 +1,6 @@
 import { layoutCfg } from "../lib/cfglayout";
 import { BlockSem, evidenceLines, nodeColor, wrapTitle } from "../lib/graphlabel";
+import { buildView, GView } from "../lib/graphgroup";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
@@ -64,9 +65,10 @@ const ROW_H = 17; // listing row height; gutter geometry depends on it
 const GUTTER_W = 56;
 const LANE_MAX = 7;
 
-function nodeHeight(b: Block, sem?: BlockSem): number {
-  const tl = sem ? wrapTitle(sem.title, TITLE_CH, 2).length : 0;
-  return HEAD_H + tl * TITLE_LH + Math.min(b.instructions.length, MAX_LINES) * LINE_H + 8;
+function nodeHeight(b: Block | undefined, title: string, grouped: boolean): number {
+  const tl = title ? wrapTitle(title, TITLE_CH, 2).length : 0;
+  const body = grouped || !b ? LINE_H : Math.min(b.instructions.length, MAX_LINES) * LINE_H;
+  return HEAD_H + tl * TITLE_LH + body + 8;
 }
 
 function hex8(va: string): string {
@@ -118,22 +120,19 @@ function Ops({ text, targets }: { text: string; targets: Set<string> }) {
 
 // Layered layout from lib/cfglayout (barycenter ordering, centered rows,
 // iterative back-edge detection). Deterministic; no physics.
-function layout(fn: Fn, blockMap: Map<string, Block>, edges: Edge[],
-                sems?: Record<string, BlockSem>) {
-  const starts = new Set(fn.blocks);
-  const out = new Map<string, Edge[]>();
-  for (const e of edges) {
-    if (starts.has(e.from) && starts.has(e.to)) {
-      if (!out.has(e.from)) out.set(e.from, []);
-      out.get(e.from)!.push(e);
-    }
+function layout(fn: Fn, blockMap: Map<string, Block>, gv: GView) {
+  const out = new Map<string, (Edge & { hidden: number })[]>();
+  for (const e of gv.edges) {
+    if (!out.has(e.from)) out.set(e.from, []);
+    out.get(e.from)!.push(e);
   }
-  const nodes = fn.blocks
-    .filter((v) => blockMap.has(v))
-    .map((v) => ({ id: v, h: nodeHeight(blockMap.get(v)!, sems?.[v]) }));
+  const nodes = gv.nodes.map((n) => ({
+    id: n.id,
+    h: nodeHeight(blockMap.get(n.id), n.title, n.members.length > 1),
+  }));
   const r = layoutCfg(
     nodes,
-    edges.filter((e) => starts.has(e.from) && starts.has(e.to)),
+    gv.edges.map((e) => ({ from: e.from, to: e.to })),
     fn.va,
     NODE_W,
     40,
@@ -285,9 +284,31 @@ export function CodeWorkspace({
   const fn = cfg?.functions.find(
     (f) => f.va.toLowerCase() === fnSel.toLowerCase()
   );
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => setShowAll(false), [fnSel]);
+  const gview = useMemo<GView | null>(() => {
+    if (!fn || !cfg) return null;
+    const sems = cfg.semantics?.blocks;
+    const starts = new Set(fn.blocks);
+    const nodes = fn.blocks.filter((v) => blockMap.has(v)).map((v) => ({
+      id: v,
+      kind: sems?.[v]?.kind ?? "plain",
+      title: sems?.[v]?.title ?? "",
+      confidence: sems?.[v]?.confidence ?? "unknown",
+      ninstr: blockMap.get(v)!.instructions.length,
+    }));
+    const edges = cfg.edges.filter((e) => starts.has(e.from) && starts.has(e.to));
+    // no labels (older artifact): show every block as before, no grouping
+    if (!sems) {
+      return { nodes: nodes.map((n) => ({ ...n, repId: n.id, members: [n.id], hidden: 0 })),
+        edges: edges.map((e) => ({ ...e, hidden: 0 })), mode: "full",
+        totalBlocks: nodes.length, hiddenBlocks: 0, omittedInteresting: 0 };
+    }
+    return buildView(nodes, edges, fn.va, showAll ? Infinity : 25, 15);
+  }, [fn, cfg, blockMap, showAll]);
   const lay = useMemo(
-    () => (fn ? layout(fn, blockMap, cfg!.edges, cfg!.semantics?.blocks) : null),
-    [fn, blockMap, cfg]
+    () => (fn && gview ? layout(fn, blockMap, gview) : null),
+    [fn, blockMap, gview]
   );
 
   // Persistent renames: a "label" note at a function's entry address
@@ -741,6 +762,8 @@ export function CodeWorkspace({
           <div className="graphbar">
             <span className="pane-title" style={{ border: 0, padding: 0 }}>
               Graph view — {fn ? `${fn.blocks.length} blocks` : ""}
+              {gview && gview.nodes.length !== fn!.blocks.length
+                ? ` (${gview.nodes.length} nodes)` : ""}
             </span>
             <div className="graphctl">
               <button className="tb-btn" onClick={() => zoom(0.8)} title="Zoom out">
@@ -752,11 +775,25 @@ export function CodeWorkspace({
               <button className="tb-btn" onClick={() => zoom(1.25)} title="Zoom in">
                 +
               </button>
+              {gview && cfg?.semantics && fn && fn.blocks.length > 25 && (
+                <button className="tb-btn" onClick={() => setShowAll((v) => !v)}
+                  title="Overview shows only entry, exits, behaviors, API calls and loops">
+                  {gview.mode === "overview" ? "Show all" : "Overview"}
+                </button>
+              )}
               <button className="tb-btn" onClick={fitGraph} title="Fit to pane">
                 Fit
               </button>
             </div>
           </div>
+          {gview?.mode === "overview" && (
+            <div className="gsum">
+              Overview: {gview.nodes.length} of {gview.totalBlocks} blocks shown.
+              {" "}{gview.hiddenBlocks} hidden; arrows marked "+N" skip N hidden blocks.
+              {gview.omittedInteresting > 0 &&
+                ` ${gview.omittedInteresting} more interesting nodes are hidden by the ${gview.nodes.length}-node cap. Use Show all.`}
+            </div>
+          )}
           {fn && cfg.semantics?.functions?.[fn.va] && (
             <div className="gsum">
               <b>{cfg.semantics.functions[fn.va].summary}</b>
@@ -828,8 +865,12 @@ export function CodeWorkspace({
                     const mx = (x1 + x2) / 2;
                     const side = lay.width + 24 + (i % 4) * 8;
                     return (
+                      <g key={from + e.to + i}>
+                      {e.hidden > 0 && (
+                        <text x={(x1 + x2) / 2 + 6} y={(y1 + y2) / 2}
+                          className="gskip">+{e.hidden}</text>
+                      )}
                       <path
-                        key={from + e.to + i}
                         d={
                           back
                             ? `M ${x1} ${y1} C ${side} ${y1}, ${side} ${y2}, ${x2} ${y2}`
@@ -841,23 +882,27 @@ export function CodeWorkspace({
                         opacity={0.85}
                         markerEnd={`url(#${mk})`}
                       />
+                      </g>
                     );
                   })
                 )}
-                {fn.blocks.map((start) => {
+                {gview!.nodes.map((gn) => {
+                  const start = gn.id;
                   const b = blockMap.get(start);
                   const p = lay.pos.get(start);
                   if (!b || !p) return null;
+                  const grouped = gn.members.length > 1;
                   const kind = blockKind(fn, b, lay.out.get(start));
-                  const sem = cfg.semantics?.blocks?.[start];
-                  const tlines = sem ? wrapTitle(sem.title, TITLE_CH, 2).length : 0;
+                  const sem = cfg.semantics?.blocks?.[gn.repId];
+                  const title = cfg.semantics ? gn.title : "";
+                  const tlines = title ? wrapTitle(title, TITLE_CH, 2).length : 0;
                   return (
                     <g
                       key={start}
                       transform={`translate(${p.x},${p.y})`}
-                      onClick={() => scrollToBlock(start)}
+                      onClick={() => scrollToBlock(gn.repId)}
                       className={
-                        "gnode " + kind + (blkSel === start ? " sel" : "")
+                        "gnode " + kind + (gn.members.includes(blkSel) ? " sel" : "")
                       }
                     >
                       <rect
@@ -875,15 +920,21 @@ export function CodeWorkspace({
                       </text>
                       {sem && (
                         <text x={NODE_W - 7} y={15} textAnchor="end"
-                          className={"gconf " + sem.confidence}>
-                          {sem.confidence}
+                          className={"gconf " + gn.confidence}>
+                          {gn.confidence}
                         </text>
                       )}
-                      {sem && wrapTitle(sem.title, TITLE_CH, 2).map((ln, j) => (
+                      {title && wrapTitle(title, TITLE_CH, 2).map((ln, j) => (
                         <text key={"t" + j} x={9} y={HEAD_H + 10 + j * TITLE_LH}
                           className="gtitle">{ln}</text>
                       ))}
-                      {b.instructions.slice(0, MAX_LINES).map((ins, j) => (
+                      {grouped && (
+                        <text x={9} y={HEAD_H + tlines * TITLE_LH + 11}
+                          className="gmore mono">
+                          {gn.members.length} blocks in a row, {gn.ninstr} instructions
+                        </text>
+                      )}
+                      {!grouped && b.instructions.slice(0, MAX_LINES).map((ins, j) => (
                         <text
                           key={ins.va}
                           x={9}
@@ -896,7 +947,7 @@ export function CodeWorkspace({
                             : ins.operands}
                         </text>
                       ))}
-                      {b.instructions.length > MAX_LINES && (
+                      {!grouped && b.instructions.length > MAX_LINES && (
                         <text
                           x={9}
                           y={HEAD_H + tlines * TITLE_LH + 11 + MAX_LINES * LINE_H}

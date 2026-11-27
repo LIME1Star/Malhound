@@ -718,3 +718,4 @@ td .mono, td.mono { color: var(--info); }
   background: #0f1826; max-height: 150px; overflow: auto; }
 .gwhyl { color: var(--text-dim); padding-top: 3px; font-size: 11.5px; }
 .gwhyl.faint { color: var(--text-faint); }
+.gskip { fill: #9aa4b2; font-size: 10px; font-family: var(--font-mono); }
