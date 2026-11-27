@@ -52,7 +52,7 @@ from .rules import (build_feature_bundle, capa_match, default_rule_dirs,
                     load_capa_rules, parse_yara_rules, yara_match)
 from .strings import extract_strings
 from .unpack import unpack_bytes
-from .strdec import xor_single_byte
+from .strdec import xor_recovered_values, xor_single_byte
 
 
 def _store(payload: dict[str, Any]) -> Store:
@@ -157,7 +157,7 @@ def _job_rules(store, ctx, payload):
         for es in extract_strings(data)]}
     recoveries = [
         {"method": "xor_decode", "value": v}
-        for v, _key, _off in xor_single_byte(data)]
+        for v in xor_recovered_values(xor_single_byte(data))]
     repo = Path(__file__).resolve().parents[2]
     yara_paths, capa_paths = default_rule_dirs(repo)
     extra = payload.get("extra_rule_paths", [])

@@ -78,6 +78,12 @@ def xor_single_byte(data: bytes, min_len: int = 5,
     return findings
 
 
+def xor_recovered_values(findings: list[dict[str, Any]]) -> list[str]:
+    """Flat list of recovered string values from xor_single_byte findings.
+    Single place that knows the finding shape, so consumers cannot drift."""
+    return [s["value"] for f in findings for s in f.get("strings", [])]
+
+
 def stack_strings(instructions: list[dict[str, Any]],
                   min_len: int = 4) -> list[dict[str, Any]]:
     """Reconstruct strings built by immediate byte writes to stack slots.

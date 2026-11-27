@@ -16,7 +16,7 @@ from .iocs import extract_iocs
 
 _IOC_CATEGORIES = ("urls", "onions", "ipv4", "btc_wallets", "emails",
                    "paths", "filenames", "domains")
-from .strdec import xor_single_byte
+from .strdec import xor_recovered_values, xor_single_byte
 from .strings import extract_strings
 
 _MIN_PE_SIZE = 264  # DOS header + PE signature + file header minimum
@@ -62,7 +62,7 @@ def analyze_memory_dump(data: bytes, *, max_strings: int = 20000) -> dict[str, A
     strings = extract_strings(data)
     values = [s.value for s in strings[:max_strings]]
     xor_hits = xor_single_byte(data)
-    raw_iocs = extract_iocs(values + [v for v, _k, _o in xor_hits])
+    raw_iocs = extract_iocs(values + xor_recovered_values(xor_hits))
     # Every category is reported, empty ones included - an absent IOC
     # class is a result, not something to hide.
     iocs = {cat: raw_iocs.get(cat, []) for cat in _IOC_CATEGORIES}
