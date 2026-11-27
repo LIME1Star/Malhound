@@ -357,7 +357,8 @@ def test_stop_run_without_manifest_reports_nothing_to_fetch(store, tmp_path):
     assert len(events) == 1
     assert "manifest not fetched" in events[0]["result"]
     assert "file not found in guest" in events[0]["result"]
-    assert events[0]["status"] == "collected"  # an empty result, not an error
+    # Cannot tell "no manifest" from a broken fetch, so it is an error event.
+    assert events[0]["status"] == "error"
     assert not store.findings_for(sid, "memory")
     row = store.db.execute(
         "SELECT status FROM analysis_runs WHERE id=?", (rid,)).fetchone()
