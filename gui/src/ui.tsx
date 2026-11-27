@@ -42,7 +42,7 @@ export function AnalysisActions({
             setBusy(label);
             setError("");
             try {
-              await fn(sample.id);
+              await api.runAndWait(fn(sample.id));
               onRan?.();
             } catch (e) {
               setError(String(e));

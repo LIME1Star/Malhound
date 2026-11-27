@@ -1,6 +1,7 @@
 // Typed bridge to the orchestrator through the Tauri command layer.
 // The GUI carries no analysis logic; every call is JSON in / JSON out.
 import { invoke } from "@tauri-apps/api/core";
+import { awaitJob } from "./jobs";
 
 interface BridgeResult {
   ok: boolean;
@@ -57,15 +58,11 @@ export const api = {
   // Long analyses submit asynchronously in serve mode and return a job
   // id; waitJob polls until the job reaches a terminal state, then
   // resolves with the job row (its detail carries the worker result).
-  waitJob: async (job_id: number): Promise<any> => {
-    for (;;) {
-      const rows = await call<any[]>("list_jobs", {});
-      const job = rows.find((j) => j.id === job_id);
-      if (job && ["completed", "failed", "canceled"].includes(job.status))
-        return job;
-      await new Promise((r) => setTimeout(r, 800));
-    }
-  },
+  waitJob: (job_id: number): Promise<any> =>
+    awaitJob({ job_id }, () => call<any[]>("list_jobs", {})),
+  // Run an action and resolve only when its job (if any) has finished.
+  runAndWait: async (p: Promise<any>): Promise<any> =>
+    awaitJob(await p, () => call<any[]>("list_jobs", {})),
   listSamples: (investigation_id: number) =>
     call<any[]>("list_samples", { investigation_id }),
   getFindings: (sample_id: number, stage?: string) =>

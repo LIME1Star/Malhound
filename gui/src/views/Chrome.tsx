@@ -71,6 +71,7 @@ export function MenuBar({
 }) {
   const [open, setOpen] = useState<string>("");
   const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -84,10 +85,11 @@ export function MenuBar({
   const run = (label: string, fn: (id: number) => Promise<any>) => {
     if (!sample || busy) return;
     setBusy(label);
-    fn(sample.id)
-      .then((r) => (r && r.job_id ? api.waitJob(r.job_id) : r))
+    setError("");
+    api
+      .runAndWait(fn(sample.id))
       .then(onRan)
-      .catch(() => {})
+      .catch((e) => setError(String(e)))
       .finally(() => setBusy(""));
   };
 
@@ -154,6 +156,11 @@ export function MenuBar({
           onHover={() => open && setOpen(label)}
         />
       ))}
+      {error && (
+        <span className="bad" style={{ fontSize: 12, marginLeft: 12 }} title={error}>
+          action failed: {error.slice(0, 80)}
+        </span>
+      )}
     </div>
   );
 }
@@ -180,6 +187,7 @@ export function ToolBar({
   onRan: () => void;
 }) {
   const [busy, setBusy] = useState("");
+  const [actionError, setActionError] = useState("");
   const [investigations, setInvestigations] = useState<any[]>([]);
   const [samples, setSamples] = useState<Sample[]>([]);
 
@@ -218,10 +226,11 @@ export function ToolBar({
           onClick={() => {
             if (!sample) return;
             setBusy(key);
-            fn(sample.id)
-              .then((r) => (r && r.job_id ? api.waitJob(r.job_id) : r))
+            setActionError("");
+            api
+              .runAndWait(fn(sample.id))
               .then(onRan)
-              .catch(() => {})
+              .catch((e) => setActionError(String(e)))
               .finally(() => setBusy(""));
           }}
         >
@@ -265,6 +274,11 @@ export function ToolBar({
           title={`${sample.file_name} - sha256 ${sample.sha256}`}
         >
           {sample.analysis_status}
+        </span>
+      )}
+      {actionError && (
+        <span className="bad" style={{ fontSize: 12 }} title={actionError}>
+          action failed: {actionError.slice(0, 80)}
         </span>
       )}
     </div>
