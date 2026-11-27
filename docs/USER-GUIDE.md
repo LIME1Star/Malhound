@@ -101,3 +101,8 @@ strings, stripped/UPX markers). Results are **indicators**: they show what
 a binary can do. Ordinary tools such as ssh, bash or wget also trigger
 several (network client, process creation), so read them together with
 context. There are no YARA rules for ELF; the report shows rules_loaded 0.
+
+## Pseudo-C gotos and the Timeline (0.2.0)
+
+- Pseudo-C shows an explicit `goto loc_XXXXXXXX;` where control flow could not be turned into if/while/switch. A goto is not structure: treat that function as partly unstructured and check the assembly.
+- The Timeline tab lists runtime events with category chips, a keyword filter and a partial/error filter. Runtime events need a real VM run; with none, it is empty and says so.
