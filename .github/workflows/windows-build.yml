@@ -71,7 +71,23 @@ jobs:
           npm run test:jobs
         working-directory: gui
 
-      - name: Build Tauri NSIS bundle
+      - name: Check whether this version is already published
+        id: pub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The tag endpoint only returns PUBLISHED releases. If this
+          # version is already published, CI must never touch it (it used
+          # to overwrite the v0.1.1 asset); build the installer only.
+          V=$(python -c "import json;print(json.load(open('gui/src-tauri/tauri.conf.json'))['version'])")
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/malhound-v$V")
+          if [ "$code" = "200" ]; then echo "published=true" >> "$GITHUB_OUTPUT"; else echo "published=false" >> "$GITHUB_OUTPUT"; fi
+          echo "version $V, tag lookup http $code"
+
+      - name: Build Tauri NSIS bundle and create draft release
+        if: steps.pub.outputs.published != 'true'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -80,6 +96,12 @@ jobs:
           tagName: malhound-v__VERSION__
           releaseName: "MALHOUND v__VERSION__"
           releaseDraft: true
+
+      - name: Build Tauri NSIS bundle only (version already published, no release touched)
+        if: steps.pub.outputs.published == 'true'
+        uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: gui
 
       - name: Upload NSIS installer
         uses: actions/upload-artifact@v4
