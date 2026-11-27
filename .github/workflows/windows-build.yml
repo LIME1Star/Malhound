@@ -71,6 +71,7 @@ jobs:
           npm run test:jobs
           npm run test:graphlabel
           npm run test:graphgroup
+          npm run test:callgraph
         working-directory: gui
 
       - name: Check whether this version is already published
