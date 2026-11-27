@@ -26,6 +26,46 @@ import capstone
 from .core import parse_pe
 
 
+class RangeSet:
+    """Set of ints stored as sorted disjoint half-open [lo, hi) ranges.
+
+    Replaces a set[int] of covered byte addresses (MH-018): memory grows
+    with the number of ranges, not the number of bytes.
+    """
+
+    def __init__(self) -> None:
+        self._lo: list[int] = []
+        self._hi: list[int] = []
+
+    def add_range(self, lo: int, hi: int) -> None:
+        if hi <= lo:
+            return
+        i = bisect.bisect_left(self._hi, lo)  # first range ending >= lo
+        j = i
+        while j < len(self._lo) and self._lo[j] <= hi:
+            lo = min(lo, self._lo[j])
+            hi = max(hi, self._hi[j])
+            j += 1
+        self._lo[i:j] = [lo]
+        self._hi[i:j] = [hi]
+
+    def __contains__(self, x: int) -> bool:
+        i = bisect.bisect_right(self._lo, x) - 1
+        return i >= 0 and x < self._hi[i]
+
+    def count_in(self, lo: int, hi: int) -> int:
+        """Number of members in [lo, hi)."""
+        n = 0
+        i = bisect.bisect_right(self._hi, lo)
+        while i < len(self._lo) and self._lo[i] < hi:
+            n += min(hi, self._hi[i]) - max(lo, self._lo[i])
+            i += 1
+        return n
+
+    def range_count(self) -> int:
+        return len(self._lo)
+
+
 def _hx(s: str | None) -> int:
     return int(s, 16) if s else 0
 
@@ -83,7 +123,7 @@ class CFGBuilder:
         self.jump_tables: list[dict[str, Any]] = []
         self.limitations: list[str] = []
         self.visited_block_starts: set[int] = set()
-        self.covered_bytes: set[int] = set()
+        self.covered_bytes = RangeSet()
         self._starts: list[int] = []  # sorted block starts, for split lookup
         self._edge_pairs: set[tuple[int, int]] = set()  # (src, dst) dedup
         # original block start -> block now owning its terminator, so
@@ -423,8 +463,8 @@ class CFGBuilder:
                 continue
             visited_block_starts.add(va)
             bisect.insort(self._starts, va)
-            self.covered_bytes.update(
-                range(va, block_insns[-1].address + block_insns[-1].size))
+            self.covered_bytes.add_range(
+                va, block_insns[-1].address + block_insns[-1].size)
             self.blocks[va] = {
                 "start": f"0x{va:x}",
                 "end": f"0x{block_insns[-1].address:x}",
@@ -441,7 +481,7 @@ class CFGBuilder:
             if owner is not None:
                 self.functions[owner]["blocks"].append(f"0x{va:x}")
 
-    def reached_bytes(self) -> set[int]:
+    def reached_bytes(self) -> RangeSet:
         return self.covered_bytes
 
     def _find_owner(self, block_va: int) -> int | None:
@@ -558,7 +598,7 @@ def recursive_disassemble(data: bytes,
             continue
         lo, hi = r["va"], r["va"] + len(r["bytes"])
         total_exec += len(r["bytes"])
-        reached[r["name"]] = sum(1 for b in range(lo, hi) if b in cov)
+        reached[r["name"]] = cov.count_in(lo, hi)
     reached_total = sum(reached.values())
     out["coverage"] = {
         "executable_bytes": total_exec,
