@@ -35,7 +35,8 @@ def _load_yara_rules() -> tuple[list, int]:
     reported as such, never hidden."""
     from ..rules import default_rule_dirs, parse_yara_rules
     from pathlib import Path
-    repo = Path(__file__).resolve().parents[2]
+    from ..paths import resource_root
+    repo = resource_root()
     yara_paths, _capa = default_rule_dirs(repo)
     rules = []
     for p in yara_paths:

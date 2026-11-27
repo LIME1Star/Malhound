@@ -151,6 +151,18 @@ def main() -> int:
         return f"{res['functions']} functions"
     step("run_disassembly", s_disasm)
 
+    def s_rules():
+        call(binary, "run_rules", {"sample_id": sid["sample_id"]}, env)
+        rows = call(binary, "get_findings",
+                    {"sample_id": sid["sample_id"], "stage": "rules"}, env)
+        caps = [f for f in rows if f["kind"] == "capabilities"]
+        assert caps, "no capabilities finding"
+        loaded = caps[-1]["data"]["rules_loaded"]
+        # MH-008: the packaged app shipped zero rules and nothing noticed.
+        assert loaded > 0, "rules_loaded is 0: rules are not bundled"
+        return f"{loaded} capability rules loaded"
+    step("rules bundled and loaded", s_rules)
+
     print(f"\n{'SMOKE TEST PASSED' if failures == 0 else f'{failures} STEP(S) FAILED'}")
     return 0 if failures == 0 else 1
 

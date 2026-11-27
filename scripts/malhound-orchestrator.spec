@@ -49,7 +49,10 @@ a = Analysis(
     # explicitly or the frozen binary dies with "Failed to load the
     # Unicorn dynamic library".
     binaries=_native_libs("unicorn") + _native_libs("capstone"),
-    datas=[],
+    # Rules are read at runtime from resource_root() (sys._MEIPASS when
+    # frozen). Without this the installer shipped zero rules (MH-008).
+    datas=[(os.path.normpath(os.path.join(SPEC_DIR, "..", "rules")),
+            "rules")],
     hiddenimports=[
         "yaml",
         "unicorn",

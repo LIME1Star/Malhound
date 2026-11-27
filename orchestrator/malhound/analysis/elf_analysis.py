@@ -65,7 +65,8 @@ def run_elf_rules(store: Store, sid: int, data: bytes, elf: dict) -> dict:
     for ELF, which is recorded as rules_loaded 0 rather than hidden."""
     from pathlib import Path
     from ..rules import capa_match, load_capa_rules
-    repo = Path(__file__).resolve().parents[3]
+    from ..paths import resource_root
+    repo = resource_root()
     rd = repo / "rules" / "capa" / "elf"
     paths = sorted(rd.glob("*.yaml")) if rd.is_dir() else []
     rules = [r for r in load_capa_rules(paths)

@@ -158,7 +158,8 @@ def _job_rules(store, ctx, payload):
     recoveries = [
         {"method": "xor_decode", "value": v}
         for v in xor_recovered_values(xor_single_byte(data))]
-    repo = Path(__file__).resolve().parents[2]
+    from .paths import resource_root
+    repo = resource_root()
     yara_paths, capa_paths = default_rule_dirs(repo)
     extra = payload.get("extra_rule_paths", [])
     yara_rules = []
@@ -175,9 +176,12 @@ def _job_rules(store, ctx, payload):
     store.add_finding(sid, "rules", "yara_matches",
                       {"matches": yhits,
                        "rules_loaded": len(yara_rules)})
-    store.add_finding(sid, "rules", "capabilities",
-                      {"capabilities": chits,
-                       "rules_loaded": len(capa_rules)})
+    caps_data = {"capabilities": chits, "rules_loaded": len(capa_rules)}
+    if not capa_rules and not yara_rules:
+        caps_data["warning"] = (
+            "no rules were loaded (rules directory missing or empty); "
+            "an empty result here does not mean the sample is clean")
+    store.add_finding(sid, "rules", "capabilities", caps_data)
     return {"yara": [{"rule": h["rule"], "tags": h["tags"]}
                      for h in yhits],
             "capabilities": [{"capability": c["capability"],
