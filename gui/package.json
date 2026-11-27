@@ -10,6 +10,7 @@
     "test:layout": "tsc src/lib/cfglayout.ts --outDir .test-build --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck && node --test tests/cfglayout.test.mjs",
     "test:timeline": "tsc src/lib/timeline.ts --outDir .test-build --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck && node --test tests/timeline.test.mjs",
     "test:graphlabel": "tsc src/lib/graphlabel.ts --outDir .test-build --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck && node --test tests/graphlabel.test.mjs",
+    "test:graphgroup": "tsc src/lib/graphgroup.ts --outDir .test-build --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck && node --test tests/graphgroup.test.mjs",
     "test:jobs": "tsc src/lib/jobs.ts --outDir .test-build --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck && node --test tests/jobs.test.mjs"
   },
   "dependencies": {

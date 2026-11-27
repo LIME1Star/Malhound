@@ -70,6 +70,7 @@ jobs:
           npm run test:timeline
           npm run test:jobs
           npm run test:graphlabel
+          npm run test:graphgroup
         working-directory: gui
 
       - name: Check whether this version is already published
