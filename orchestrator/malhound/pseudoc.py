@@ -293,7 +293,8 @@ def _va(x: str) -> int:
 def structure_function(name: str, fn_blocks: list[str],
                        blocks: list[dict[str, Any]],
                        edges: list[dict[str, Any]],
-                       jump_tables: list[dict[str, Any]] | None = None
+                       jump_tables: list[dict[str, Any]] | None = None,
+                       _diag: dict[str, int] | None = None
                        ) -> str:
     """Stage-2 structured pseudocode for one function. Region
     structuring over the function's CFG: if/else diamonds (nested and
@@ -361,6 +362,83 @@ def structure_function(name: str, fn_blocks: list[str],
         return res
 
     succ_map = {a: succs(a) for a in order_set}
+
+    # ---- short-circuit conditions (&& / ||) ----
+    # A conditional head whose one arm is a *pure* condition block (only a
+    # lifted cmp/test + jcc, nothing else, reached from this head alone)
+    # that shares the head's other target is one compound condition. The
+    # pure block is contracted into the head so the usual region matching
+    # sees one condition. If the head is not structured, the absorbed
+    # blocks are still emitted as stage-1 lines (nothing is hidden).
+    cond_tbl: dict[int, tuple[str, int, int]] = {}
+    for a in sorted(order_set):
+        r0 = _cond_split(bmap[a])
+        cs = {e["type"]: e for e in out_edges.get(a, [])
+              if e["type"] in ("cond_true", "cond_false")}
+        if r0 and len(cs) == 2:
+            try:
+                t0 = _va(cs["cond_true"]["to"])
+                f0 = _va(cs["cond_false"]["to"])
+            except (KeyError, ValueError):
+                continue
+            if t0 in order_set and f0 in order_set and t0 != f0:
+                cond_tbl[a] = (r0[0], t0, f0)
+    preds0: dict[int, set[int]] = {}
+    for a, ss in succ_map.items():
+        for t in ss:
+            preds0.setdefault(t, set()).add(a)
+    absorbed_by: dict[int, list[int]] = {}
+    entry_addr = order[0] if order else None
+
+    def pure_cond(n: int, head: int) -> bool:
+        return (n in cond_tbl and n != head and n != entry_addr
+                and preds0.get(n, set()) == {head}
+                and not _head_body(bmap[n])
+                and not any(e["type"] == "indirect"
+                            for e in out_edges.get(n, [])))
+
+    merging = True
+    while merging:
+        merging = False
+        for a in sorted(cond_tbl):
+            if a not in order_set:
+                continue
+            c1, t, f = cond_tbl[a]
+            new = None
+            for side in (t, f):
+                if not pure_cond(side, a):
+                    continue
+                c2, nt, nf = cond_tbl[side]
+                if side == t:
+                    if nf == f and nt != side:
+                        new = (f"({c1}) && ({c2})", nt, f)
+                    elif nt == f and nf != side:
+                        new = (f"({c1}) && !({c2})", nf, f)
+                else:
+                    if nt == t and nf != side:
+                        new = (f"({c1}) || ({c2})", t, nf)
+                    elif nf == t and nt != side:
+                        new = (f"({c1}) || !({c2})", t, nt)
+                if new:
+                    n = side
+                    cond_tbl[a] = new
+                    absorbed_by.setdefault(a, []).append(n)
+                    absorbed_by.setdefault(a, []).extend(
+                        absorbed_by.pop(n, []))
+                    order_set.discard(n)
+                    cond_tbl.pop(n, None)
+                    succ_map.pop(n, None)
+                    succ_map[a] = [new[1], new[2]]
+                    preds0.pop(n, None)
+                    for x in (new[1], new[2]):
+                        ps = preds0.setdefault(x, set())
+                        ps.discard(n)
+                        ps.add(a)
+                    merging = True
+                    break
+            if merging:
+                break
+
     rev: dict[int, list[int]] = {}
     for a, ss in succ_map.items():
         for t in ss:
@@ -441,6 +519,13 @@ def structure_function(name: str, fn_blocks: list[str],
             if line:
                 out.append(line)
         out.extend(table_comments(addr))
+        # blocks contracted into this head's compound condition: when the
+        # head is emitted unstructured their asm must still appear
+        for n in absorbed_by.get(addr, []):
+            for i in bmap[n].get("instructions", []):
+                line = lift_instruction(i)
+                if line:
+                    out.append(line)
         return out
 
     def terminal_arm(start: int, head: int) -> set[int] | None:
@@ -498,19 +583,11 @@ def structure_function(name: str, fn_blocks: list[str],
         for c in sorted(reach):
             if c == h or c in done or c not in bmap:
                 continue
-            r = _cond_split(bmap[c])
-            if not r:
+            ci = cond_tbl.get(c)
+            if not ci:
                 continue
-            outs = out_edges.get(c, [])
-            conds = {e["type"]: e for e in outs
-                     if e["type"] in ("cond_true", "cond_false")}
-            if len(conds) != 2:
-                continue
-            try:
-                ct = _va(conds["cond_true"]["to"])
-                cf = _va(conds["cond_false"]["to"])
-            except (KeyError, ValueError):
-                continue
+            r = (ci[0],)
+            ct, cf = ci[1], ci[2]
             for back, exit_addr, arm in ((ct, cf, "true"),
                                          (cf, ct, "false")):
                 if back not in order_set or back == c:
@@ -552,18 +629,10 @@ def structure_function(name: str, fn_blocks: list[str],
             if cur in done or cur not in allowed:
                 continue
             blk = bmap[cur]
-            r = _cond_split(blk)
-            outs = out_edges.get(cur, [])
-            conds = {e["type"]: e for e in outs
-                     if e["type"] in ("cond_true", "cond_false")}
+            ci = cond_tbl.get(cur)
             structured = False
-            if r and len(conds) == 2:
-                cond = r[0]
-                try:
-                    t = _va(conds["cond_true"]["to"])
-                    f = _va(conds["cond_false"]["to"])
-                except (KeyError, ValueError):
-                    t = f = -1  # type: int
+            if ci:
+                cond, t, f = ci
                 if t in order_set and f in order_set and t != f:
                     # WHILE: one arm reaches back to this head.
                     loop_arm = None
@@ -619,12 +688,36 @@ def structure_function(name: str, fn_blocks: list[str],
                         # the merge; arms are everything reached without
                         # passing through it.
                         m = ipdom(cur)
+                        if _diag is not None:
+                            why = ("no_ipdom" if m is None else
+                                   "ipdom_outside" if m not in order_set else
+                                   "ipdom_done" if m in done else "shape")
+                            _diag[why] = _diag.get(why, 0) + 1
                         if (m is not None and m in order_set
                                 and m not in done):
                             then_set = (set() if t == m else
                                         fwd(t, frozenset({m})))
                             else_set = (set() if f == m else
                                         fwd(f, frozenset({m})))
+                            if _diag is not None:
+                                bad = []
+                                if not (then_set or else_set):
+                                    bad.append("empty")
+                                if cur in then_set or cur in else_set:
+                                    bad.append("loop_back")
+                                if then_set & else_set:
+                                    bad.append("arms_overlap")
+                                if (then_set | else_set) & done:
+                                    bad.append("arm_done")
+                                if any(has_indirect(b)
+                                       for b in then_set | else_set):
+                                    bad.append("indirect")
+                                if then_set and not single_entry(then_set, cur):
+                                    bad.append("then_side_entry")
+                                if else_set and not single_entry(else_set, cur):
+                                    bad.append("else_side_entry")
+                                k = "OK" if not bad else "+".join(bad)
+                                _diag["R:" + k] = _diag.get("R:" + k, 0) + 1
                             if ((then_set or else_set)
                                     and cur not in then_set
                                     and cur not in else_set

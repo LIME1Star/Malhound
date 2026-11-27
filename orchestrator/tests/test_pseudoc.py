@@ -476,3 +476,45 @@ def test_condition_not_lifted_when_a_mov_rewrites_its_operand():
 def test_8bit_register_operands_lift():
     from malhound.pseudoc import _block_condition
     assert _block_condition(_blk(("cmp", "cl, 8"), ("je", "0x1"))) == "cl == 8"
+
+
+def _fn(blocks, edges, entry):
+    from malhound.pseudoc import structure_function
+    return structure_function("f", [b["start"] for b in blocks],
+                              blocks, edges)
+
+
+def _b(start, end, *pairs):
+    return {"start": start, "end": end, "instructions": [
+        {"va": f"0x{int(start, 16) + i:x}", "mnemonic": m, "operands": o,
+         "bytes": "90"} for i, (m, o) in enumerate(pairs)]}
+
+
+def test_short_circuit_or_is_one_condition():
+    # A: cmp eax,1; je X   B: cmp eax,2; je X   Y: ret   X: ret
+    A = _b("0x100", "0x101", ("cmp", "eax, 1"), ("je", "0x120"))
+    B = _b("0x102", "0x103", ("cmp", "eax, 2"), ("je", "0x120"))
+    Y = _b("0x104", "0x104", ("xor", "eax, eax"), ("ret", ""))
+    X = _b("0x120", "0x120", ("mov", "eax, 1"), ("ret", ""))
+    E = lambda f, t, ty: {"from": f, "to": t, "type": ty}
+    edges = [E("0x100", "0x120", "cond_true"), E("0x100", "0x102", "cond_false"),
+             E("0x102", "0x120", "cond_true"), E("0x102", "0x104", "cond_false")]
+    out = _fn([A, B, Y, X], edges, "0x100")
+    assert "(eax == 1) || (eax == 2)" in out
+    assert "asm: je" not in out  # B's branch is inside the condition
+
+
+def test_short_circuit_unstructured_head_still_shows_absorbed_branch():
+    from malhound import pseudoc
+    # a head that is NOT structured must not lose the absorbed block's asm
+    A = _b("0x100", "0x101", ("cmp", "eax, 1"), ("je", "0x120"))
+    B = _b("0x102", "0x103", ("cmp", "eax, 2"), ("je", "0x120"))
+    Y = _b("0x104", "0x104", ("nop", ""), ("jmp", "0x100"))
+    X = _b("0x120", "0x120", ("ret", ""))
+    E = lambda f, t, ty: {"from": f, "to": t, "type": ty}
+    edges = [E("0x100", "0x120", "cond_true"), E("0x100", "0x102", "cond_false"),
+             E("0x102", "0x120", "cond_true"), E("0x102", "0x104", "cond_false"),
+             E("0x104", "0x100", "jump")]
+    out = pseudoc.structure_function("f", ["0x100", "0x102", "0x104", "0x120"],
+                                     [A, B, Y, X], edges)
+    assert "eax == 2" in out or "0x102" in out  # the second compare is visible
