@@ -550,9 +550,9 @@ export function CodeWorkspace({
             <button
               className={"codetab" + (midTab === "pseudoc" ? " sel" : "")}
               onClick={openPseudoc}
-              title="Stage-1 pseudo-C: straight-line + calls; unrecognized instructions kept as asm comments"
+              title="Pseudo-C: structured where the control flow fits a known shape, explicit gotos elsewhere; no type recovery; unlifted instructions kept as asm comments"
             >
-              Pseudocode (stage 1)
+              Pseudocode
             </button>
           </div>
           {midTab === "pseudoc" && (

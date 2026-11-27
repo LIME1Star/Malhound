@@ -575,3 +575,42 @@ def test_for_loop_recognized_only_with_init_condition_and_step():
     src4 = ["    i = 0;", "    while (i < 3) {", "    loc_00001010:",
             "        i += 1;", "    }"]
     assert _forify(src4) == src4
+
+
+def test_switch_structured_from_a_resolved_jump_table():
+    S = _b("0x100", "0x100", ("jmp", "dword ptr [ecx*4 + 0x500]"))
+    C0 = _b("0x110", "0x111", ("mov", "eax, 1"), ("jmp", "0x140"))
+    C1 = _b("0x120", "0x121", ("mov", "eax, 2"), ("jmp", "0x140"))
+    M = _b("0x140", "0x140", ("ret", ""))
+    E = lambda f, t: {"from": f, "to": t, "type": "jump"}
+    edges = [E("0x100", "0x110"), E("0x100", "0x120"), E("0x110", "0x140"),
+             E("0x120", "0x140")]
+    jt = [{"instruction": "0x100", "table_va": "0x500", "entry_count": 3,
+           "targets": ["0x110", "0x120", "0x110"]}]
+    from malhound.pseudoc import structure_function
+    out = structure_function("f", ["0x100", "0x110", "0x120", "0x140"],
+                             [S, C0, C1, M], edges, jt)
+    body = out.split("\n", 4)[-1]
+    assert "switch (ecx) {" in body
+    # indices 0 and 2 share a target: two labels on one region
+    i0, i2 = body.index("case 0:"), body.index("case 2:")
+    assert i0 < i2 < body.index("case 1:") or "case 1:" in body
+    assert body.count("eax = 1;") == 1 and body.count("eax = 2;") == 1
+    assert "jmp" not in body
+
+
+def test_switch_refused_when_a_case_falls_into_the_next():
+    S = _b("0x100", "0x100", ("jmp", "dword ptr [ecx*4 + 0x500]"))
+    C0 = _b("0x110", "0x111", ("mov", "eax, 1"))  # falls into C1
+    C1 = _b("0x120", "0x121", ("mov", "eax, 2"), ("jmp", "0x140"))
+    C2 = _b("0x130", "0x131", ("mov", "eax, 3"), ("jmp", "0x140"))
+    M = _b("0x140", "0x140", ("ret", ""))
+    E = lambda f, t: {"from": f, "to": t, "type": "jump"}
+    edges = [E("0x100", "0x110"), E("0x100", "0x120"), E("0x100", "0x130"),
+             E("0x120", "0x140"), E("0x130", "0x140")]
+    jt = [{"instruction": "0x100", "table_va": "0x500", "entry_count": 3,
+           "targets": ["0x110", "0x120", "0x130"]}]
+    from malhound.pseudoc import structure_function
+    out = structure_function("f", ["0x100", "0x110", "0x120", "0x130",
+                                   "0x140"], [S, C0, C1, C2, M], edges, jt)
+    assert "switch (" not in out

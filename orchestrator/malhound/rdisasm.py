@@ -347,6 +347,9 @@ class CFGBuilder:
                 "instruction": f"0x{ins.address:x}",
                 "table_va": f"0x{table_va:x}",
                 "entry_count": len(targets),
+                # case targets in table order (index i -> targets[i]),
+                # duplicates kept: several indices may share a target
+                "targets": [f"0x{t:x}" for t in targets],
                 "resolution": resolution,
                 "note": ("Resolved by reading the table from the image"
                          + (" (table base from a lea/mov definition of "

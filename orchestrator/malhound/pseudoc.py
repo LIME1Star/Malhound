@@ -652,6 +652,53 @@ def structure_function(name: str, fn_blocks: list[str],
                     "taken depends on runtime input */")
         return out
 
+    def switch_match(h: int):
+        """A block ending in a resolved jump-table jmp: one case region
+        per distinct target, all closed on the merge point (immediate
+        post-dominator). Strict: regions must be disjoint single-entry
+        (no case falls into another, nothing jumps into the middle), no
+        indirect exits, and every table entry must be a block of this
+        function. Anything else stays a plain block with its table
+        comment."""
+        if h in done:
+            return None
+        ins = bmap[h].get("instructions", [])
+        if not ins or ins[-1].get("mnemonic") != "jmp":
+            return None
+        try:
+            tabs = tables_by_va.get(_va(ins[-1]["va"]), [])
+        except ValueError:
+            return None
+        if len(tabs) != 1 or not tabs[0].get("targets"):
+            return None
+        try:
+            tgts = [_va(x) for x in tabs[0]["targets"]]
+        except ValueError:
+            return None
+        mm = re.search(r"\[\s*([a-z0-9]+)\s*\*\s*[48]", 
+                       ins[-1].get("operands", "").lower())
+        if not mm or any(t not in order_set for t in tgts):
+            return None
+        m = ipdom(h)
+        if m is None or m not in order_set or m in done:
+            return None
+        uniq: list[int] = []
+        for t in tgts:
+            if t not in uniq:
+                uniq.append(t)
+        cases = []
+        seen: set[int] = set()
+        for t in uniq:
+            region = set() if t == m else fwd(t, frozenset({m}))
+            if (region & seen or h in region or (region & done)
+                    or any(has_indirect(b) for b in region)
+                    or (region and not single_entry(region, h))):
+                return None
+            seen |= region
+            cases.append((t, [k for k, x in enumerate(tgts) if x == t],
+                          region))
+        return mm.group(1), cases, m
+
     def do_while_match(h: int) -> tuple[set[int], int, str] | None:
         """do { body } while (cond) with h the loop header: some
         conditional foot c inside fwd(h) jumps back toward h on one arm
@@ -710,6 +757,25 @@ def structure_function(name: str, fn_blocks: list[str],
                 continue
             lines.append(indent + f"\x00L{cur:x}")
             blk = bmap[cur]
+            sw = switch_match(cur)
+            if sw is not None:
+                sel, cases, m = sw
+                done.add(cur)
+                for i in blk.get("instructions", [])[:-1]:
+                    line = lift_instruction(i)
+                    if line:
+                        lines.append(indent + line)
+                lines.append(indent + f"switch ({sel}) {{")
+                for tgt, idxs, region in cases:
+                    for k in idxs:
+                        lines.append(indent + f"    case {k}:")
+                    if region:
+                        lines.extend(structure_region(
+                            region, indent + "        ",
+                            frozenset({m}), depth + 1))
+                    lines.append(indent + "        break;")
+                lines.append(indent + "}")
+                continue
             ci = cond_tbl.get(cur)
             structured = False
             if ci:
@@ -888,9 +954,11 @@ def structure_function(name: str, fn_blocks: list[str],
             ln += "  /* target is inside a structured construct */"
         final.append(ln)
     lines = _forify(final)
-    header = [f"// {name} - stage-2 lifting: if/else diamonds, early"
-              " returns, while and do-while loops structured;",
-              "// no type recovery; unshaped regions keep stage-1 asm"
+    header = [f"// {name} - stage-2 lifting: if/else, early returns,"
+              " while/do-while/for loops, switch, && / || structured;",
+              "// branches that fit none of these shapes are explicit"
+              " gotos (a goto is NOT structure);",
+              "// no type recovery; unlifted instructions keep asm"
               " comments;",
               f"// structured over {len(order)} blocks."]
     body = "\n".join("    " + ln for ln in lines)
