@@ -17,7 +17,10 @@ from typing import Any
 
 _REGS_64 = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
             "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"}
-_REGS_32 = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp"}
+_REGS_32 = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp",
+            # 16/8-bit registers: names only, no width tracking
+            "ax", "bx", "cx", "dx", "si", "di", "al", "bl", "cl", "dl",
+            "ah", "bh", "ch", "dh", "sil", "dil"}
 
 _STACK_RE = re.compile(
     r"(?:dword|qword|word|byte)\s+ptr\s+\[([er]?[sb]p)\s*([+-])\s*"
@@ -120,6 +123,10 @@ def lift_instruction(ins: dict[str, Any]) -> str:
             sym = {"add": "+=", "sub": "-=", "xor": "^=",
                    "and": "&=", "or": "|="}[mn]
             return f"{dst} {sym} {src};"
+    if mn in ("inc", "dec") and len(parts) == 1:
+        dst = _operand(parts[0])
+        if dst:
+            return f"{dst} {'+=' if mn == 'inc' else '-='} 1;"
     if mn == "call":
         target = ops.strip()
         if target.startswith("0x"):
@@ -141,6 +148,46 @@ _JCC = {"je": "==", "jz": "==", "jne": "!=", "jnz": "!=",
 _FLAG_SAFE = {"push", "pop", "mov", "lea", "nop"}  # never touch EFLAGS
 
 
+_FAMILY = {}
+for _fam, _names in {
+        "a": "rax eax ax al ah", "b": "rbx ebx bx bl bh",
+        "c": "rcx ecx cx cl ch", "d": "rdx edx dx dl dh",
+        "si": "rsi esi si sil", "di": "rdi edi di dil",
+        "bp": "rbp ebp bp", "sp": "rsp esp sp"}.items():
+    for _n in _names.split():
+        _FAMILY[_n] = _fam
+
+
+def _regs_in(text: str) -> set[str]:
+    return {_FAMILY[t] for t in re.findall(r"[a-z0-9]+", text.lower())
+            if t in _FAMILY}
+
+
+def _clobbers_between(flag_ins: dict[str, Any],
+                      between: list[dict[str, Any]]) -> bool:
+    """True when a flag-preserving instruction between the flag setter and
+    the jcc writes a register (or memory) the flag setter read. The
+    condition is rendered after those instructions, so it would name the
+    rewritten value."""
+    ops = flag_ins.get("operands", "")
+    read_regs = _regs_in(ops)
+    reads_mem = "[" in ops
+    for i in between:
+        mn = i.get("mnemonic")
+        if mn not in ("mov", "pop", "lea"):
+            continue
+        parts = _split_operands(i.get("operands", ""))
+        if not parts:
+            continue
+        dst = parts[0]
+        if "[" in dst:
+            if reads_mem:
+                return True
+        elif _regs_in(dst) & read_regs:
+            return True
+    return False
+
+
 def _cond_split(block: dict[str, Any]) -> tuple[str, int] | None:
     """(condition, index of the cmp/test) for a block ending in cmp/test
     + jcc, allowing only flag-preserving instructions in between."""
@@ -153,18 +200,58 @@ def _cond_split(block: dict[str, Any]) -> tuple[str, int] | None:
     idx = len(insns) - 2
     while idx >= 0 and insns[idx].get("mnemonic") in _FLAG_SAFE:
         idx -= 1
-    if idx < 0 or insns[idx].get("mnemonic") not in ("cmp", "test"):
+    if idx < 0 or insns[idx].get("mnemonic") not in (
+            "cmp", "test", "inc", "dec", "add", "sub", "and", "or", "xor"):
         return None
-    cmp_ins = insns[idx]
-    parts = _split_operands(cmp_ins.get("operands", ""))
-    if len(parts) != 2:
+    flag_ins = insns[idx]
+    if _clobbers_between(flag_ins, insns[idx + 1:-1]):
+        return None  # a later mov/pop/lea rewrites what the condition reads
+    mn = flag_ins.get("mnemonic")
+    parts = _split_operands(flag_ins.get("operands", ""))
+    if mn in ("cmp", "test"):
+        if len(parts) != 2:
+            return None
+        a, b = _operand(parts[0]), _operand(parts[1])
+        if a is None or b is None:
+            return None
+        if mn == "cmp":
+            return f"{a} {_JCC[jcc]} {b}", idx
+        # test a, b sets flags from a & b with CF=OF=0.
+        if parts[0].strip().lower() == parts[1].strip().lower():
+            # test a, a: result is a itself
+            rel = {"je": "==", "jz": "==", "jne": "!=", "jnz": "!=",
+                   "jl": "<", "jle": "<=", "jg": ">", "jge": ">="}.get(jcc)
+            if rel is not None:
+                return f"{a} {rel} 0", idx
+            if jcc == "ja":   # CF=0 and ZF=0
+                return f"{a} != 0", idx
+            if jcc == "jbe":  # CF=1 or ZF=1, CF is 0
+                return f"{a} == 0", idx
+            return None  # jb/jae after test: constant outcome, not lifted
+        if jcc in ("je", "jz"):
+            return f"({a} & {b}) == 0", idx
+        if jcc in ("jne", "jnz"):
+            return f"({a} & {b}) != 0", idx
         return None
-    a, b = _operand(parts[0]), _operand(parts[1])
-    if cmp_ins.get("mnemonic") == "test" and a == b:
-        b = "0"
-    if a is None or b is None:
-        return None
-    return f"{a} {_JCC[jcc]} {b}", idx
+    # ALU result flags: ZF reflects the result, so je/jne test the result
+    # against 0. The instruction itself stays in the block body (index -1:
+    # nothing is dropped). Carry-dependent jumps are not lifted: inc/dec
+    # leave CF alone and add/sub/and/or/xor set it from the operation.
+    if mn in ("inc", "dec", "add", "sub", "and", "or", "xor"):
+        if jcc not in ("je", "jz", "jne", "jnz"):
+            return None
+        if mn in ("inc", "dec"):
+            if len(parts) != 1:
+                return None
+            dst = _operand(parts[0])
+        else:
+            if len(parts) != 2 or _operand(parts[1]) is None:
+                return None
+            dst = _operand(parts[0])
+        if dst is None:
+            return None
+        return f"{dst} {_JCC[jcc]} 0", -1
+    return None
 
 
 def _block_condition(block: dict[str, Any]) -> str | None:

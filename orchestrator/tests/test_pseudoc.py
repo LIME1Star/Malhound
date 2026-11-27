@@ -427,3 +427,52 @@ def test_x64_frame_registers_and_no_slot_collision():
     arg = lift_instruction(ins("0x4", "mov", "eax, dword ptr [ebp + 0x10]"))
     assert local == "eax = var_10;" and arg == "eax = arg_10;"
     assert local != arg
+
+
+# ---- condition lifting correctness (0.2.0) ----
+def _blk(*pairs):
+    return {"instructions": [{"va": f"0x{i:x}", "mnemonic": m, "operands": o}
+                             for i, (m, o) in enumerate(pairs)]}
+
+
+def test_test_two_operands_is_a_bitwise_and_not_equality():
+    from malhound.pseudoc import _block_condition
+    assert _block_condition(_blk(("test", "eax, ebx"), ("je", "0x10"))) \
+        == "(eax & ebx) == 0"
+    assert _block_condition(_blk(("test", "bl, 1"), ("jne", "0x10"))) \
+        == "(bl & 1) != 0"
+
+
+def test_test_self_carry_jumps_are_exact_or_not_lifted():
+    from malhound.pseudoc import _block_condition
+    assert _block_condition(_blk(("test", "eax, eax"), ("jl", "0x1"))) \
+        == "eax < 0"
+    assert _block_condition(_blk(("test", "eax, eax"), ("ja", "0x1"))) \
+        == "eax != 0"
+    # CF is always 0 after test, so jb never jumps: refuse to invent a rel
+    assert _block_condition(_blk(("test", "eax, eax"), ("jb", "0x1"))) is None
+
+
+def test_dec_inc_alu_zero_flag_conditions_keep_the_instruction():
+    from malhound.pseudoc import _block_condition, _head_body
+    b = _blk(("dec", "ecx"), ("jne", "0x10"))
+    assert _block_condition(b) == "ecx != 0"
+    assert _head_body(b) == ["ecx -= 1;"]  # instruction kept, not dropped
+    assert _block_condition(_blk(("dec", "ecx"), ("ja", "0x10"))) is None
+
+
+def test_condition_not_lifted_when_a_mov_rewrites_its_operand():
+    from malhound.pseudoc import _block_condition
+    # cmp reads eax; the mov between it and the jcc overwrites eax, so
+    # rendering "eax == edx" after the mov would be wrong
+    b = _blk(("cmp", "eax, edx"), ("mov", "eax, 5"), ("je", "0x10"))
+    assert _block_condition(b) is None
+    ok = _blk(("cmp", "eax, edx"), ("mov", "ecx, 5"), ("je", "0x10"))
+    assert _block_condition(ok) == "eax == edx"
+    sub_reg = _blk(("cmp", "eax, edx"), ("mov", "al, 1"), ("je", "0x10"))
+    assert _block_condition(sub_reg) is None
+
+
+def test_8bit_register_operands_lift():
+    from malhound.pseudoc import _block_condition
+    assert _block_condition(_blk(("cmp", "cl, 8"), ("je", "0x1"))) == "cl == 8"
