@@ -100,9 +100,19 @@ def _job_recursive_disasm(store, ctx, payload):
     blocks = out.pop("blocks")
     edges = out.pop("edges")
     functions = out.pop("functions")
+    semantics = None
+    if raw[:2] == b"MZ" and blocks:
+        try:
+            from .core import parse_pe
+            from .graphsem import annotate
+            semantics = annotate(raw, parse_pe(raw).structure, blocks,
+                                 edges, functions)
+        except Exception as exc:  # labels are optional; never hide the CFG
+            semantics = {"error": f"graph labels unavailable: {exc}"}
     art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
     art.write_text(json.dumps({
         "blocks": blocks, "edges": edges, "functions": functions,
+        "semantics": semantics,
         "jump_tables": out.get("jump_tables", []),
         "coverage": out.get("coverage", {}),
         "seeding": out.get("seeding", {})}))
