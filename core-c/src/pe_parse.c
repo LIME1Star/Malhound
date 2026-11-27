@@ -314,7 +314,8 @@ static const char *DIR_NAMES[MH_MAX_DIRS] = {
     "debug", "architecture", "globalptr", "tls", "load_config", "bound_import",
     "iat", "delay_import", "clr_header", "reserved"};
 
-static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key) {
+static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key,
+                         bool delay) {
     jbuf_put(j, "\""); jbuf_put(j, key); jbuf_put(j, "\":[");
     if (dir_index >= pe->n_dirs || pe->dirs[dir_index].rva == 0) {
         jbuf_put(j, "]");
@@ -330,15 +331,31 @@ static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key
     bool first_dll = true;
     char dll[MH_NAME_LEN], name[MH_NAME_LEN];
     for (uint32_t d = 0; d < 1024; d++) {
-        uint64_t doff = (uint64_t)desc_off + (uint64_t)d * 20;
-        uint32_t oft = 0, name_rva = 0, ft = 0;
-        if (!mh_read_u32(&pe->r, doff, &oft) ||
-            !mh_read_u32(&pe->r, doff + 12, &name_rva) ||
-            !mh_read_u32(&pe->r, doff + 16, &ft)) {
+        /* Regular import descriptor: 20 bytes (OFT@0, Name@12, FT@16).
+         * Delay-load descriptor: 32 bytes (Attributes@0, DllNameRVA@4,
+         * IAT@12, INT@16). Reusing the 20-byte layout for delay imports
+         * (MH-001) read the IAT RVA as the DLL name. */
+        uint32_t dsize = delay ? 32 : 20;
+        uint64_t doff = (uint64_t)desc_off + (uint64_t)d * dsize;
+        uint32_t oft = 0, name_rva = 0, ft = 0, attrs = 1;
+        uint32_t name_at = delay ? 4 : 12;
+        uint32_t oft_at = delay ? 16 : 0;
+        uint32_t ft_at = delay ? 12 : 16;
+        if (!mh_read_u32(&pe->r, doff + oft_at, &oft) ||
+            !mh_read_u32(&pe->r, doff + name_at, &name_rva) ||
+            !mh_read_u32(&pe->r, doff + ft_at, &ft) ||
+            (delay && !mh_read_u32(&pe->r, doff, &attrs))) {
             anomaly(pe, doff, "warn", "Import descriptor table is truncated.");
             break;
         }
         if (oft == 0 && name_rva == 0 && ft == 0) break; /* null descriptor */
+        if (delay && !(attrs & 1)) {
+            /* Pre-VS2002 delay descriptors hold VAs, not RVAs. Not decoded;
+             * reported rather than guessed. */
+            anomaly(pe, doff, "warn",
+                    "Delay-import descriptor uses absolute VAs (old format); not decoded.");
+            continue;
+        }
 
         if (!first_dll) jbuf_ch(j, ',');
         first_dll = false;
@@ -346,7 +363,7 @@ static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key
         if (!rva_to_off(pe, name_rva, &noff) ||
             mh_read_cstr(&pe->r, noff, dll, sizeof dll) < 0) {
             snprintf(dll, sizeof dll, "<unreadable:0x%x>", name_rva);
-            anomaly(pe, doff + 12, "warn", "Import DLL name RVA is unmappable.");
+            anomaly(pe, doff + name_at, "warn", "Import DLL name RVA is unmappable.");
         }
         jbuf_put(j, "{\"dll\":\""); jbuf_escaped(j, dll);
         jbuf_put(j, "\",\"functions\":[");
@@ -611,9 +628,9 @@ char *mh_pe_structure_json(const mh_pe *pe) {
     jbuf_put(&j, "]");
 
     jbuf_ch(&j, ',');
-    json_imports(mpe, &j, 1, "imports");
+    json_imports(mpe, &j, 1, "imports", false);
     jbuf_ch(&j, ',');
-    json_imports(mpe, &j, 13, "delay_imports");
+    json_imports(mpe, &j, 13, "delay_imports", true);
     jbuf_ch(&j, ',');
     json_exports(mpe, &j);
     jbuf_ch(&j, ',');
