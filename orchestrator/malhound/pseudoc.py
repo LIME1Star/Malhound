@@ -12,6 +12,7 @@ the output header says so.
 """
 from __future__ import annotations
 
+import bisect
 import re
 from typing import Any
 
@@ -350,6 +351,33 @@ def _va(x: str) -> int:
     return int(x, 16)
 
 
+_IDX_CACHE: dict[str, Any] = {}
+
+
+def _cfg_index(blocks: list[dict[str, Any]], edges: list[dict[str, Any]]):
+    """Per-CFG lookup tables (block map, non-call out-edges, sorted block
+    starts). Built once per (blocks, edges) pair so structuring many
+    functions of one big CFG is not quadratic. The cache holds the lists
+    themselves, so an id can't be reused while cached."""
+    c = _IDX_CACHE
+    if (c.get("blocks") is blocks and c.get("edges") is edges
+            and c.get("nb") == len(blocks) and c.get("ne") == len(edges)):
+        return c["bmap"], c["out"], c["starts"]
+    bmap = {_va(b["start"]): b for b in blocks}
+    out: dict[int, list[dict[str, Any]]] = {}
+    for e in edges:
+        if e.get("type") == "call":
+            continue
+        try:
+            out.setdefault(_va(e["from"]), []).append(e)
+        except (KeyError, ValueError):
+            continue
+    c.clear()
+    c.update(blocks=blocks, edges=edges, nb=len(blocks), ne=len(edges),
+             bmap=bmap, out=out, starts=sorted(bmap))
+    return bmap, out, c["starts"]
+
+
 def structure_function(name: str, fn_blocks: list[str],
                        blocks: list[dict[str, Any]],
                        edges: list[dict[str, Any]],
@@ -364,19 +392,10 @@ def structure_function(name: str, fn_blocks: list[str],
     strict: arms must be single-entry regions with no unresolved
     indirect exits, a shape that does not match exactly is left
     unstructured, never guessed."""
-    bmap = {_va(b["start"]): b for b in blocks}
-    out_edges: dict[int, list[dict[str, Any]]] = {}
-    for e in edges:
-        if e.get("type") == "call":
-            continue
-        try:
-            out_edges.setdefault(_va(e["from"]), []).append(e)
-        except (KeyError, ValueError):
-            continue
+    bmap, out_edges, starts_sorted = _cfg_index(blocks, edges)
     order = [_va(b) for b in fn_blocks if _va(b) in bmap]
     order_set = set(order)
     done: set[int] = set()
-    starts_sorted = sorted(bmap)
 
     def fallthrough_target(addr: int) -> int | None:
         """Block whose start immediately follows addr's end in address
@@ -384,10 +403,8 @@ def structure_function(name: str, fn_blocks: list[str],
         end = _va(bmap[addr]["end"]) if addr in bmap else None
         if end is None:
             return None
-        for s in starts_sorted:
-            if s > end:
-                return s
-        return None
+        i = bisect.bisect_right(starts_sorted, end)
+        return starts_sorted[i] if i < len(starts_sorted) else None
 
     def succs(addr: int) -> list[int]:
         """In-function control-flow successors: branch targets, plus

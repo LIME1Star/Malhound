@@ -294,3 +294,26 @@ def test_loop_instruction_is_a_conditional_branch(tmp_path):
     assert "cond_true" in types and "cond_false" in types
     assert any(e["type"] == "cond_true" and int(e["to"], 16) == 0x401005
                for e in out["edges"]), out["edges"]
+
+
+def test_split_keeps_function_ownership_and_edges_consistent(tmp_path):
+    # Regression for the indexed split (edges-by-source, block->function):
+    # the tail block must join the same function as the head, the head must
+    # fall through into it, and every edge source must be a real block.
+    b = bytearray(b"\xcc" * 0x60)
+    b[0x00:0x04] = b"\x90" * 4
+    b[0x04:0x09] = b"\xB8\x01\x00\x00\x00"
+    b[0x09] = 0xC3
+    b[0x30] = 0x55
+    b[0x31:0x33] = b"\x8B\xEC"
+    b[0x33:0x38] = b"\xE9\xCC\xFF\xFF\xFF"
+    pe = make_pe_with_code(tmp_path / "split2.exe", bytes(b), [])
+    out = recursive_disassemble(pe.read_bytes())
+    owners = [f for f in out["functions"] if "0x401004" in f["blocks"]]
+    assert len(owners) >= 1
+    assert "0x401000" in owners[0]["blocks"]  # head and tail, same function
+    edges = {(e["from"], e["to"]) for e in out["edges"]}
+    assert ("0x401000", "0x401004") in edges  # head falls into tail
+    starts = {blk["start"] for blk in out["blocks"]}
+    assert all(e["from"] in starts for e in out["edges"]
+               if e["from"] != "0x-1")

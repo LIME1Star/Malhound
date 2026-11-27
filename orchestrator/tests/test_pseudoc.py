@@ -614,3 +614,20 @@ def test_switch_refused_when_a_case_falls_into_the_next():
     out = structure_function("f", ["0x100", "0x110", "0x120", "0x130",
                                    "0x140"], [S, C0, C1, C2, M], edges, jt)
     assert "switch (" not in out
+
+
+def test_cfg_index_cache_does_not_leak_between_cfgs():
+    # structure_function caches per-CFG lookup tables; a different CFG with
+    # the same sizes must not reuse them.
+    from malhound.pseudoc import structure_function
+
+    def cfg(mn):
+        blocks = [{"start": "0x1000", "end": "0x1000", "instruction_count": 1,
+                   "instructions": [{"va": "0x1000", "mnemonic": mn,
+                                     "operands": ""}]}]
+        return blocks, []
+    b1, e1 = cfg("nop")
+    b2, e2 = cfg("int3")
+    o1 = structure_function("f", ["0x1000"], b1, e1)
+    o2 = structure_function("f", ["0x1000"], b2, e2)
+    assert o1 != o2
