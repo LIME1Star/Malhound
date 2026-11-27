@@ -96,7 +96,7 @@ def _read_json(ptr: int) -> dict[str, Any]:
         return {}
     try:
         raw = ctypes.cast(ptr, ctypes.c_char_p).value
-        return json.loads(raw.decode("utf-8")) if raw else {}
+        return json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
     finally:
         lib().mh_free_string(ptr)
 

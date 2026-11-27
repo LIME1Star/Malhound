@@ -128,7 +128,10 @@ void jbuf_escaped(jbuf *j, const char *s) {
         case '\r': jbuf_put(j, "\\r"); break;
         case '\t': jbuf_put(j, "\\t"); break;
         default:
-            if (c < 0x20) {
+            /* Bytes >= 0x7f are escaped as \u00XX (Latin-1 view): the JSON
+             * stays pure ASCII, so non-UTF-8 names from hostile files cannot
+             * break the consumer, and every byte is still recoverable. */
+            if (c < 0x20 || c >= 0x7f) {
                 char tmp[8];
                 snprintf(tmp, sizeof tmp, "\\u%04x", c);
                 jbuf_put(j, tmp);
