@@ -23,3 +23,17 @@ test("evidenceLines never invents evidence", () => {
   assert.equal(evidenceLines(t)[0],
     "KERNEL32.dll!CreateFileW at 0x401000: opens or creates a file");
 });
+
+import { readingGuide } from "../.test-build/graphlabel.js";
+test("readingGuide counts only labelled kinds and says so when none", () => {
+  const sems = { a: { kind: "entry" }, b: { kind: "exit" }, c: { kind: "exit" }, d: { kind: "loop" }, e: { kind: "behavior" } };
+  const g = readingGuide(["a", "b", "c", "d", "e"], sems, "0x1", 2);
+  assert.match(g[1], /^2 blocks return to/);
+  assert.match(g[2], /^1 block closes a loop/);
+  assert.match(g[3], /^1 block calls a Windows API/);
+  assert.match(g[4], /^2 calls go through a register/);
+  const h = readingGuide(["a"], { a: { kind: "plain" } }, "0x1", 0);
+  assert.match(h[1], /No block returns/);
+  assert.match(h[2], /No block calls an API/);
+  assert.equal(h.length, 3);
+});

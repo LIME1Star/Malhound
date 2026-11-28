@@ -62,3 +62,28 @@ export function evidenceLines(s: BlockSem | undefined): string[] {
   }
   return out;
 }
+
+// Reading-order hints for one function (G5). Counts come only from the
+// block labels already computed; nothing is guessed.
+export function readingGuide(
+  blockIds: string[], sems: Record<string, BlockSem>, entry: string,
+  unresolvedCalls: number
+): string[] {
+  const k = (id: string) => sems[id]?.kind ?? "";
+  const n = (kind: string) => blockIds.filter((b) => k(b) === kind).length;
+  const out: string[] = [];
+  out.push(`Read from the top: execution starts at ${entry} (blue outline).`);
+  const exits = n("exit");
+  out.push(exits
+    ? `${exits} block${exits > 1 ? "s return" : " returns"} to the caller.`
+    : "No block returns to the caller in this graph (it may end in a jump or a call that does not return).");
+  const loops = n("loop");
+  if (loops) out.push(`${loops} block${loops > 1 ? "s close" : " closes"} a loop (an arrow going back up).`);
+  const beh = n("behavior");
+  out.push(beh
+    ? `${beh} block${beh > 1 ? "s call" : " calls"} a Windows API with a known behavior (coloured stripe).`
+    : "No block calls an API with a known behavior.");
+  if (unresolvedCalls > 0)
+    out.push(`${unresolvedCalls} call${unresolvedCalls > 1 ? "s go" : " goes"} through a register and cannot be named statically.`);
+  return out;
+}
