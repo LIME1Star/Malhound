@@ -7,8 +7,12 @@ analyzing anything.
 
 - **Never executes a sample on the host.** Static analysis parses
   bytes: PE structure, strings, disassembly, pseudo-C lifting, rule
-  matching. No code path loads, runs, or emulates a sample outside a
-  virtual machine.
+  matching. No code path loads or runs a sample on the host CPU. One
+  exception to "no emulation": the analyst-triggered decode-stub
+  emulation runs sample instructions inside the Unicorn CPU emulator
+  (instruction and time caps, no host syscalls, no host memory access,
+  stops at API calls and unknown memory). Real execution happens only
+  in a VM you provide.
 - **Never treats an indicator as proof.** A string that looks like a
   URL, an IP, or a filename is reported as what it is - a string that
   matches a pattern. Whether the sample uses it at runtime is a
