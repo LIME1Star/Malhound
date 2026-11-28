@@ -719,10 +719,14 @@ td .mono, td.mono { color: var(--info); }
 .gwhyl { color: var(--text-dim); padding-top: 3px; font-size: 11.5px; }
 .gwhyl.faint { color: var(--text-faint); }
 .gskip { fill: #9aa4b2; font-size: 10px; font-family: var(--font-mono); }
-.gmini { position: absolute; right: 10px; top: 128px; background: #0b0e13cc;
+.gmini { position: absolute; right: 10px; bottom: 10px; background: #0b0e13cc;
   border: 1px solid var(--line); cursor: crosshair; max-width: 140px; }
 .gminin { fill: #38506a; }
 .gminiv { fill: #5ea2ef22; stroke: #5ea2ef; stroke-width: 1; }
 .cgview { min-width: 0; }
 .cgsvg .gnode { cursor: pointer; }
 .tb-btn.sel { background: #1d3a5c; border-color: #5ea2ef; }
+.gguide { font-size: 11px; color: #9fb0c4; line-height: 1.5; }
+.glegend { font-size: 11px; line-height: 1.5; }
+.gkeys { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 3px 0; }
+.gkeys i { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px; }

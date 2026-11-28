@@ -1,6 +1,7 @@
 import { edgePoints, edgeSvgPath, layoutCfg } from "../lib/cfglayout";
-import { BlockSem, evidenceLines, nodeColor, wrapTitle } from "../lib/graphlabel";
+import { BlockSem, evidenceLines, nodeColor, readingGuide, wrapTitle, CAT_COLOR } from "../lib/graphlabel";
 import { buildView, GView } from "../lib/graphgroup";
+import { buildCallGraph } from "../lib/callgraph";
 import { CallGraph } from "./CallGraph";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
@@ -219,6 +220,7 @@ export function CodeWorkspace({
   const [insSel, setInsSel] = useState<Ins | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
   const fxTab = (window as any).__MALHOUND_FIXTURE__?.initialMidTab;
+  const [legend, setLegend] = useState(!!(window as any).__MALHOUND_FIXTURE__?.initialLegend);
   const [midTab, setMidTab] = useState<"listing" | "pseudoc" | "callgraph">(
     fxTab === "pseudoc" ? "pseudoc" : fxTab === "callgraph" ? "callgraph" : "listing");
   const [pseudoc, setPseudoc] = useState<any>(null);
@@ -795,6 +797,10 @@ export function CodeWorkspace({
                   {gview.mode === "overview" ? "Show all" : "Overview"}
                 </button>
               )}
+              <button className={"tb-btn" + (legend ? " sel" : "")}
+                onClick={() => setLegend((v) => !v)} title="How to read this graph">
+                ?
+              </button>
               <button className="tb-btn" onClick={fitGraph} title="Fit to pane">
                 Fit
               </button>
@@ -814,6 +820,31 @@ export function CodeWorkspace({
               <span className={"gconf " + cfg.semantics.functions[fn.va].confidence}>
                 {cfg.semantics.functions[fn.va].confidence}
               </span>
+            </div>
+          )}
+          {fn && cfg?.semantics && (
+            <div className="gsum gguide">
+              {readingGuide(fn.blocks, cfg.semantics.blocks, fn.va,
+                buildCallGraph(cfg.functions, cfg.edges).unresolved.get(fn.va) ?? 0)
+                .map((l, i) => <div key={i}>{l}</div>)}
+            </div>
+          )}
+          {legend && (
+            <div className="gsum glegend">
+              <div><b>Node title</b>: plain-language guess of what the block does, with a chip:
+                observed (from an API name or instruction), inferred, or unknown.</div>
+              <div><b>Stripe colour</b> = behavior of an API the block calls
+                (capability, not proof of intent):</div>
+              <div className="gkeys">
+                {Object.entries(CAT_COLOR).map(([c, col]) => (
+                  <span key={c}><i style={{ background: col }} />{c}</span>
+                ))}
+              </div>
+              <div><b>Decision</b> blocks split into two arrows (taken / not taken).
+                <b> Loop</b> = an arrow returns to an earlier block.
+                <b> N blocks in a row</b> = merged straight-line code.
+                <b> +N</b> on an arrow = N hidden blocks skipped.</div>
+              <div>Click a node for the evidence behind its label.</div>
             </div>
           )}
           {fn && lay && (
