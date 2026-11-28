@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/LIME1Star/Malhound/actions/workflows/windows-build.yml"><img alt="Windows build" src="https://github.com/LIME1Star/Malhound/actions/workflows/windows-build.yml/badge.svg"></a>
+  <img alt="License: GPL-2.0-only" src="https://img.shields.io/badge/license-GPL--2.0--only-blue">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-blue">
   <img alt="Analysis: static only on the host" src="https://img.shields.io/badge/analysis-static%20only%20on%20host-informational">
   <img alt="Status: early" src="https://img.shields.io/badge/status-early-orange">
@@ -184,8 +185,8 @@ No contribution process is set up yet.
 
 ## License
 
-No license has been chosen yet. Until a `LICENSE` file is added, all rights are reserved by the author and nobody has permission to reuse or redistribute the code.
+GPL-2.0-only. The full text is in [LICENSE](LICENSE). The Windows installer bundles Unicorn, which is GPL-2.0 upstream, so the installer is distributed under GPL-2.0 terms and this repository is its corresponding source. Third-party licenses, and what was and was not checked, are in [docs/THIRD-PARTY-LICENSES.md](docs/THIRD-PARTY-LICENSES.md).
 
 ## Acknowledgments
 
-Built on [Capstone](https://www.capstone-engine.org/) (disassembly), [Unicorn](https://www.unicorn-engine.org/) (emulation), [PyYAML](https://pyyaml.org/), [Frida](https://frida.re/) (dynamic collection) and [Tauri](https://tauri.app/). Tested against a public build of [PuTTY](https://www.chiark.greenend.org.uk/~sgtatham/putty/). Logo and brand sheet: provided by the project owner; source files for the brand crops are in `docs/assets/brand/`.
+Built on [Capstone](https://www.capstone-engine.org/) (disassembly, BSD), [Unicorn](https://www.unicorn-engine.org/) (emulation, GPL-2.0), [PyYAML](https://pyyaml.org/) (MIT), [Frida](https://frida.re/) (optional dynamic collection) and [Tauri](https://tauri.app/). Tested against a public build of [PuTTY](https://www.chiark.greenend.org.uk/~sgtatham/putty/). Logo and brand sheet: provided by the project owner; source files for the brand crops are in `docs/assets/brand/`.
