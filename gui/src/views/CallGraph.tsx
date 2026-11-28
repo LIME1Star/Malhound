@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { layoutCfg, edgePoints, edgeSvgPath } from "../lib/cfglayout";
-import { buildCallGraph, neighbourhood, rollup, FnSemIn } from "../lib/callgraph";
+import { apiLeaves, buildCallGraph, neighbourhood, rollup, FnSemIn } from "../lib/callgraph";
 import { CAT_COLOR } from "../lib/graphlabel";
 import { wrapTitle } from "../lib/graphlabel";
 
-const W = 230, H = 92;
+const W = 230, H = 92, LH = 30;
 
 // Call-graph level view: the selected function, who calls it, and what it
 // calls (bounded). Each node carries the system behaviors the function
@@ -19,11 +19,16 @@ export function CallGraph({
   const sems: Record<string, FnSemIn> | undefined = cfg?.semantics?.functions;
   const g = useMemo(() => buildCallGraph(cfg.functions, cfg.edges), [cfg]);
   const nb = useMemo(() => neighbourhood(g, focus, depth, 24), [g, focus, depth]);
+  const lf = useMemo(
+    () => (sems ? apiLeaves(nb.nodes, sems, 3, 12) : { leaves: [], hidden: 0 }),
+    [nb, sems]);
   const lay = useMemo(() => {
-    const nodes = nb.nodes.map((id) => ({ id, h: H }));
-    const edges = nb.edges.filter((e) => e.from !== e.to);
+    const nodes = [...nb.nodes.map((id) => ({ id, h: H })),
+      ...lf.leaves.map((l) => ({ id: l.id, h: LH }))];
+    const edges = [...nb.edges.filter((e) => e.from !== e.to),
+      ...lf.leaves.map((l) => ({ from: l.from, to: l.id, type: "api" }))];
     return { r: layoutCfg(nodes, edges, focus, W, 36, 56), edges };
-  }, [nb, focus]);
+  }, [nb, focus, lf]);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const p = lay.r.pos.get(focus);
@@ -44,6 +49,7 @@ export function CallGraph({
           Call graph around {nameOf(focus)}: {nb.nodes.length} functions
           {nb.hiddenCallees + nb.hiddenCallers > 0 &&
             `; ${nb.hiddenCallees} callees and ${nb.hiddenCallers} callers not shown (cap)`}
+          {lf.hidden > 0 && `; ${lf.hidden} API names hidden (cap)`}
         </span>
         <span className="graphctl">
           {[1, 2, 3].map((d) => (
@@ -54,8 +60,8 @@ export function CallGraph({
       </div>
       <div className="note" style={{ padding: "6px 14px" }}>
         Arrows are direct calls found statically. Calls through registers are
-        not drawn; the count is shown on the function. Dots are behaviors the
-        function itself calls; "via" lines come from a function it calls.
+        not drawn; the count is shown on the function. Dashed boxes are Windows
+        APIs the function itself calls. Dots are the same behaviors; "via" lines come from a function it calls.
       </div>
       <svg width={r.width + 40} height={r.height + 40} className="cgsvg">
         <defs>
@@ -67,13 +73,27 @@ export function CallGraph({
           {lay.edges.map((e, i) => {
             const a = r.pos.get(e.from), b = r.pos.get(e.to);
             if (!a || !b) return null;
+            const leaf = e.to.startsWith("api:");
+            const hh = (id: string) => (id.startsWith("api:") ? LH : H);
             const back = r.back.has(e.from + ">" + e.to);
             const d = back
               ? `M ${a.x + W} ${a.y + H / 2} C ${r.width + 24} ${a.y + H / 2}, ${r.width + 24} ${b.y + H / 2}, ${b.x + W} ${b.y + H / 2}`
-              : edgeSvgPath(edgePoints({ x: a.x + W / 2, y: a.y + H }, { x: b.x + W / 2, y: b.y },
+              : edgeSvgPath(edgePoints({ x: a.x + W / 2, y: a.y + hh(e.from) }, { x: b.x + W / 2, y: b.y },
                   r.routes.get(e.from + ">" + e.to) ?? []));
-            return <path key={i} d={d} fill="none" stroke="#d3a040" strokeWidth={1.4}
+            return <path key={i} d={d} fill="none" stroke={leaf ? "#7a8fa6" : "#d3a040"}
+              strokeWidth={leaf ? 1 : 1.4} strokeDasharray={leaf ? "4 3" : undefined}
               opacity={0.85} markerEnd="url(#cg-arr)" />;
+          })}
+          {lf.leaves.map((l) => {
+            const p = r.pos.get(l.id);
+            if (!p) return null;
+            return (
+              <g key={l.id} transform={`translate(${p.x},${p.y})`}>
+                <rect width={W} height={LH} rx={2} fill="none" stroke={CAT_COLOR[l.cat] ?? "#7a8fa6"}
+                  strokeDasharray="4 3" />
+                <text x={9} y={19} className="gmore mono">API {l.api} ({l.cat})</text>
+              </g>
+            );
           })}
           {nb.nodes.map((va) => {
             const p = r.pos.get(va);

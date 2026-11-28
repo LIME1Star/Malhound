@@ -32,3 +32,19 @@ test("neighbourhood is capped and reports what it hides", () => {
   assert.equal(n.nodes.length, 24);
   assert.equal(n.hiddenCallees, 17);
 });
+
+import { apiLeaves } from "../.test-build/callgraph.js";
+test("apiLeaves is bounded and counts what it hides", () => {
+  const sems = {
+    a: { apis: { file: ["fopen", "fread", "fwrite", "fclose"], network: ["send"] } },
+    b: { apis: { memory: ["memcpy"] } },
+    c: {},
+  };
+  const r = apiLeaves(["a", "b", "c"], sems, 3, 12);
+  assert.equal(r.leaves.length, 4); // 3 for a, 1 for b
+  assert.equal(r.hidden, 2);        // a's 4th file api and network api
+  assert.ok(r.leaves.every((l) => l.from !== "c"));
+  const t = apiLeaves(["a", "b"], sems, 3, 2);
+  assert.equal(t.leaves.length, 2);
+  assert.equal(t.hidden, 4);
+});

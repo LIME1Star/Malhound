@@ -108,3 +108,27 @@ export function neighbourhood(
   }
   return { nodes, edges, hiddenCallees, hiddenCallers };
 }
+
+// API leaf nodes (G4b): the Windows APIs a visible function itself calls,
+// from its own blocks only (never from callees). Bounded: at most `perFn`
+// per function and `cap` overall; the rest are counted, not dropped silently.
+export interface ApiLeaf { id: string; from: string; api: string; cat: string }
+export function apiLeaves(
+  fnIds: string[], sems: Record<string, FnSemIn>, perFn = 3, cap = 12
+): { leaves: ApiLeaf[]; hidden: number } {
+  const leaves: ApiLeaf[] = [];
+  let hidden = 0;
+  for (const f of fnIds) {
+    const apis = sems[f]?.apis ?? {};
+    let n = 0;
+    for (const cat of Object.keys(apis).sort()) {
+      for (const api of apis[cat]) {
+        if (n < perFn && leaves.length < cap) {
+          leaves.push({ id: `api:${f}:${api}`, from: f, api, cat });
+          n++;
+        } else hidden++;
+      }
+    }
+  }
+  return { leaves, hidden };
+}
