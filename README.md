@@ -1,63 +1,191 @@
-# MALHOUND
+<p align="center">
+  <img src="docs/assets/brand/banner-dark.png" alt="MALHOUND: Malware Reverse-Engineering and Behavioral Analysis" width="820">
+</p>
 
-**Hunt the behavior. Understand the binary.**
+<p align="center">
+  <b>A desktop workbench for static reverse engineering of Windows PE files, built around one question: what can this binary do, and what is the evidence?</b>
+</p>
 
-MALHOUND is a GUI-first, local-first malware reverse-engineering and
-behavioral-analysis workstation for Windows PE files, built to the PRD in
-`docs/PRD.md`.
+<p align="center">
+  <a href="https://github.com/LIME1Star/Malhound/actions/workflows/windows-build.yml"><img alt="Windows build" src="https://github.com/LIME1Star/Malhound/actions/workflows/windows-build.yml/badge.svg"></a>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-blue">
+  <img alt="Analysis: static only on the host" src="https://img.shields.io/badge/analysis-static%20only%20on%20host-informational">
+  <img alt="Status: early" src="https://img.shields.io/badge/status-early-orange">
+</p>
 
-> MALHOUND is an analysis tool, not an antivirus. It presents evidence and
-> hypotheses with their sources and limitations; it never presents heuristic
-> indicators as proof of malicious behavior.
+<p align="center">
+  <a href="#status-and-limitations-read-this-first">Status</a> ·
+  <a href="#what-it-does">Features</a> ·
+  <a href="#build-run-test">Build</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="docs/USER-GUIDE.md">User guide</a> ·
+  <a href="docs/ACCURACY-BASELINE.md">Accuracy</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/demo-fixture.gif" alt="Screen recording of the MALHOUND GUI: select a function, overview and show-all, legend, call graph, pseudocode" width="900"><br>
+  <sub>Real GUI, real analysis output of an unknown PE (sha256 starts <code>eceb2f25</code>), driven by a browser script. This is the web build of the GUI, not the installed desktop app. See <a href="#screenshots">Screenshots</a>.</sub>
+</p>
+
+MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws control-flow and call graphs with plain-language labels. Every label says whether it is observed, inferred or unknown, and shows the evidence behind it. Indicators (URLs, IPs, rule matches) are reported as indicators, never as proof. It is an analysis tool, not an antivirus.
+
+## Status and limitations (read this first)
+
+Early software with one author. What is and is not established:
+
+- **Static analysis only on the host.** MALHOUND does not run a sample on your CPU. One feature emulates decode stubs in a sandboxed CPU emulator. See [Safety](#safety).
+- **Accuracy is not established.** Detection quality (families, IOC precision and recall) has not been measured. The only measurements are two samples: a benign one (PuTTY 64-bit) and an unknown PE with no ground truth. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). On benign PuTTY the IOC extractor reports 17 URLs, 29 emails and 14 domains, which shows how noisy indicators are.
+- **Pseudo-C is weak.** Strict structuring (a `goto` does not count as structure) fully structures 36.1% of PuTTY functions (867 of 2399) and 40% of the unknown PE's (44 of 110). No type recovery. Code that does not fit a known shape stays as `goto` or assembly comments.
+- **Graph labels are partial.** Labels come from a fixed table of about 400 Windows API names, matched exactly. 87% of API calls in the unknown PE (166 of 190) and 76% in PuTTY (704 of 931) map to a behavior. Calls through registers are counted but never named (96 in the unknown PE, 1457 in PuTTY), and most calls between functions inside a sample are unnamed. In a self-check on 5 functions per sample, only 2 of 5 got a concrete purpose. No non-expert has tested whether the graph is understandable on its own.
+- **A behavior label shows capability, not intent.** A benign program that calls a debugger-check API gets the same label as malware.
+- **Dynamic analysis is untested on a real VM.** The Frida-based collection, isolation checks and artifact fetch are covered by tests with fakes and have never run against a real Windows guest.
+- **The Windows installer is unsigned and has never been launched by the author.** CI builds it. SmartScreen will warn. The GUI was checked as a web page in headless Chrome at 1536x869, not as the installed app.
+- **No known-sample corpus.** No malware is stored in this repository, so there is no regression suite against real families.
+- **Function boundaries are heuristic.** Packed samples show the packer, not the payload.
+
+## Screenshots
+
+All images are the web build of the real GUI, loaded with real MALHOUND output for the unknown PE above and captured in headless Chrome at 1536x869. Nothing is mocked and nothing was produced by the installed desktop app.
+
+| | |
+|---|---|
+| ![A 12-block function with the legend open](docs/assets/screenshots/graph-small-legend.png) | ![A 123-block function in overview mode](docs/assets/screenshots/graph-overview-123-blocks.png) |
+| Control-flow graph of a small function, legend open: node titles, confidence chips, colour stripes. | A 123-block function in overview mode: 14 nodes shown, 109 blocks hidden and counted. |
+
+![Call graph tab with API leaf nodes](docs/assets/screenshots/call-graph-leaf-nodes.png)
+
+*Call graph tab. Only direct calls are drawn. Calls through registers appear as a count on the function. Dashed boxes are Windows APIs the function itself calls.*
+
+There is no timeline screenshot and no dynamic-analysis recording. They need a real run in a VM, which has not been done. The timeline code is covered by unit tests only.
+
+## What it does
+
+Checked by tests in this repository, on Linux, unless marked otherwise.
+
+- **PE parsing** in a C17 core: headers, sections, imports, exports, entropy, anomalies.
+- **Strings and IOC candidates**, including some encoded strings. Candidates only.
+- **Recursive disassembly** (Capstone) with a CFG, function boundaries, jump tables and a coverage figure.
+- **Pseudo-C lifting** with `if/else`, `while`, `do-while`, early returns, `&&`/`||` contraction and labelled `goto`.
+- **Readable graphs**: plain titles with observed/inferred/unknown chips and an evidence panel, overview mode for functions over 25 blocks, routed edges (seeded geometry test shows no forward edge passes behind a node), minimap, legend, and a call-graph tab where behaviors reached through callees are shown separately as "via".
+- **Rules**: a small YARA-like and capa-like rule engine with default rules in [`rules/`](rules). A match is an indicator.
+- **Decode-stub emulation** with Unicorn (capped, analyst-triggered; see [Safety](#safety)).
+- **ELF and `.deb` inspection**, partial: tested on crafted files and benign system binaries.
+- **Investigations, annotations, hypotheses and reports** stored in SQLite.
+- **Dynamic analysis** with Frida in a VM you provide: implemented, untested on a real VM.
 
 ## Architecture
 
-| Layer | Tech | Responsibility |
-| --- | --- | --- |
-| `core-c/` | C17 | Defensive PE parsing, binary structures, low-level inspection. Exposes a C ABI consumed by the orchestrator. No dynamic execution, ever. |
-| `orchestrator/` | Python 3.10+ | Analysis-job management, hashing, strings, entropy, disassembly (Capstone), correlation, evidence normalization, dynamic-analysis control (Frida, isolated VM only), report generation, SQLite persistence. |
-| `gui/` | React + TypeScript on Tauri | The analyst workstation: 8 workspaces. No binary-analysis logic in the frontend. |
-| `storage/` | SQLite + filesystem | Investigations DB and filesystem-backed sample/artifact store. Originals are immutable. |
+```mermaid
+flowchart LR
+  subgraph App["Desktop app (Tauri)"]
+    GUI["GUI: React + TypeScript<br/>8 workspaces, no analysis logic"]
+    Shell["Tauri shell (Rust)"]
+  end
+  Side["Orchestrator sidecar<br/>Python, JSON in / JSON out"]
+  Core["libmalhoundcore<br/>C17 PE parser"]
+  DB[("SQLite + artifact files<br/>MALHOUND_DATA")]
+  VM["Your isolated VM<br/>Frida agent (untested on real VM)"]
+  GUI -- "invoke: action + JSON" --> Shell
+  Shell -- "stdin / stdout" --> Side
+  Side -- "ctypes C ABI" --> Core
+  Side --> DB
+  Side -. "dynamic runs only" .-> VM
+```
 
-## Product principles
+| Layer | Tech | Role |
+|---|---|---|
+| [`core-c/`](core-c) | C17 | PE parsing behind a C ABI (`libmalhoundcore`). |
+| [`orchestrator/`](orchestrator) | Python 3.10+ | Analysis jobs, strings, IOCs, disassembly, pseudo-C, graph labels, rules, correlation, reports, dynamic-analysis control. |
+| [`gui/`](gui) | React, TypeScript, Tauri | 8 workspaces. Graph layout, grouping and call-graph code are pure TypeScript with node tests. |
+| [`rules/`](rules) | YAML, YARA-like | Default capability and indicator rules. |
+| [`docs/`](docs) | Markdown | PRD, user guide, safety contract, accuracy baseline, roadmap. |
 
-Evidence over assumptions. Explainable analysis over opaque scores. Safe
-execution over convenience. Useful depth over feature count. Analyst control
-over automatic conclusions. Local-first handling of sensitive samples. Clear
-limitations over false confidence.
+Analysis is a set of separate actions on one sample. Only the dependency drawn below is enforced; the rest can run in any order, and a stage that did not run is shown as not run.
 
-## Safety invariants (enforced in code)
+```mermaid
+flowchart LR
+  I[import_sample] --> S["run_static_analysis<br/>run_deep_pe, run_unpack,<br/>run_rules, run_string_decoding,<br/>correlate"]
+  I --> D[run_disassembly]
+  I --> R["run_recursive_disasm<br/>CFG + graph labels"]
+  D -- "needs the listing" --> P["run_pseudoc<br/>uses the CFG if present"]
+  R -.-> P
+```
 
-1. Importing a sample never executes it.
-2. Dynamic execution happens only inside a configured, verified, isolated
-   Windows VM. If isolation cannot be verified, launch is refused.
-3. Shared folders and shared clipboard are required to be disabled; networking
-   is disabled by default.
-4. Samples and investigation data are never uploaded to external services.
-5. Missing telemetry is never presented as evidence that behavior did not
-   occur.
+The GUI talks to the orchestrator through `orchestrator_call` (Tauri command), which forwards `action` plus a JSON payload to the sidecar. The same actions work from a terminal: `python -m malhound.cli call <action> '<json>'`.
 
-## Build
+## Build, run, test
+
+Verified on Linux (Ubuntu, Python 3.10, Node 22) from a fresh clone. Needs CMake, a C compiler, Python 3.10+ and Node.
 
 ```sh
-# C core + tests
+# C core and its test
 cmake -S core-c -B core-c/build && cmake --build core-c/build
 ctest --test-dir core-c/build
 
-# Orchestrator
-pip install -e orchestrator[dev]
-pytest orchestrator/tests
+# Orchestrator (use a virtualenv)
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e "orchestrator[dev]"
+pytest orchestrator/tests          # 269 tests
 
-# GUI (requires a Rust toolchain for the Tauri shell)
-cd gui && npm install && npm run tauri dev
+# GUI: build and unit tests
+cd gui && npm ci && npm run build
+npm run test:layout && npm run test:timeline && npm run test:graphlabel \
+  && npm run test:graphgroup && npm run test:jobs && npm run test:callgraph
 ```
 
-## Repo layout
+Analyse a sample from the command line. Data goes to `MALHOUND_DATA`, not your home folder:
+
+```sh
+export MALHOUND_DATA=/tmp/mh-data
+python -m malhound.cli call create_investigation '{"name":"demo"}'
+python -m malhound.cli call import_sample '{"investigation_id":1,"path":"/path/to/sample.exe"}'
+python -m malhound.cli call run_recursive_disasm '{"sample_id":1}'
+```
+
+Not verified here: `npm run tauri dev` (needs a Rust toolchain and the Tauri platform libraries) and the Windows installer. The Windows build is done by [GitHub Actions](.github/workflows/windows-build.yml), which also runs the tests above. The `core-c` Debug build enables ASan and UBSan; the default build type is Release.
+
+Installer: a `MALHOUND_<version>_x64-setup.exe` is attached to releases. It is unsigned.
+
+## Configuration
+
+- `MALHOUND_DATA`: where the database and artifacts are written.
+- `MH_CORE_LIB`: path to `libmalhoundcore` if it is not found automatically (needed when using a Debug core build with sanitizers).
+- Dynamic analysis uses a VM profile you create in the app. See [docs/USER-GUIDE.md](docs/USER-GUIDE.md) and [docs/SAFETY.md](docs/SAFETY.md).
+
+## Safety
+
+- Importing and analysing a sample parses bytes. The sample is not loaded or run by the operating system.
+- One feature does run sample instructions: decode-stub emulation uses the Unicorn CPU emulator inside the orchestrator process. It has instruction-count and wall-clock caps, no host syscalls and no host memory access, and it stops at API calls and unknown memory. It runs only when the analyst asks for it. Emulation is not byte parsing, so know that it exists.
+- Dynamic analysis runs the sample for real inside a VM that you provide. MALHOUND checks what it can see (clean snapshot, clipboard and shared folders off, contained networking) and records what it checked. It cannot verify your network isolation. That is your responsibility. See [docs/SAFETY.md](docs/SAFETY.md).
+- Samples and results are not uploaded anywhere.
+- Handle samples as hostile files: keep them out of folders scanned by preview handlers or indexers, and out of any location your security tools would execute from.
+- Do not commit malware to a fork of this repository.
+
+## Repository layout
 
 ```
-core-c/         C17 analysis core (libmalhoundcore)
-orchestrator/   Python orchestration package (malhound)
-gui/            React/TypeScript GUI + Tauri shell
-docs/           PRD and design notes
-storage/        Default local data directory (git-ignored)
+core-c/         C17 PE-parsing core and its test
+orchestrator/   Python package (malhound) and tests
+gui/            React/TypeScript GUI and Tauri shell
+rules/          Default capability and indicator rules
+docs/           PRD, user guide, safety, accuracy baseline, roadmap, assets
+scripts/        Helper scripts (for example m7_check.py)
 ```
+
+## Roadmap
+
+See [docs/ROADMAP-v1.0.0.md](docs/ROADMAP-v1.0.0.md). The first items are proving dynamic analysis on a real VM and a tested installer on real Windows. Nothing there is promised until it is tested.
+
+## Contributing
+
+No contribution process is set up yet.
+
+## License
+
+No license has been chosen yet. Until a `LICENSE` file is added, all rights are reserved by the author and nobody has permission to reuse or redistribute the code.
+
+## Acknowledgments
+
+Built on [Capstone](https://www.capstone-engine.org/) (disassembly), [Unicorn](https://www.unicorn-engine.org/) (emulation), [PyYAML](https://pyyaml.org/), [Frida](https://frida.re/) (dynamic collection) and [Tauri](https://tauri.app/). Tested against a public build of [PuTTY](https://www.chiark.greenend.org.uk/~sgtatham/putty/). Logo and brand sheet: provided by the project owner; source files for the brand crops are in `docs/assets/brand/`.
