@@ -106,3 +106,15 @@ context. There are no YARA rules for ELF; the report shows rules_loaded 0.
 
 - Pseudo-C shows an explicit `goto loc_XXXXXXXX;` where control flow could not be turned into if/while/switch. A goto is not structure: treat that function as partly unstructured and check the assembly.
 - The Timeline tab lists runtime events with category chips, a keyword filter and a partial/error filter. Runtime events need a real VM run; with none, it is empty and says so.
+
+## Reading the graph (0.2.5)
+
+Open Disassembly, pick a function, and read the graph pane top to bottom.
+
+- Above the graph, a short list says where execution starts, how many blocks return, how many close a loop, how many call a known Windows API, and how many calls go through a register and cannot be named statically.
+- Each node has a plain-language title and a chip: observed (read from an API name or instruction), inferred, or unknown. Click a node to see the evidence behind the label.
+- The coloured stripe is the behavior of an API the block calls. It shows capability, not proven intent. Example: GetTickCount is labelled "Anti-analysis" but is also used by ordinary programs.
+- Functions over 25 blocks open as an overview of at most 15 nodes. "Show all" opens everything. Hidden blocks are counted on screen.
+- The "?" button shows the legend. The "Call graph" tab shows who calls the selected function and what it calls (1 to 3 levels, at most 24 functions). Only direct calls are drawn. Calls through registers are counted per function and never drawn.
+
+Known limits: most called functions inside the sample have no name, so most blocks have no behavior label. Labels come from a fixed table of about 400 Windows APIs. See docs/PLAN-0.2.5.md for measured numbers.
