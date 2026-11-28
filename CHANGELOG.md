@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.5 (unreleased, graph only)
+## 0.2.5 (draft build, graph only)
 
 Features
 - Graph nodes carry plain-language titles with observed/inferred/unknown chips and a "why this label" evidence panel. API behaviors come from a fixed ~400-entry table (exact names only). Capability, not proof of intent.
