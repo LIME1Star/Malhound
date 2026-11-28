@@ -32,3 +32,10 @@ Total estimate: 7 h. No release publish without telling Main first; version bump
 
 ## Rules kept
 Static only, no payload execution; indicators are never proof; honest confidence labels; no fake data; small real commits; flaws first in every report.
+
+## Results (G5 self-check, scripts/m7_check.py)
+Sampling is rule-based: largest function, largest with a behavior, median with a behavior, a 8-12 block function without one, smallest with 3+ blocks (plus fill if needed).
+- Unknown PE and PuTTY: 30/30 questions "answerable" each, where answerable means the graph gives a concrete answer or states there is none.
+- That number is weak. Only 2 of 5 functions per sample get a concrete purpose in Q5 (the rest say "No recognised system behavior"). The largest function in each sample (123 and 433 blocks) is among those with little or no purpose. This is the real limit: most calls are unnamed.
+- PuTTY: 0x14006d68a is labelled "Anti-analysis" only because it calls GetTickCount. This is a benign program, so the label is a capability hint and can mislead.
+- Scored by the author. No novice read the graph.

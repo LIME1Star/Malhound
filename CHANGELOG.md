@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.5 (unreleased, graph only)
+
+Features
+- Graph nodes carry plain-language titles with observed/inferred/unknown chips and a "why this label" evidence panel. API behaviors come from a fixed ~400-entry table (exact names only). Capability, not proof of intent.
+- Decision and plain-block titles are produced only when the instructions support them; otherwise a generic title is used. Loop labels need a real back edge.
+- Long functions (over 25 blocks) open as an overview of at most 15 nodes, with hidden counts. "Show all" opens everything.
+- Edge routing: forward edges no longer pass behind nodes (seeded geometry test, 8 random graphs x 60 nodes). Back edges are still side curves. Minimap when part of the graph is off-screen.
+- New "Call graph" tab: callers and callees of the selected function, behaviors rolled up from callees shown separately as "via". Indirect calls are counted, never drawn.
+- Legend ("?") and a reading-order summary for each function.
+- scripts/m7_check.py: self-check of 6 questions on 5 functions per sample. A self-check, not a novice study.
+
+Measured
+- Calls mapped to a behavior: unknown PE 166/190 (87%), PuTTY 704/931 (76%).
+- Unresolved indirect calls: unknown PE 96, PuTTY 1457.
+
+Known open
+- Most internal and indirect calls are unnamed, so most blocks have no behavior label.
+- Overview hides blocks by rule. A group's evidence panel shows only its representative block.
+- Call graph tab and minimap have no automated GUI test (screenshots only). The Tauri shell was not launched in development.
+
 ## 0.2.0 (unreleased)
 
 Fixes

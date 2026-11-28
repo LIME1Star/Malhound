@@ -85,6 +85,7 @@ previews fx-rundiff/fx-compare).
 - [x] Sample compare view: shared imports, strings, IOCs, rule hits
       with per-sample attribution.
 - [x] Graph view: CFG rendering per function (layout rewritten in 0.2.0).
+- [x] Graph readability for non-experts (0.2.5): plain titles, overview, call graph tab, legend. Measured and known gaps in CHANGELOG.
 - [x] Xrefs: to/from per address from the CFG and call edges.
 - [x] Persistent rename and comments on addresses, functions and
       findings, stored per project.
