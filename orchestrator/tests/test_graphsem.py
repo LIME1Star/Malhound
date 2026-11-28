@@ -117,3 +117,12 @@ def test_push_of_a_constant_is_not_called_a_register_save():
     assert _plain_title([_ins("1", "push", "esi")]) == "Saves a register"
     assert _plain_title([_ins("1", "push", "dword ptr [ebp + 8]")]) == \
         "Pushes a value onto the stack"
+
+
+def test_timers_are_not_called_anti_analysis():
+    # 0.2.5: GetTickCount in a benign program was shown as "Anti-analysis"
+    assert api_info("GetTickCount")[0] == "time"
+    assert api_info("QueryPerformanceCounter")[0] == "time"
+    assert api_info("SetUnhandledExceptionFilter")[0] == "system"
+    assert api_info("IsDebuggerPresent")[0] == "antianalysis"
+    assert "benign" in graphsem.CATEGORIES["antianalysis"]

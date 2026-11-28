@@ -26,7 +26,7 @@ CATEGORIES = {
     "process": "Process",
     "memory": "Memory",
     "crypto": "Crypto",
-    "antianalysis": "Anti-analysis",
+    "antianalysis": "Debugger check (also common in benign code)",
     "system": "System info",
     "ui": "Window / UI",
     "string": "Text handling",
@@ -174,10 +174,14 @@ _add("antianalysis", {
     "CheckRemoteDebuggerPresent": "checks whether a debugger is attached",
     "NtQueryInformationProcess": "queries low-level process info (often debugger checks)",
     "OutputDebugString": "sends text to a debugger",
-    "GetTickCount": "reads the uptime clock (also used for timing checks)",
-    "QueryPerformanceCounter": "reads a high-resolution timer",
-    "SetUnhandledExceptionFilter": "sets a crash handler",
 })
+# Common in ordinary programs: timers and crash handlers are NOT labelled
+# anti-analysis (0.2.5: GetTickCount in benign PuTTY was shown as such).
+_add("time", {
+    "GetTickCount": "reads the uptime clock (ordinary timing; some malware also uses it for timing checks)",
+    "QueryPerformanceCounter": "reads a high-resolution timer",
+})
+_add("system", {"SetUnhandledExceptionFilter": "sets a crash handler"})
 _add("system", {
     "GetComputerName": "gets the computer name",
     "GetUserName": "gets the current user name",
