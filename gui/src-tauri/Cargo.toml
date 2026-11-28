@@ -1,6 +1,7 @@
 [package]
 name = "malhound"
 version = "0.2.5"
+license = "GPL-2.0-only"
 description = "MALHOUND desktop shell"
 edition = "2021"
 build = "build.rs"

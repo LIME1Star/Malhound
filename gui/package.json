@@ -2,6 +2,7 @@
   "name": "malhound-gui",
   "private": true,
   "version": "0.2.5",
+  "license": "GPL-2.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
