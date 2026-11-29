@@ -72,7 +72,7 @@ Checked by tests in this repository, on Linux, unless marked otherwise.
 - **Readable graphs**: plain titles with observed/inferred/unknown chips and an evidence panel, overview mode for functions over 25 blocks, routed edges (seeded geometry test shows no forward edge passes behind a node), minimap, legend, and a call-graph tab where behaviors reached through callees are shown separately as "via".
 - **Rules**: a small YARA-like and capa-like rule engine with default rules in [`orchestrator/malhound/rules/`](orchestrator/malhound/rules). A match is an indicator.
 - **Decode-stub emulation** with Unicorn (capped, analyst-triggered; see [Safety](#safety)).
-- **ELF and `.deb` inspection**, partial: tested on crafted files and benign system binaries.
+- **ELF and `.deb` inspection** (EXPERIMENTAL, off by default - enable with `MALHOUND_EXPERIMENTAL_ELF=1`): partial, outside the v1.0 Windows-PE scope, excluded from release gates, tested on crafted files and benign system binaries only.
 - **Investigations, annotations, hypotheses and reports** stored in SQLite.
 - **Dynamic analysis** with Frida in a VM you provide: implemented, untested on a real VM.
 

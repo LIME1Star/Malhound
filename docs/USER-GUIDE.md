@@ -94,7 +94,7 @@ against an optional `expectations.json`. See
 Static analysis only, as for PE. Nothing is executed or loaded.
 
 What works (tested on crafted files and on real benign system ELFs, not yet on a real Linux malware sample in the repo's test suite):
-- ELF reader: header, segments, sections, needed libraries, dynamic imports and exports, per-section entropy, anomalies (writable+executable segments, entry outside executable code, truncated tables, no section headers, UPX signature).
+- ELF reader (EXPERIMENTAL, off by default - `MALHOUND_EXPERIMENTAL_ELF=1`): header, segments, sections, needed libraries, dynamic imports and exports, per-section entropy, anomalies (writable+executable segments, entry outside executable code, truncated tables, no section headers, UPX signature).
 - Strings, IOC and encoded-string stages for ELF and for any unknown file type.
 - Linear disassembly of executable sections for x86, x86_64, ARM (ARM mode), AArch64 and MIPS. Other architectures are reported as "not supported", never skipped silently.
 - `.deb` packages: control metadata, file inventory, ELF summaries, install-script indicator patterns (download, chmod, /tmp paths, persistence, encoded exec). Extraction is in memory with size and entry caps; archive paths are never used as write paths; links and devices are never created.
@@ -109,7 +109,7 @@ Known limits:
 
 ### ELF rule matching
 
-ELF files are matched against `rules/capa/elf/indicators.yaml` (imports,
+With the experimental flag on, ELF files are matched against `rules/capa/elf/indicators.yaml` (imports,
 strings, stripped/UPX markers). Results are **indicators**: they show what
 a binary can do. Ordinary tools such as ssh, bash or wget also trigger
 several (network client, process creation), so read them together with
