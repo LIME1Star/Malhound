@@ -1,6 +1,34 @@
 # Changelog
 
-## 0.2.5 (draft build, graph only)
+## 0.3.0 (pre-1.0 audit-hardening release)
+
+This release applies an external technical audit of the whole stack (42 commits). It is not the 1.0 release: dynamic analysis and the installer have not yet been validated on a real Windows machine.
+
+Fixes
+- Dynamic analysis events are now persisted when running through the app (they were silently lost before). Isolation is re-verified on the running guest before any sample enters it; drift after snapshot restore now refuses the run. Runs record their collection gaps instead of reading as "nothing happened".
+- Schema versioning with automatic backup before migration; newer databases are refused.
+- Findings belong to analysis runs; re-analysis supersedes instead of duplicating.
+- Project export/import is atomic and lossless; shared sample blobs are reference-counted; a cross-thread SQLite race was fixed.
+- Every analysis stage reports one of six honest states (completed / completed_empty / failed / truncated / skipped / not_run).
+- Hostile-input hardening: bounded resource-tree walk with reported truncation, linear-time IOC extraction with recorded caps, import size budget with structured refusal, size-checked PE parsing, capped anomalies with accounting, bounded structure-json output.
+- App hardening: strict CSP, an IPC action allowlist, dialog-gated file paths, no fixture code in production builds, interrupted jobs shown as a distinct terminal state.
+- CI runs the full 320-test Python suite and the C core ctest suite on Linux and Windows on every push, plus an ASan/UBSan build and a serve-mode smoke test against the frozen sidecar.
+- Licenses: every component audited (Frida, PyInstaller, 456 Rust crates, 73 npm packages); a CI gate fails the build on any new non-allowlisted license; third-party notices ship inside the installer.
+
+Not validated yet
+- Dynamic analysis has never run against a real VirtualBox guest (verified against scripted fakes only). Real-VM validation is Phase 5 and has not been executed.
+- The installer has not been tested on a clean Windows 10/11 machine and is unsigned (SmartScreen will warn).
+- ELF/.deb inspection is experimental, off by default (MALHOUND_EXPERIMENTAL_ELF=1), outside the Windows-PE scope, with no hostile-input testing.
+
+Still open
+- Visible caps: some long lists are truncated without the UI saying so.
+- Correlation: no contradicting evidence, not yet scoped per run.
+- Jobs: cancel deadlines and full result persistence are partial.
+- The shipped rules are a small demonstration set.
+
+Upgrading from 0.2.5: existing MALHOUND_DATA databases migrate automatically (schema v1 to v4) with a backup written first.
+
+## 0.2.5 (graph-only build)
 
 Features
 - Graph nodes carry plain-language titles with observed/inferred/unknown chips and a "why this label" evidence panel. API behaviors come from a fixed 333-entry table (exact names only). Capability, not proof of intent.
@@ -20,7 +48,7 @@ Known open
 - Overview hides blocks by rule. A group's evidence panel shows only its representative block.
 - Call graph tab and minimap have no automated GUI test (screenshots only). The Tauri shell was not launched in development.
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 Fixes
 - Coverage memory: coverage is now a set of address ranges (MH-018).
