@@ -26,11 +26,26 @@ _RE_URL = re.compile(r"https?://[^\s\"'<>\)\]]+", re.IGNORECASE)
 _RE_ONION = re.compile(r"\b[a-z2-7]{16}(?:[a-z2-7]{40})?\.onion\b")
 _RE_IPV4 = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
 _RE_BTC = re.compile(r"\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b")
+# Bounded quantifiers only (MH1-STA-001): every repeating atom has an
+# upper bound, so a hostile near-miss string costs O(bound) per start
+# position and extraction stays linear in input size. The previous
+# unbounded email/domain patterns were quadratic (X-6: 40 KB -> 13.8 s,
+# 80 KB -> 54 s). Bounds follow RFC limits (local part 64, label 63,
+# label count 8): an overlong candidate is not an IOC worth reporting.
 _RE_EMAIL = re.compile(
-    r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
+    r"\b[a-zA-Z0-9._%+-]{1,64}@"
+    r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.){1,8}"
+    r"[a-zA-Z]{2,24}\b")
 _RE_DOMAIN = re.compile(
-    r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+"
+    r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.){1,8}"
     r"([a-zA-Z]{2,20})\b")
+
+# Input budgets (MH1-STA-001, section 12.2): a string longer than this
+# is scanned only up to the cap, and the scan stops at the total cap.
+# Overlong single strings are attacker-controlled cost, not indicators;
+# every truncation is recorded in `filtered`, never silent.
+MAX_STRING_CHARS = 1 << 20   # 1 MiB per string
+MAX_TOTAL_CHARS = 64 << 20   # 64 MiB across all strings
 _RE_WINPATH = re.compile(
     r"(?:[A-Za-z]:\\|%[A-Za-z_]+%\\)"
     r"[^\x00-\x1f\s\"<>|?*]{2,120}")
@@ -78,7 +93,25 @@ def extract_iocs(strings: list[str],
     `filtered` list is passed, every dropped value is appended with its
     reason so nothing is silently discarded."""
     found: dict[str, set[str]] = defaultdict(set)
+    scanned = 0
     for s in strings:
+        if scanned >= MAX_TOTAL_CHARS:
+            if filtered is not None:
+                filtered.append({
+                    "category": "input", "value": "",
+                    "reason": f"IOC scan stopped at the total input cap "
+                              f"({MAX_TOTAL_CHARS} chars); remaining "
+                              f"strings were not scanned"})
+            break
+        if len(s) > MAX_STRING_CHARS:
+            if filtered is not None:
+                filtered.append({
+                    "category": "input", "value": s[:64],
+                    "reason": f"string truncated to the per-string IOC "
+                              f"scan cap ({MAX_STRING_CHARS} chars); "
+                              f"the remainder was not scanned"})
+            s = s[:MAX_STRING_CHARS]
+        scanned += len(s)
         for m in _RE_URL.finditer(s):
             found["urls"].add(m.group(0).rstrip(_URL_TRAIL))
         for m in _RE_ONION.finditer(s):

@@ -71,3 +71,37 @@ def test_exclude_filenames_drops_import_names_case_insensitive():
     assert "kernel32.dll" not in kept["filenames"]
     assert "KERNEL32.dll" not in kept["filenames"]
     assert "update-agent.exe" in kept["filenames"]
+
+
+def test_ioc_scan_linear_on_adversarial_input():
+    """X-6 / MH1-STA-001: the email/domain patterns used to be quadratic.
+    Doubling a hostile near-miss string may at most ~2.5x the time."""
+    import time
+    from malhound.iocs import extract_iocs
+
+    shapes = [
+        lambda n: "x" * n + "@" + "a." * (n // 2),     # email near-miss
+        lambda n: "ab." * (n // 3) + "a!",             # domain near-miss
+        lambda n: ".".join(["a" * 60] * (n // 61)),    # long labels
+    ]
+    for gen in shapes:
+        times = []
+        for n in (100_000, 200_000, 400_000):
+            s = gen(n)
+            t0 = time.perf_counter()
+            extract_iocs([s])
+            times.append(time.perf_counter() - t0)
+        for small, big in zip(times, times[1:]):
+            if small < 0.01:  # too fast to ratio meaningfully
+                continue
+            assert big <= small * 2.5, f"not linear: {times}"
+
+
+def test_ioc_scan_caps_are_recorded_not_silent():
+    from malhound.iocs import MAX_STRING_CHARS, extract_iocs
+    filtered = []
+    over = "a@b.com " + "z" * (MAX_STRING_CHARS + 100)
+    out = extract_iocs([over], filtered)
+    assert any("per-string IOC scan cap" in f["reason"] for f in filtered)
+    # the in-cap prefix is still scanned
+    assert out.get("emails") or any("emails" in k for k in out)
