@@ -115,7 +115,7 @@ class TestCapaLite:
         assert "yara:embedded_pe" in bundle["characteristics"]
         default = load_capa_rules(
             sorted(__import__("pathlib").Path(
-                __file__).parents[2].glob("rules/capa/*.yaml")))
+                __file__).parents[1].glob("malhound/rules/capa/*.yaml")))
         caps = {c["capability"] for c in capa_match(bundle, default)}
         assert "resolve APIs dynamically" in caps
         assert "decode strings with XOR" in caps

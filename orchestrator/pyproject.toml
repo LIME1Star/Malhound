@@ -21,6 +21,9 @@ dynamic = ["frida>=16"]
 [project.scripts]
 malhound-orchestrator = "malhound.cli:main"
 
+[tool.setuptools.package-data]
+malhound = ["rules/**/*", "rules/**/**/*"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["malhound*"]

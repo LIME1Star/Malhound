@@ -51,7 +51,7 @@ a = Analysis(
     binaries=_native_libs("unicorn") + _native_libs("capstone"),
     # Rules are read at runtime from resource_root() (sys._MEIPASS when
     # frozen). Without this the installer shipped zero rules (MH-008).
-    datas=[(os.path.normpath(os.path.join(SPEC_DIR, "..", "rules")),
+    datas=[(os.path.normpath(os.path.join(SPEC_DIR, "..", "orchestrator", "malhound", "rules")),
             "rules")],
     hiddenimports=[
         "yaml",

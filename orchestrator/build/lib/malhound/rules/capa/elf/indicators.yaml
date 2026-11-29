@@ -1,0 +1,173 @@
+# MALHOUND ELF indicator rules (capalite, platform: elf).
+# These are INDICATORS: imported functions and strings show a binary
+# CAN do something, not that it does. No verdicts, no family claims.
+
+name: network client indicator
+platform: elf
+namespace: communication/socket/client
+description: Imports socket, connect and a send or receive call.
+attck: [T1071]
+features:
+  and:
+    - api: socket
+    - api: connect
+    - or:
+      - api: send
+      - api: recv
+      - api: sendto
+      - api: write
+---
+name: network listener indicator
+platform: elf
+namespace: communication/socket/server
+description: Imports bind, listen and accept.
+attck: [T1090]
+features:
+  and:
+    - api: bind
+    - api: listen
+    - api: accept
+---
+name: hostname resolution indicator
+platform: elf
+namespace: communication/dns
+description: Imports a resolver function.
+features:
+  or:
+    - api: gethostbyname
+    - api: getaddrinfo
+---
+name: raw socket indicator
+platform: elf
+namespace: communication/socket/raw
+description: Strings or characteristics suggesting raw or packet sockets are used.
+features:
+  and:
+    - api: socket
+    - or:
+      - string: 'SOCK_RAW|IPPROTO_RAW'
+      - api: sendmsg
+---
+name: process enumeration indicator
+platform: elf
+namespace: discovery/process
+description: Walks a directory and mentions /proc.
+attck: [T1057]
+features:
+  and:
+    - api: opendir
+    - api: readdir
+    - string: '/proc(/|\b)'
+---
+name: reads own executable path indicator
+platform: elf
+namespace: discovery/self
+description: Mentions /proc/self/exe.
+features:
+  string: '/proc/self/exe'
+---
+name: process creation indicator
+platform: elf
+namespace: process/create
+description: Imports fork, exec or system.
+attck: [T1059.004]
+features:
+  or:
+    - api: execve
+    - api: execl
+    - api: execv
+    - api: execvp
+    - api: system
+    - api: popen
+---
+name: process termination indicator
+platform: elf
+namespace: process/terminate
+description: Imports kill or signals other processes.
+attck: [T1489]
+features:
+  or:
+    - api: kill
+    - api: killpg
+---
+name: process rename indicator
+platform: elf
+namespace: defense-evasion/rename
+description: Imports prctl, which can rename the process.
+attck: [T1036.004]
+features:
+  and:
+    - api: prctl
+    - string: 'PR_SET_NAME|/proc/self/comm'
+---
+name: shutdown or reboot indicator
+platform: elf
+namespace: impact/shutdown
+description: Strings or imports that can shut down or reboot the host.
+attck: [T1529]
+features:
+  or:
+    - api: reboot
+    - string: '(^|[^A-Za-z])(shutdown|poweroff|halt) ?(-[a-z]|now|\b)|/sbin/reboot|\breboot\b'
+---
+name: cron persistence indicator
+platform: elf
+namespace: persistence/cron
+description: Mentions crontab or cron spool paths.
+attck: [T1053.003]
+features:
+  string: 'crontab|/etc/cron|/var/spool/cron'
+---
+name: init script persistence indicator
+platform: elf
+namespace: persistence/init
+description: Mentions rc.local, init.d, or systemd unit locations.
+attck: [T1037.004]
+features:
+  string: '/etc/rc\.local|/etc/init\.d|/etc/rc\.d|/etc/systemd/system|inittab'
+---
+name: shell profile persistence indicator
+platform: elf
+namespace: persistence/shell-profile
+description: Mentions shell profile files.
+attck: [T1546.004]
+features:
+  string: '\.bashrc|\.bash_profile|/etc/profile|\.profile\b'
+---
+name: file download tool indicator
+platform: elf
+namespace: command-and-control/ingress-tool
+description: Mentions wget, curl, tftp or ftpget.
+attck: [T1105]
+features:
+  string: '\b(wget|curl|tftp|ftpget)\b'
+---
+name: busybox indicator
+platform: elf
+namespace: execution/busybox
+description: Mentions busybox, common on embedded devices.
+features:
+  string: '(?i)busybox'
+---
+name: SSDP discovery indicator
+platform: elf
+namespace: discovery/network
+description: Strings of an SSDP / UPnP discovery request.
+attck: [T1046]
+features:
+  string: 'M-SEARCH|ssdp:discover|239\.255\.255\.250'
+---
+name: stripped binary
+platform: elf
+namespace: anti-analysis/stripped
+description: No symbol table; common for release builds as well as malware.
+features:
+  characteristic: stripped
+---
+name: UPX signature present
+platform: elf
+namespace: anti-analysis/packer
+description: The UPX marker string is present; the binary may be packed.
+attck: [T1027.002]
+features:
+  characteristic: upx-signature

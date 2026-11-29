@@ -11,4 +11,7 @@ from pathlib import Path
 def resource_root() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(sys._MEIPASS)
-    return Path(__file__).resolve().parents[2]
+    # The bundled rules live inside the package (malhound/rules), so a
+    # pip install of the orchestrator is self-contained; a checkout and
+    # an installed console script resolve to the same place.
+    return Path(__file__).resolve().parent

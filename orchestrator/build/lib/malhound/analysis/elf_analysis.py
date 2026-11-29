@@ -1,0 +1,238 @@
+"""Static pipeline for ELF and for files of unknown type.
+
+Same honesty rules as the PE pipeline: every stage is recorded, failures
+and declined stages are findings, and nothing is claimed from absence.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from ..db import Store
+from ..elf import parse_elf
+from ..iocs import extract_iocs
+from ..jobs import JobContext
+from ..memanalysis import _IOC_CATEGORIES
+from ..strdec import xor_single_byte
+from ..strings import extract_strings
+
+STRINGS_NOTE = ("Classification reflects what a string looks like; it "
+                "does not show the string was used at runtime.")
+IOC_NOTE = ("extracted from static strings; a string that looks like an "
+            "indicator is not evidence it was used at runtime")
+
+
+def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
+                      data: bytes) -> None:
+    ctx.progress(0.6, "extracting strings")
+    strings = extract_strings(data)
+    classified: dict[str, int] = {}
+    for s in strings:
+        classified[s.classification] = classified.get(s.classification, 0) + 1
+    art = store.root / "artifacts" / f"sample-{sid}-strings.json"
+    art.write_text(json.dumps([s._asdict() for s in strings]), encoding="utf-8")
+    store.add_finding(sid, "strings", "string_table",
+                      {"artifact": art.name, "count": len(strings),
+                       "by_classification": classified,
+                       "note": STRINGS_NOTE})
+    filtered: list = []
+    raw = extract_iocs([s.value for s in strings], filtered)
+    store.add_finding(sid, "iocs", "static_iocs", {
+        "iocs": {c: raw.get(c, []) for c in _IOC_CATEGORIES},
+        "filtered": filtered,
+        "note": IOC_NOTE + "; loopback and wildcard/broadcast values are "
+                           "listed under 'filtered', not dropped silently"})
+    _notable_strings(store, sid, strings)
+    ctx.check_canceled()
+    ctx.progress(0.85, "encoded-string recovery")
+    hits = xor_single_byte(data)
+    store.add_finding(sid, "strings", "decoded_strings", {
+        "xor_findings": [{k: v for k, v in f.items() if k != "strings"}
+                         | {"string_count": len(f["strings"])}
+                         for f in hits],
+        "stack_strings": [],
+        "stack_strings_status": "not_attempted",
+        "limitations": "Stack strings were NOT searched in this pipeline "
+                       "(empty list means not attempted, not none found; "
+                       "run Decode strings after disassembly). "
+                       "Multi-byte and rolling-key XOR are out of scope; "
+                       "runtime-generated strings are only visible to "
+                       "dynamic analysis.",
+    })
+    if hits:
+        (store.root / "artifacts" / f"sample-{sid}-xor-strings.json"
+         ).write_text(json.dumps(hits), encoding="utf-8")
+
+
+def run_elf_rules(store: Store, sid: int, data: bytes, elf: dict) -> dict:
+    """Match the ELF capalite rules. Indicators only; no YARA rules exist
+    for ELF, which is recorded as rules_loaded 0 rather than hidden."""
+    from pathlib import Path
+    from ..rules import capa_match, load_capa_rules
+    from ..paths import resource_root
+    repo = resource_root()
+    rd = repo / "rules" / "capa" / "elf"
+    paths = sorted(rd.glob("*.yaml")) if rd.is_dir() else []
+    rules = [r for r in load_capa_rules(paths)
+             if r.get("platform") == "elf"]
+    texts = {s.value for s in extract_strings(data)}
+    chars = set()
+    if elf.get("stripped"):
+        chars.add("stripped")
+    if b"UPX!" in data:
+        chars.add("upx-signature")
+    bundle = {"imports": {i["name"].lower() for i in elf.get("imports", [])},
+              "strings": texts, "sections": {
+                  s["name"].lower() for s in elf.get("sections", [])},
+              "characteristics": chars, "recovered_strings": []}
+    hits = capa_match(bundle, rules)
+    store.add_finding(sid, "rules", "yara_matches",
+                      {"matches": [], "rules_loaded": 0,
+                       "note": "no YARA rules exist for ELF"})
+    store.add_finding(sid, "rules", "capabilities", {
+        "capabilities": hits, "rules_loaded": len(rules),
+        "note": "indicators from imports and strings; they show what the "
+                "binary can do, not what it did"})
+    return {"capabilities": hits, "rules_loaded": len(rules)}
+
+
+def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
+                     data: bytes) -> None:
+    ctx.progress(0.2, "parsing ELF structure")
+    elf = parse_elf(data)
+    store.add_finding(sid, "structure", "elf_parse_status", {
+        "status": elf["status"], "anomaly_count": len(elf["anomalies"])})
+    if elf["status"] != "ok" and "class" not in elf:
+        # Nothing structural could be read at all.
+        store.add_finding(sid, "structure", "unsupported_file", {
+            "status": elf["status"], "anomalies": elf["anomalies"],
+            "note": "ELF header unreadable; structure was not analysed. "
+                    "Generic string/IOC stages still ran."})
+    else:
+        art = store.root / "artifacts" / f"sample-{sid}-structure.json"
+        art.write_text(json.dumps(elf, indent=1), encoding="utf-8")
+        store.add_finding(sid, "structure", "elf_structure", {
+            "artifact": art.name,
+            **{k: elf.get(k) for k in (
+                "class", "endian", "osabi", "type", "machine", "entry",
+                "interpreter", "stripped", "indicators", "anomalies",
+                "limitations")},
+            "sections": len(elf["sections"]),
+            "segments": len(elf["segments"]),
+            "imports": len(elf["imports"]),
+            "exports": len(elf["exports"]),
+            "needed": elf["needed"]})
+        ctx.progress(0.4, "indexing dynamic symbols")
+        for imp in elf["imports"]:
+            store.add_finding(sid, "imports", "imported_symbol", imp)
+        for exp in elf["exports"]:
+            store.add_finding(sid, "exports", "exported_symbol", exp)
+        store.add_finding(sid, "entropy", "entropy_summary", {
+            "file_entropy": elf.get("file_entropy"),
+            "sections": [{"name": s["name"], "size": s["size"],
+                          "entropy": s["entropy"]}
+                         for s in elf["sections"]
+                         if s["entropy"] is not None],
+            "explanation": "Shannon entropy per section; high values "
+                           "suggest compression or encryption but are "
+                           "an indicator, not proof of packing."})
+    ctx.check_canceled()
+    _strings_iocs_xor(store, ctx, sid, data)
+    if "class" in elf:
+        run_elf_rules(store, sid, data, elf)
+    ok = elf["status"] == "ok"
+    store.set_sample_status(
+        sid, "static_complete" if ok else "static_partial_malformed_elf")
+    ctx.progress(1.0, "static analysis complete")
+
+
+def run_generic_analysis(store: Store, ctx: JobContext, sid: int,
+                         data: bytes) -> None:
+    """Unknown file type: no structure parser applies. Strings, IOCs and
+    entropy are type-independent and still run."""
+    if data[:8] == b"!<arch>\n" and data[8:21] == b"debian-binary":
+        _deb_package(store, sid, data)
+        _strings_iocs_xor(store, ctx, sid, data)
+        store.set_sample_status(sid, "static_complete")
+        ctx.progress(1.0, "static analysis complete")
+        return
+    store.add_finding(sid, "structure", "unsupported_file", {
+        "status": "unknown_type",
+        "anomalies": [{"severity": "info", "message":
+                       "File is neither PE nor ELF by magic; structure "
+                       "was not analysed."}],
+        "note": "No structure parser for this type. Generic string, IOC "
+                "and entropy stages ran."})
+    _strings_iocs_xor(store, ctx, sid, data)
+    from ..elf import _entropy
+    store.add_finding(sid, "entropy", "entropy_summary", {
+        "file_entropy": _entropy(data), "sections": [],
+        "explanation": "Whole-file Shannon entropy only; no section "
+                       "layout is known for this type."})
+    store.set_sample_status(sid, "static_partial_unknown_type")
+    ctx.progress(1.0, "static analysis complete")
+
+
+def _deb_package(store: Store, sid: int, data: bytes) -> None:
+    """Structure stage for a .deb: package metadata plus a flat inventory
+    of what is inside. Extraction is in-memory; nothing is executed."""
+    from ..unpack import _flatten, unpack_bytes
+    r = unpack_bytes(f"sample-{sid}", data, None)
+    nodes = list(_flatten(r["tree"]))[1:]
+    inv = []
+    for n in nodes:
+        row = {"name": n["name"], "kind": n["kind"], "size": n["size"],
+               "sha256": n.get("sha256")}
+        if n.get("elf"):
+            row["elf"] = n["elf"]
+        if n.get("install_script"):
+            row["install_script"] = True
+            row["script_indicators"] = n.get("script_indicators", [])
+        if n.get("unsafe_path") or n.get("unsafe_link"):
+            row["unsafe_path"] = True
+        inv.append(row)
+    deb = r["tree"].get("deb", {})
+    store.add_finding(sid, "structure", "deb_package", {
+        "control": deb.get("control", {}),
+        "members": deb.get("members", []),
+        "not_analysed": deb.get("not_analysed", []),
+        "contents": inv[:500],
+        "contents_total": len(inv),
+        "iocs_merged": r["iocs_merged"],
+        "limitations": r["limitations"],
+        "note": "Package contents are listed from static extraction. "
+                "Script indicators are pattern matches, not proof of "
+                "intent; scripts and binaries were never run."})
+
+
+_NOTABLE = [
+    ("discovery_protocol", re.compile(r"M-SEARCH|ssdp:discover|urn:.*:service")),
+    ("power_command", re.compile(r"/(reboot|shutdown|poweroff|halt)$")),
+    ("http_template", re.compile(r"^(GET|POST|HEAD) /|HTTP/1\.[01]")),
+    ("user_agent", re.compile(r"(?i)user-agent:|^Mozilla/")),
+    ("unix_system_path", re.compile(
+        r"^/(proc|etc|usr/bin|usr/sbin|bin|sbin|tmp|dev|var|sys)(/|$)")),
+    ("shell_or_tool", re.compile(
+        r"(?i)\b(busybox|wget|curl|tftp|chmod|iptables|crontab|netcat)\b|/bin/sh")),
+    ("windows_reference", re.compile(r"(?i)\bWindows (XP|NT|7|10|Vista)\b")),
+    ("format_string_path", re.compile(r"/[a-z]+/%[sd]")),
+]
+
+
+def _notable_strings(store, sid, strings) -> None:
+    """Surface strings that look unusual for a Linux binary. These are
+    pattern observations about string content, not evidence of use."""
+    rows = []
+    for s in strings:
+        for cat, rx in _NOTABLE:
+            if rx.search(s.value):
+                rows.append({"category": cat, "value": s.value[:200],
+                             "offset": s.offset})
+                break
+    by_cat: dict[str, int] = {}
+    for r in rows:
+        by_cat[r["category"]] = by_cat.get(r["category"], 0) + 1
+    store.add_finding(sid, "strings", "notable_strings", {
+        "count": len(rows), "by_category": by_cat, "strings": rows[:300],
+        "note": "Pattern matches on string content. They show what the "
+                "binary contains, not that it uses it."})

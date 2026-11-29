@@ -9,6 +9,7 @@ from malhound.paths import resource_root
 from tests.test_orchestrator import make_min_pe
 
 REPO = Path(__file__).resolve().parents[2]
+PACKAGE = Path(__file__).resolve().parents[1] / "malhound"
 
 
 def _run_rules(tmp_path):
@@ -25,13 +26,14 @@ def _run_rules(tmp_path):
 
 
 def test_checkout_layout_loads_rules(tmp_path):
-    assert resource_root() == REPO
+    # Rules live inside the package so pip installs are self-contained.
+    assert resource_root() == PACKAGE
     assert _run_rules(tmp_path)["rules_loaded"] > 0
 
 
 def test_frozen_layout_loads_rules_from_meipass(tmp_path, monkeypatch):
     bundle = tmp_path / "meipass"
-    shutil.copytree(REPO / "rules", bundle / "rules")
+    shutil.copytree(PACKAGE / "rules", bundle / "rules")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
     assert resource_root() == bundle
