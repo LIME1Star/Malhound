@@ -188,13 +188,36 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "samples").mkdir(exist_ok=True)
         (self.root / "artifacts").mkdir(exist_ok=True)
-        self.db = sqlite3.connect(self.root / "malhound.db", check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA foreign_keys=ON")
+        # One sqlite3 connection PER THREAD (thread-local), not one
+        # shared connection. The old shared connection raced under the
+        # job runner: sqlite3 opens an implicit transaction on the
+        # first write and holds it until commit, so two worker threads
+        # writing at once produced "cannot start a transaction within
+        # a transaction" (observed on Windows CI where the barrier
+        # aligns both writers; X-... run-scoped findings). WAL allows
+        # one writer + many readers across connections; busy_timeout
+        # makes the second writer wait instead of failing.
+        self._db_path = self.root / "malhound.db"
+        self._conns = threading.local()
+        self._all_conns: list[sqlite3.Connection] = []
+        self._all_conns_lock = threading.Lock()
         self._active_run = threading.local()  # per-job-thread current run
         self._open_or_migrate()
         self.db.commit()
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        c = getattr(self._conns, "conn", None)
+        if c is None:
+            c = sqlite3.connect(self._db_path, check_same_thread=False)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA foreign_keys=ON")
+            c.execute("PRAGMA busy_timeout=5000")
+            with self._all_conns_lock:
+                self._all_conns.append(c)
+            self._conns.conn = c
+        return c
 
     # ---- schema versioning (MH1-PER-001) ----
 
@@ -245,7 +268,14 @@ class Store:
         return backup
 
     def close(self) -> None:
-        self.db.close()
+        with self._all_conns_lock:
+            conns, self._all_conns = self._all_conns, []
+        for c in conns:
+            try:
+                c.close()
+            except sqlite3.Error:
+                pass
+        self._conns.conn = None
 
     # ---- investigations ----
 
