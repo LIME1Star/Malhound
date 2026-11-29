@@ -72,14 +72,25 @@ def test_rich_header_decoded(tmp_path):
     assert rich["entries"][0]["count"] == 7
 
 
-needs_putty = pytest.mark.skipif(
-    not Path("/tmp/putty64.exe").exists(),
-    reason="/tmp/putty64.exe (real sample) not present")
+# Real-sample fixture vendored in the repo (Lime's call, 2026-11-29):
+# PuTTY 0.85 w64 putty.exe, sha256 verified against the official
+# sha256sums at the.earth.li. PuTTY is MIT-licensed; the binary is a
+# test fixture, never shipped. PUTTY_SHA256 pins it against corruption.
+PUTTY = Path(__file__).parent / "fixtures" / "putty-0.85-w64.exe"
+PUTTY_SHA256 = ("d01fdb5aae8f112526040a39b0bfb9e2"
+                "7d813003178645e65f8d1cfdb2a26c87")
 
 
-@needs_putty
+def putty_bytes() -> bytes:
+    import hashlib
+    data = PUTTY.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == PUTTY_SHA256, \
+        "vendored PuTTY fixture is corrupt or was replaced"
+    return data
+
+
 def test_real_putty64():
-    data = Path("/tmp/putty64.exe").read_bytes()
+    data = putty_bytes()
     if not data:
         return
     out = deep_analyze(data)
@@ -96,12 +107,11 @@ def test_non_pe_safe():
     assert "note" in out
 
 
-@needs_putty
 def test_resource_leaf_entries_enumerated():
     # putty64 has version/manifest/icon resources: leaves must appear with
     # size and entropy, and named types must not be dropped silently.
     from malhound.pedeep import deep_analyze
-    data = Path("/tmp/putty64.exe").read_bytes()
+    data = putty_bytes()
     r = deep_analyze(data)["resources"]
     assert r["present"] is True
     assert r["entry_count"] >= 1
@@ -210,9 +220,8 @@ def test_resource_fanout_cap_reported():
     assert "resource_fanout" in out["truncated"]
 
 
-@needs_putty
 def test_resource_tree_without_budget_hit_has_no_truncated_key():
-    data = open("/tmp/putty64.exe", "rb").read()
+    data = putty_bytes()
     from malhound.pedeep import analyze_resources
     from malhound.core import parse_pe
     out = analyze_resources(data, parse_pe(data).structure)

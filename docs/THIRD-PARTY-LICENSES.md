@@ -94,6 +94,16 @@ gui/src-tauri/THIRD-PARTY-NOTICES.txt` before the Tauri build, and
 `tauri.conf.json` bundles that file into the installer, so every
 installed copy carries the generated notices with full license texts.
 
+## Test fixtures (in the repo, never shipped)
+
+- **PuTTY 0.85** (`orchestrator/tests/fixtures/putty-0.85-w64.exe`):
+  MIT licence (upstream: chiark.greenend.org.uk/~sgtatham/putty;
+  licence text in the source archive's LICENCE file). Vendored so CI runs the real-sample tests
+  (Lime's decision, 2026-11-29); the tests pin its SHA-256
+  (d01fdb5a...c87), verified against the official sha256sums on
+  the.earth.li. It is parsed inertly by the tests, never executed, and
+  is not part of the installer.
+
 ## Source files
 
 Individual source files do not carry a license header. The `LICENSE`

@@ -140,16 +140,27 @@ def test_find_carve_candidates_no_overlap(tmp_path):
     assert find_carve_candidates(pe, deep, st) == []
 
 
-needs_putty = pytest.mark.skipif(
-    not Path("/tmp/putty64.exe").exists(),
-    reason="/tmp/putty64.exe (real sample) not present")
+# Real-sample fixture vendored in the repo (Lime's call, 2026-11-29):
+# PuTTY 0.85 w64 putty.exe, sha256 verified against the official
+# sha256sums at the.earth.li. PuTTY is MIT-licensed; the binary is a
+# test fixture, never shipped. PUTTY_SHA256 pins it against corruption.
+PUTTY = Path(__file__).parent / "fixtures" / "putty-0.85-w64.exe"
+PUTTY_SHA256 = ("d01fdb5aae8f112526040a39b0bfb9e2"
+                "7d813003178645e65f8d1cfdb2a26c87")
 
 
-@needs_putty
+def putty_bytes() -> bytes:
+    import hashlib
+    data = PUTTY.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == PUTTY_SHA256, \
+        "vendored PuTTY fixture is corrupt or was replaced"
+    return data
+
+
 def test_pe_summary_dlls_and_notable_apis(tmp_path):
     # putty64: real PE with a normal import table
     from malhound.unpack import _pe_summary
-    data = Path("/tmp/putty64.exe").read_bytes()
+    data = putty_bytes()
     s = _pe_summary(data)
     assert s["is_pe"] is True
     assert "KERNEL32.dll" in s["dlls"]
