@@ -4,6 +4,7 @@ import json
 import pytest
 
 from malhound import cli
+from malhound.db import Store
 from malhound.samples import import_sample
 from tests.test_orchestrator import make_min_pe, store as _store  # noqa: F401
 
@@ -89,8 +90,18 @@ def test_list_runs_empty_then_recorded(data_env):
     pe = make_min_pe(data_env / "s.exe")
     sid = cli.dispatch("import_sample",
                        {"investigation_id": inv, "path": str(pe)})["sample_id"]
-    cli.dispatch("request_dynamic_run",
-                 {"sample_id": sid, "vm_name": "nope-vm"})
+    # One-shot mode cannot own a run (MH1-DYN-001): it refuses before the
+    # isolation gate and records nothing - no fake run row.
+    res = cli.dispatch("request_dynamic_run",
+                       {"sample_id": sid, "vm_name": "nope-vm"})
+    assert res["status"] == "refused"
+    assert res["reason"] == "one_shot_cannot_own_run"
+    assert cli.dispatch("list_runs", {"sample_id": sid}) == []
+    # Serve mode records the run row (here the gate refuses the unknown VM).
+    ctx = cli.ServeContext(Store(data_env / "data"))
+    res = cli.handle_serve_message(ctx, {
+        "action": "request_dynamic_run",
+        "payload": {"sample_id": sid, "vm_name": "nope-vm"}})
     runs = cli.dispatch("list_runs", {"sample_id": sid})
     assert len(runs) == 1
     assert runs[0]["status"] in ("refused", "pending", "failed")

@@ -58,12 +58,20 @@ from .strdec import xor_recovered_values, xor_single_byte
 def _store(payload: dict[str, Any]) -> Store:
     data_dir = payload.pop("data_dir", None) or os.environ.get(
         "MALHOUND_DATA", str(Path.home() / ".malhound"))
-    store = Store(data_dir)
-    # A new process means any job still marked pending/running belonged
-    # to a process that is gone; mark those rows interrupted honestly
-    # instead of letting the status board show them as live work.
-    store.reap_interrupted_jobs()
-    return store
+    return Store(data_dir)
+
+
+class ServeContext:
+    """State owned by the long-lived serve process (MH1-ARC-002 lite):
+    one store, one job runner, one dynamic runner. A dynamic run lives
+    longer than any single request, so only this context can own one -
+    a one-shot dispatch would close the store under the collector's
+    event callback and lose every event (X-1 / MH1-DYN-001)."""
+
+    def __init__(self, store: Store):
+        self.store = store
+        self.jobs = JobRunner(store)
+        self.dynamic = DynamicRunner(store)
 
 
 def _job_static(store, ctx, payload):
@@ -238,8 +246,18 @@ LONG_ACTIONS: dict[str, tuple[str, Any]] = {
 }
 
 
-def dispatch(action: str, payload: dict[str, Any]) -> Any:
-    store = _store(payload)
+def dispatch(action: str, payload: dict[str, Any], *,
+             _serve: ServeContext | None = None,
+             reap_on_open: bool = False) -> Any:
+    # Serve mode passes its context so every action shares the one
+    # long-lived store and dynamic runner; one-shot mode opens its own
+    # store here and closes it on the way out. Reaping interrupted jobs
+    # happens once per PROCESS start (reap_on_open, or serve_main),
+    # never per dispatch - reaping here marked other live jobs
+    # 'interrupted' while they were still running (X-2 / MH1-JOB-001).
+    store = _serve.store if _serve is not None else _store(payload)
+    if reap_on_open:
+        store.reap_interrupted_jobs()
     try:
         if action == "cancel_job":
             # One-shot mode has no in-memory runner; cancellation only
@@ -418,10 +436,22 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             render_html(store, inv_id, str(dest))
             return {"html": dest.read_text(), "path": str(dest)}
         if action == "request_dynamic_run":
+            if _serve is None:
+                # A one-shot process exits when this call returns; it
+                # cannot own a collector, stop it, fetch guest
+                # artifacts or power the VM off, and its store closes
+                # under the event callback. Refuse honestly (DYN-001).
+                return {"run_id": None, "status": "refused",
+                        "reason": "one_shot_cannot_own_run",
+                        "note": "dynamic runs require serve mode "
+                                "(malhound-orchestrator serve), which "
+                                "keeps one DynamicRunner alive for the "
+                                "whole session; a one-shot call would "
+                                "lose every runtime event"}
             from .dynamic.profiles import get_profile
             try:
                 profile = get_profile(
-                    store, payload["vm_name"],
+                    _serve.store, payload["vm_name"],
                     guest_password=payload.get("guest_password", ""))
             except KeyError:
                 # Unregistered VM: build an ad-hoc profile from the
@@ -433,14 +463,15 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
                     guest_user=payload.get("guest_user", ""),
                     guest_password=payload.get("guest_password", ""),
                     frida_address=payload.get("frida_address", ""))
-            runner = DynamicRunner(store)
-            return runner.request_run(payload["sample_id"], profile)
+            return _serve.dynamic.request_run(payload["sample_id"], profile)
         if action == "stop_dynamic_run":
-            runner = DynamicRunner(store)
+            runner = _serve.dynamic if _serve is not None \
+                else DynamicRunner(store)
             runner.stop_run(payload["run_id"])
             return {"ok": True}
         if action == "timeline":
-            runner = DynamicRunner(store)
+            runner = _serve.dynamic if _serve is not None \
+                else DynamicRunner(store)
             return runner.timeline(
                 payload["run_id"], category=payload.get("category"),
                 process=payload.get("process"),
@@ -588,24 +619,26 @@ def dispatch(action: str, payload: dict[str, Any]) -> Any:
             return store.jobs()
         return {"error": f"unknown action: {action}"}
     finally:
-        store.close()
+        if _serve is None:
+            store.close()
 
 
-def handle_serve_message(runner: JobRunner, msg: dict[str, Any]) -> Any:
+def handle_serve_message(ctx: ServeContext, msg: dict[str, Any]) -> Any:
     """One serve-mode message. Long actions are submitted to the
-    JobRunner (returning a job id immediately); everything else runs
-    synchronously through dispatch."""
+    JobRunner (returning a job id immediately); dynamic actions use the
+    session's single DynamicRunner; everything else runs synchronously
+    through dispatch on the shared store."""
     action = msg["action"]
     payload = dict(msg.get("payload") or {})
     if action == "cancel_job":
-        return {"canceled": runner.cancel(int(payload["job_id"]))}
+        return {"canceled": ctx.jobs.cancel(int(payload["job_id"]))}
     if action in LONG_ACTIONS:
         kind, fn = LONG_ACTIONS[action]
-        job_id = runner.submit(
+        job_id = ctx.jobs.submit(
             kind, "sample", payload["sample_id"],
-            lambda ctx, fn=fn, payload=payload: fn(ctx.store, ctx, payload))
+            lambda ctx_, fn=fn, payload=payload: fn(ctx_.store, ctx_, payload))
         return {"job_id": job_id, "status": "running"}
-    return dispatch(action, payload)
+    return dispatch(action, payload, _serve=ctx)
 
 
 def serve_main() -> int:
@@ -615,7 +648,11 @@ def serve_main() -> int:
     an error). This is the mode the Tauri sidecar uses; analysis jobs
     run on worker threads and are cancellable via cancel_job."""
     store = _store({})
-    runner = JobRunner(store)
+    # One reap per process start (MH1-JOB-001): jobs still marked
+    # pending/running belong to a process that is gone. Doing this per
+    # dispatch used to mark live jobs 'interrupted' (X-2).
+    store.reap_interrupted_jobs()
+    ctx = ServeContext(store)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -624,7 +661,7 @@ def serve_main() -> int:
         try:
             msg = json.loads(line)
             msg_id = msg.get("id")
-            result = handle_serve_message(runner, msg)
+            result = handle_serve_message(ctx, msg)
             out = {"id": msg_id, "ok": True, "result": result}
         except Exception as exc:
             out = {"id": msg_id, "ok": False, "error": str(exc)}
@@ -648,7 +685,7 @@ def main(argv: list[str] | None = None) -> int:
         except json.JSONDecodeError as exc:
             print(json.dumps({"error": f"bad json payload: {exc}"}))
             return 2
-        result = dispatch(argv[2], payload)
+        result = dispatch(argv[2], payload, reap_on_open=True)
         print(json.dumps(result, default=str))
         return 0
     if argv[1] == "serve":
