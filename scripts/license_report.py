@@ -37,17 +37,26 @@ REPO = Path(__file__).resolve().parents[1]
 RUST_ALLOW = {
     "MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause",
     "Zlib", "CC0-1.0", "Unicode-DFS-2016", "Unicode-3.0", "0BSD",
+    "Unlicense", "MIT-0",
     "MPL-2.0",  # file-level copyleft; review note required in the doc
 }
 NPM_ALLOW = RUST_ALLOW | {"CC-BY-4.0", "Python-2.0", "MIT-0", "BlueOak-1.0.0"}
 
 
 def split_expr(expr: str) -> list[str]:
-    """'MIT OR Apache-2.0' -> ['MIT', 'Apache-2.0']; parentheses and
-    WITH exceptions tolerated (exceptions ignored for gating)."""
-    parts = re.split(r"\s+(?:OR|AND|/)\s+|[()]", expr)
-    return [p.strip() for p in parts
-            if p.strip() and not p.strip().startswith("WITH")]
+    """'MIT OR Apache-2.0' -> ['MIT', 'Apache-2.0']. Handles the legacy
+    slash form ('MIT/Apache-2.0', common in older crates), parentheses,
+    and WITH exceptions ('Apache-2.0 WITH LLVM-exception' gates as
+    Apache-2.0 - the exception only adds permissions)."""
+    expr = re.sub(r"\s+WITH\s+[A-Za-z0-9.-]+", "", expr)
+    parts = re.split(r"\s*(?:\bOR\b|\bAND\b|/)\s*|[()]", expr)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def has_choice(expr: str) -> bool:
+    """True when the expression offers alternatives (OR or legacy /),
+    so one allowlisted branch is enough."""
+    return bool(re.search(r"\bOR\b|/", expr))
 
 
 def check(name: str, lic: str | None, allow: set[str],
@@ -57,7 +66,9 @@ def check(name: str, lic: str | None, allow: set[str],
         return
     atoms = split_expr(lic)
     unknown = [a for a in atoms if a not in allow]
-    if unknown:
+    # OR (or legacy /) offers a choice: one allowlisted branch is
+    # enough. AND requires every branch.
+    if unknown and not (has_choice(lic) and len(unknown) < len(atoms)):
         bad.append(f"{name}: {lic} (not allowlisted: {unknown})")
 
 

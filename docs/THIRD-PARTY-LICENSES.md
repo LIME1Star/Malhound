@@ -66,8 +66,12 @@ the crates.io API on 2026-11-29:
 The full transitive graph is resolved by `cargo metadata` inside
 `scripts/license_report.py` on every installer build (windows-build.yml);
 any crate outside the allowlist (MIT, Apache-2.0, ISC, BSD-2/3-Clause,
-Zlib, CC0-1.0, Unicode-DFS-2016, Unicode-3.0, 0BSD, MPL-2.0) fails the
-build and lands here with a decision. For dual-licensed crates the
+Zlib, CC0-1.0, Unicode-DFS-2016, Unicode-3.0, 0BSD, Unlicense, MIT-0,
+MPL-2.0) fails the build and lands here with a decision. The
+2026-11-29 graph (456 crates) contains 7 MPL-2.0 crates: MPL-2.0 is
+file-level copyleft and is compatible with GPL-2.0 through its
+secondary-licenses clause unless a file opts out, so the combination
+stands with those files staying under MPL. For dual-licensed crates the
 **MIT** option is used: MALHOUND is GPL-2.0-only, and Apache-2.0 alone
 is one-way incompatible with GPL-2.0-only, while MIT is compatible.
 
