@@ -20,6 +20,12 @@
 
 #define MH_MAX_SECTIONS 96
 #define MH_MAX_ANOMALIES 512
+/* Hard byte budget on structure-JSON output (MH1-CORE-002, section
+ * 12.2): a small hostile PE must not amplify into unbounded output
+ * (audit X-5 measured 704x-3100x). Producers stop emitting items once
+ * the buffer exceeds the budget and count what they dropped; the JSON
+ * stays valid and says truncated:true. */
+#define MH_JSON_BUDGET_DEFAULT ((size_t)8 << 20)
 #define MH_MAX_DIRS 16
 #define MH_NAME_LEN 256
 
@@ -75,12 +81,24 @@ struct mh_pe {
 
     mh_anomaly anomalies[MH_MAX_ANOMALIES];
     size_t n_anomalies;
+    size_t n_anomalies_dropped;  /* overflow past the cap, counted */
+    size_t json_budget;          /* max structure-JSON bytes; 0 = default */
 };
+
+static bool over_budget(const mh_pe *pe, const jbuf *j) {
+    size_t b = pe->json_budget ? pe->json_budget : MH_JSON_BUDGET_DEFAULT;
+    return j->len > b;
+}
 
 /* ---------------- anomaly recording ---------------- */
 
 static void anomaly(mh_pe *pe, uint64_t offset, const char *sev, const char *msg) {
-    if (pe->n_anomalies >= MH_MAX_ANOMALIES) return;
+    if (pe->n_anomalies >= MH_MAX_ANOMALIES) {
+        /* Never silent (MH1-CORE-003): the overflow is counted and the
+         * count is emitted as anomalies_dropped in the structure JSON. */
+        pe->n_anomalies_dropped++;
+        return;
+    }
     mh_anomaly *a = &pe->anomalies[pe->n_anomalies++];
     a->offset = offset;
     snprintf(a->severity, sizeof a->severity, "%s", sev);
@@ -199,6 +217,19 @@ mh_status mh_pe_open(const uint8_t *data, size_t size, mh_pe **out) {
             anomaly(pe, pe->opt_off, "error",
                     "Unknown optional-header magic: not PE32 or PE32+; structural fields may be unreliable.");
         } else {
+            /* MH1-CORE-001: SizeOfOptionalHeader must cover the fixed
+             * fields for its magic before any field is trusted; bytes
+             * past the declared size belong to the section table, not
+             * to this header. On violation the fields stay zero and the
+             * anomaly says they are unavailable. */
+            uint32_t fixed = pe->magic == 0x10B ? 96 : 112;
+            if (pe->opt_size < fixed) {
+                anomaly(pe, coff + 16, "error",
+                        "SizeOfOptionalHeader is smaller than the fixed "
+                        "optional-header size for its magic; optional-header "
+                        "fields are unavailable, not parsed.");
+                goto sections;
+            }
             uint64_t o = pe->opt_off;
             mh_read_u32(&pe->r, o + 16, &pe->entry_rva);
             if (pe->magic == 0x10B) {
@@ -223,6 +254,15 @@ mh_status mh_pe_open(const uint8_t *data, size_t size, mh_pe **out) {
             if (pe->file_align && (pe->file_align & (pe->file_align - 1)))
                 anomaly(pe, o + 36, "warn", "FileAlignment is not a power of two.");
             if (pe->n_dirs > MH_MAX_DIRS) pe->n_dirs = MH_MAX_DIRS;
+            /* MH1-CORE-001: directories past the declared header size are
+             * not header data; clamp and say so. */
+            uint64_t dirs_fit = (pe->opt_size - fixed) / 8;
+            if (pe->n_dirs > dirs_fit) {
+                anomaly(pe, coff + 16, "warn",
+                        "SizeOfOptionalHeader too small for the declared "
+                        "data directories; only the ones inside it are used.");
+                pe->n_dirs = (uint32_t)dirs_fit;
+            }
             uint64_t dd = pe->magic == 0x10B ? o + 96 : o + 112;
             for (uint32_t i = 0; i < pe->n_dirs; i++) {
                 if (!mh_read_u32(&pe->r, dd + i * 8, &pe->dirs[i].rva) ||
@@ -236,6 +276,7 @@ mh_status mh_pe_open(const uint8_t *data, size_t size, mh_pe **out) {
     }
 
     /* Section table */
+sections:
     pe->sec_off = pe->opt_off + pe->opt_size;
     uint32_t want = pe->n_sections < MH_MAX_SECTIONS ? pe->n_sections : MH_MAX_SECTIONS;
     for (uint32_t i = 0; i < want; i++) {
@@ -307,6 +348,10 @@ void mh_free_string(char *s) { free(s); }
 
 size_t mh_pe_anomaly_count(const mh_pe *pe) { return pe ? pe->n_anomalies : 0; }
 
+void mh_pe_set_output_budget(mh_pe *pe, size_t bytes) {
+    if (pe) pe->json_budget = bytes;
+}
+
 /* ---------------- imports / exports ---------------- */
 
 static const char *DIR_NAMES[MH_MAX_DIRS] = {
@@ -315,7 +360,8 @@ static const char *DIR_NAMES[MH_MAX_DIRS] = {
     "iat", "delay_import", "clr_header", "reserved"};
 
 static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key,
-                         bool delay) {
+                         bool delay, uint64_t *dropped_dlls,
+                         uint64_t *dropped_funcs) {
     jbuf_put(j, "\""); jbuf_put(j, key); jbuf_put(j, "\":[");
     if (dir_index >= pe->n_dirs || pe->dirs[dir_index].rva == 0) {
         jbuf_put(j, "]");
@@ -349,6 +395,7 @@ static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key
             break;
         }
         if (oft == 0 && name_rva == 0 && ft == 0) break; /* null descriptor */
+        if (over_budget(pe, j)) { (*dropped_dlls)++; continue; }
         if (delay && !(attrs & 1)) {
             /* Pre-VS2002 delay descriptors hold VAs, not RVAs. Not decoded;
              * reported rather than guessed. */
@@ -385,6 +432,7 @@ static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key
                     ent = e32;
                 }
                 if (ent == 0) break;
+                if (over_budget(pe, j)) { (*dropped_funcs)++; continue; }
                 if (!first_fn) jbuf_ch(j, ',');
                 first_fn = false;
                 uint64_t ord_flag = stride == 8 ? 0x8000000000000000ULL : 0x80000000ULL;
@@ -416,7 +464,7 @@ static void json_imports(mh_pe *pe, jbuf *j, uint32_t dir_index, const char *key
     jbuf_ch(j, ']');
 }
 
-static void json_exports(mh_pe *pe, jbuf *j) {
+static void json_exports(mh_pe *pe, jbuf *j, uint64_t *dropped) {
     jbuf_put(j, "\"exports\":[");
     if (pe->n_dirs < 1 || pe->dirs[0].rva == 0) {
         jbuf_ch(j, ']');
@@ -468,6 +516,7 @@ static void json_exports(mh_pe *pe, jbuf *j) {
             anomaly(pe, funcs_off, "warn", "Export address table is truncated.");
             break;
         }
+        if (over_budget(pe, j)) { (*dropped)++; continue; }
         if (!first) jbuf_ch(j, ',');
         first = false;
         jbuf_put(j, "{\"name\":\""); jbuf_escaped(j, name);
@@ -567,8 +616,13 @@ static const char *subsystem_name(uint16_t s) {
 char *mh_pe_structure_json(const mh_pe *pe) {
     if (!pe) return NULL;
     /* Import/export walking records anomalies on the handle; the parse
-     * state is logically mutable even though callers see a const API. */
+     * state is logically mutable even though callers see a const API.
+     * The walk-time anomalies belong in THIS output, but the handle must
+     * not accumulate them: two calls return identical JSON (MH1-CORE-003). */
     mh_pe *mpe = (mh_pe *)pe;
+    size_t saved_anomalies = mpe->n_anomalies;
+    size_t saved_dropped = mpe->n_anomalies_dropped;
+    uint64_t drop_dlls = 0, drop_funcs = 0, drop_exports = 0;
     jbuf j;
     jbuf_init(&j);
     jbuf_ch(&j, '{');
@@ -628,13 +682,22 @@ char *mh_pe_structure_json(const mh_pe *pe) {
     jbuf_put(&j, "]");
 
     jbuf_ch(&j, ',');
-    json_imports(mpe, &j, 1, "imports", false);
+    json_imports(mpe, &j, 1, "imports", false, &drop_dlls, &drop_funcs);
     jbuf_ch(&j, ',');
-    json_imports(mpe, &j, 13, "delay_imports", true);
+    json_imports(mpe, &j, 13, "delay_imports", true, &drop_dlls, &drop_funcs);
     jbuf_ch(&j, ',');
-    json_exports(mpe, &j);
+    json_exports(mpe, &j, &drop_exports);
     jbuf_ch(&j, ',');
     json_indicators(mpe, &j);
+
+    jbuf_put(&j, ",\"output\":{\"budget_bytes\":");
+    jbuf_u64(&j, mpe->json_budget ? mpe->json_budget : MH_JSON_BUDGET_DEFAULT);
+    jbuf_put(&j, ",\"truncated\":");
+    jbuf_put(&j, (drop_dlls || drop_funcs || drop_exports) ? "true" : "false");
+    jbuf_put(&j, ",\"dropped_import_dlls\":"); jbuf_u64(&j, drop_dlls);
+    jbuf_put(&j, ",\"dropped_import_functions\":"); jbuf_u64(&j, drop_funcs);
+    jbuf_put(&j, ",\"dropped_exports\":"); jbuf_u64(&j, drop_exports);
+    jbuf_ch(&j, '}');
 
     jbuf_put(&j, ",\"anomalies\":[");
     for (size_t i = 0; i < pe->n_anomalies; i++) {
@@ -645,7 +708,13 @@ char *mh_pe_structure_json(const mh_pe *pe) {
         jbuf_put(&j, "\",\"message\":\""); jbuf_escaped(&j, a->message);
         jbuf_put(&j, "\"}");
     }
-    jbuf_put(&j, "]}");
+    jbuf_put(&j, "],\"anomalies_dropped\":");
+    jbuf_u64(&j, mpe->n_anomalies_dropped);
+    jbuf_ch(&j, '}');
+    /* Restore the handle: JSON-time anomalies are reported in this
+     * output only, never accumulated across calls. */
+    mpe->n_anomalies = saved_anomalies;
+    mpe->n_anomalies_dropped = saved_dropped;
     return jbuf_steal(&j);
 }
 

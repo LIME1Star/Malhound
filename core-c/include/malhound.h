@@ -53,6 +53,11 @@ MH_API char *mh_pe_entropy_json(const mh_pe *pe);
 /* Number of anomalies found during parsing. */
 MH_API size_t mh_pe_anomaly_count(const mh_pe *pe);
 
+/* Override the structure-JSON output budget in bytes (0 restores the
+ * 8 MiB default). Producers stop emitting items past the budget and the
+ * output reports truncated:true with per-table dropped counts. */
+MH_API void mh_pe_set_output_budget(mh_pe *pe, size_t bytes);
+
 #ifdef __cplusplus
 }
 #endif
