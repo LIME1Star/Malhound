@@ -89,10 +89,23 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
     ctx.check_canceled()
 
     if data[:4] == b"\x7fELF":
+        from ..experimental import DECLINED, elf_enabled
+        if not elf_enabled():
+            store.add_finding(sample_id, "structure",
+                              "unsupported_format",
+                              {**DECLINED, "detected": "elf"})
+            st.skip_rest("ELF input declined: experimental ELF support "
+                         "is disabled (see the structure finding)")
+            return
         from .elf_analysis import run_elf_analysis
         st.skip_rest("ELF file: handled by the ELF pipeline, whose stages "
                      "are not yet individually instrumented")
         run_elf_analysis(store, ctx, sample_id, data)
+        store.add_finding(sample_id, "structure", "experimental_notice",
+                          {"experimental": True,
+                           "note": "ELF analysis is experimental: outside "
+                                   "the v1.0 scope, not covered by release "
+                                   "gates or the hostile-input corpus"})
         return
     if data[:2] != b"MZ":
         from .elf_analysis import run_generic_analysis

@@ -367,9 +367,18 @@ def _extract_zip(blob: bytes, passwords: list[str]) -> tuple[list[dict], list[st
     return entries, notes
 
 
+def _elf_ok(flag: bool | None) -> bool:
+    """Explicit argument wins; otherwise the env flag (experimental.py)."""
+    if flag is not None:
+        return flag
+    from .experimental import elf_enabled
+    return elf_enabled()
+
+
 def unpack_bytes(root_name: str, data: bytes, outdir: Path | None,
                  *, passwords: list[str] | None = None,
-                 max_depth: int = MAX_DEPTH) -> dict[str, Any]:
+                 max_depth: int = MAX_DEPTH,
+                 experimental_elf: bool | None = None) -> dict[str, Any]:
     """Recursively unpack and statically analyze. Returns the report tree."""
     passwords = list(passwords or []) + [
         p for p in DEFAULT_ZIP_PASSWORDS if p not in (passwords or [])]
@@ -411,9 +420,19 @@ def unpack_bytes(root_name: str, data: bytes, outdir: Path | None,
                 except Exception as exc:  # parse failure is data, not crash
                     limitations.append(f"{name}: carve scan failed: {exc}")
         elif kind == "elf":
+            if not _elf_ok(experimental_elf):
+                node["note"] = "ELF analysis is experimental and disabled"
+                limitations.append(
+                    f"{name}: experimental ELF support disabled")
+                return node
             stats["elfs"] = stats.get("elfs", 0) + 1
-            node["elf"] = _elf_summary(blob)
+            node["elf"] = {**_elf_summary(blob), "experimental": True}
         elif kind == "deb":
+            if not _elf_ok(experimental_elf):
+                node["note"] = ".deb analysis is experimental and disabled"
+                limitations.append(
+                    f"{name}: experimental .deb support disabled")
+                return node
             stats["archives"] += 1
             members, notes = _ar_members(blob)
             limitations.extend(f"{name}: {n}" for n in notes)

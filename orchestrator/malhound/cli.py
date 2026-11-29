@@ -114,9 +114,15 @@ def _job_recursive_disasm(store, ctx, payload):
     sid = payload["sample_id"]
     raw = sample_bytes(store, sid)
     if raw[:4] == b"\x7fELF":
+        from .experimental import DECLINED, elf_enabled
+        if not elf_enabled(payload):
+            store.add_finding(sid, "disasm", "unsupported_format",
+                              {**DECLINED, "detected": "elf"})
+            return {**DECLINED, "functions": 0, "blocks": 0, "edges": 0}
         from .disasm import elf_cfg
         out = elf_cfg(raw)
         out["linear_only"] = True
+        out["experimental"] = True
     else:
         out = recursive_disassemble(raw)
     blocks = out.pop("blocks")
@@ -159,7 +165,9 @@ def _job_unpack(store, ctx, payload):
     out = unpack_bytes(
         f"sample-{sid}", sample_bytes(store, sid), outdir,
         passwords=payload.get("passwords"),
-        max_depth=int(payload.get("max_depth", 4)))
+        max_depth=int(payload.get("max_depth", 4)),
+        experimental_elf=(True if payload.get("experimental_elf")
+                          else None))
     store.add_finding(sid, "unpack", "recursive_unpack",
                       {k: v for k, v in out.items() if k != "tree"})
     return out
@@ -171,12 +179,17 @@ def _job_rules(store, ctx, payload):
     from .core import parse_pe
     parsed = parse_pe(data)
     if not parsed.is_pe and data[:4] == b"\x7fELF":
+        from .experimental import DECLINED, elf_enabled
+        if not elf_enabled(payload):
+            store.add_finding(sid, "rules", "unsupported_format",
+                              {**DECLINED, "detected": "elf"})
+            return {"yara": [], "capabilities": [], **DECLINED}
         from .analysis.elf_analysis import run_elf_rules
         from .elf import parse_elf
         elf = parse_elf(data)
         if "class" in elf:
             r = run_elf_rules(store, sid, data, elf)
-            return {"yara": [], "capabilities": [
+            return {"yara": [], "experimental": True, "capabilities": [
                 {"capability": c["capability"], "attck": c["attck"]}
                 for c in r["capabilities"]]}
     if not parsed.is_pe:
