@@ -286,6 +286,16 @@ def dispatch(action: str, payload: dict[str, Any], *,
             return {"id": store.create_investigation(payload["name"])}
         if action == "list_investigations":
             return store.list_investigations()
+        if action == "delete_investigation":
+            # Irreversible for the investigation's rows; shared sample
+            # blobs survive while another investigation references them
+            # (MH1-PER-004). Callers must confirm with the user first.
+            store.delete_investigation(payload["investigation_id"])
+            return {"deleted": payload["investigation_id"]}
+        if action == "rename_investigation":
+            store.rename_investigation(payload["investigation_id"],
+                                       payload["name"])
+            return {"renamed": payload["investigation_id"]}
         if action == "import_sample":
             try:
                 return {"sample_id": import_sample(

@@ -235,17 +235,32 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
+    def delete_investigation(self, inv_id: int) -> None:
+        # Sample blobs are content-addressed (samples/<sha256>) and shared
+        # across investigations; a blob is unlinked only when no remaining
+        # sample row references its hash (MH1-PER-004, X-4).
+        hashes = [r["sha256"] for r in self.db.execute(
+            "SELECT sha256 FROM samples WHERE investigation_id=?", (inv_id,))]
+        self.db.execute("DELETE FROM investigations WHERE id=?", (inv_id,))
+        self.db.commit()
+        for h in hashes:
+            still_used = self.db.execute(
+                "SELECT 1 FROM samples WHERE sha256=? LIMIT 1", (h,)).fetchone()
+            if still_used:
+                continue
+            blob = self.root / "samples" / h
+            try:
+                blob.unlink(missing_ok=True)
+            except PermissionError:
+                # Windows refuses to unlink a read-only file; blobs are
+                # stored read-only, so clear the attribute and retry
+                # (MH1-PER-007 - mechanism, not verified on Windows here).
+                blob.chmod(0o600)
+                blob.unlink(missing_ok=True)
+
     def rename_investigation(self, inv_id: int, name: str) -> None:
         self.db.execute("UPDATE investigations SET name=? WHERE id=?", (name, inv_id))
         self.db.commit()
-
-    def delete_investigation(self, inv_id: int) -> None:
-        paths = [r["stored_path"] for r in self.db.execute(
-            "SELECT stored_path FROM samples WHERE investigation_id=?", (inv_id,))]
-        self.db.execute("DELETE FROM investigations WHERE id=?", (inv_id,))
-        self.db.commit()
-        for p in paths:
-            Path(p).unlink(missing_ok=True)
 
     def list_investigations(self) -> list[dict[str, Any]]:
         rows = self.db.execute(

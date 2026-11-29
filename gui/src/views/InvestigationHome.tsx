@@ -188,6 +188,41 @@ export function InvestigationHome({
                   {ov.investigation.name}
                 </span>
               )}
+              {ov?.investigation && invId && (
+                <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                  <button
+                    className="act"
+                    onClick={() => {
+                      const name = window.prompt(
+                        "Rename investigation",
+                        ov.investigation.name
+                      );
+                      if (name && name !== ov.investigation.name) {
+                        api.renameInvestigation(invId, name).then(load);
+                      }
+                    }}
+                  >
+                    rename
+                  </button>
+                  <button
+                    className="act danger"
+                    onClick={() => {
+                      const ok = window.confirm(
+                        `Delete investigation "${ov.investigation.name}"? ` +
+                        "Its findings, runs and annotations are removed. " +
+                        "Sample bytes shared with another investigation are kept."
+                      );
+                      if (ok) {
+                        api.deleteInvestigation(invId).then(() => {
+                          onSample(null);
+                        });
+                      }
+                    }}
+                  >
+                    delete
+                  </button>
+                </span>
+              )}
             </div>
             {(ov?.samples ?? []).map((s) => {
               const idn = s.identity;
