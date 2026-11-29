@@ -70,7 +70,7 @@ Checked by tests in this repository, on Linux, unless marked otherwise.
 - **Recursive disassembly** (Capstone) with a CFG, function boundaries, jump tables and a coverage figure.
 - **Pseudo-C lifting** with `if/else`, `while`, `do-while`, early returns, `&&`/`||` contraction and labelled `goto`.
 - **Readable graphs**: plain titles with observed/inferred/unknown chips and an evidence panel, overview mode for functions over 25 blocks, routed edges (seeded geometry test shows no forward edge passes behind a node), minimap, legend, and a call-graph tab where behaviors reached through callees are shown separately as "via".
-- **Rules**: a small YARA-like and capa-like rule engine with default rules in [`rules/`](rules). A match is an indicator.
+- **Rules**: a small YARA-like and capa-like rule engine with default rules in [`orchestrator/malhound/rules/`](orchestrator/malhound/rules). A match is an indicator.
 - **Decode-stub emulation** with Unicorn (capped, analyst-triggered; see [Safety](#safety)).
 - **ELF and `.deb` inspection**, partial: tested on crafted files and benign system binaries.
 - **Investigations, annotations, hypotheses and reports** stored in SQLite.
@@ -100,7 +100,7 @@ flowchart LR
 | [`core-c/`](core-c) | C17 | PE parsing behind a C ABI (`libmalhoundcore`). |
 | [`orchestrator/`](orchestrator) | Python 3.10+ | Analysis jobs, strings, IOCs, disassembly, pseudo-C, graph labels, rules, correlation, reports, dynamic-analysis control. |
 | [`gui/`](gui) | React, TypeScript, Tauri | 8 workspaces. Graph layout, grouping and call-graph code are pure TypeScript with node tests. |
-| [`rules/`](rules) | YAML, YARA-like | Default capability and indicator rules. |
+| [`orchestrator/malhound/rules/`](orchestrator/malhound/rules) | YAML, YARA-like | Default capability and indicator rules (inside the package, so pip installs and the frozen sidecar ship them). |
 | [`docs/`](docs) | Markdown | PRD, user guide, safety contract, accuracy baseline, roadmap. |
 
 Analysis is a set of separate actions on one sample. Only the dependency drawn below is enforced; the rest can run in any order, and a stage that did not run is shown as not run.
@@ -170,7 +170,7 @@ Installer: a `MALHOUND_<version>_x64-setup.exe` is attached to releases. It is u
 core-c/         C17 PE-parsing core and its test
 orchestrator/   Python package (malhound) and tests
 gui/            React/TypeScript GUI and Tauri shell
-rules/          Default capability and indicator rules
+orchestrator/malhound/rules/   Default capability and indicator rules
 docs/           PRD, user guide, safety, accuracy baseline, roadmap, assets
 scripts/        Helper scripts (for example m7_check.py)
 ```
