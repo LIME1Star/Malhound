@@ -71,7 +71,19 @@ class ServeContext:
     def __init__(self, store: Store):
         self.store = store
         self.jobs = JobRunner(store)
-        self.dynamic = DynamicRunner(store)
+        if os.environ.get("MALHOUND_SMOKE_FAKE_VM") == "1":
+            # Smoke-test hook (dynamic/fakes.py): scripted provider and
+            # collector so scripts/smoke_test.py can drive a full
+            # dynamic run without a real VM. Test-only; unset in any
+            # real deployment.
+            from .dynamic.fakes import (SmokeFakeCollector,
+                                        SmokeFakeProvider)
+            self.dynamic = DynamicRunner(
+                store, provider=SmokeFakeProvider(),
+                collector_factory=lambda profile, guest_path:
+                    SmokeFakeCollector())
+        else:
+            self.dynamic = DynamicRunner(store)
 
 
 def _job_static(store, ctx, payload):
