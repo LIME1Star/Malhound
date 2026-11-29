@@ -199,8 +199,6 @@ class Store:
         # makes the second writer wait instead of failing.
         self._db_path = self.root / "malhound.db"
         self._conns = threading.local()
-        self._all_conns: list[sqlite3.Connection] = []
-        self._all_conns_lock = threading.Lock()
         self._active_run = threading.local()  # per-job-thread current run
         self._open_or_migrate()
         self.db.commit()
@@ -214,8 +212,6 @@ class Store:
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA foreign_keys=ON")
             c.execute("PRAGMA busy_timeout=5000")
-            with self._all_conns_lock:
-                self._all_conns.append(c)
             self._conns.conn = c
         return c
 
@@ -268,14 +264,20 @@ class Store:
         return backup
 
     def close(self) -> None:
-        with self._all_conns_lock:
-            conns, self._all_conns = self._all_conns, []
-        for c in conns:
+        """Close THIS thread's connection only. Closing another
+        thread's sqlite3 connection while that thread is inside it is a
+        use-after-free - it segfaulted in CI when a test tore its Store
+        down while a job worker was mid-job_update (test_serve, ubuntu
+        runner). Other threads' connections are left to GC/process
+        exit; each holds a WAL-mode file handle that does not block new
+        Stores on other data dirs."""
+        c = getattr(self._conns, "conn", None)
+        if c is not None:
             try:
                 c.close()
             except sqlite3.Error:
                 pass
-        self._conns.conn = None
+            self._conns.conn = None
 
     # ---- investigations ----
 
