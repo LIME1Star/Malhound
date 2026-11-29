@@ -554,3 +554,60 @@ def test_stop_run_reports_stop_failed_when_poweroff_fails(store, tmp_path):
     assert status == "stop_failed"
     ev = [e for e in runner.timeline(rid) if e["operation"] == "poweroff"]
     assert ev and "poweroff failed" in ev[0]["result"]
+
+
+def test_post_start_isolation_recheck_refuses(store, tmp_path):
+    """C-9 / DYN-002: the gate passed on the VM as found, but the guest
+    that actually started is not isolated (drifted snapshot config).
+    The run must be refused and the sample never copied in."""
+    class DriftAfterStart(FakeProvider):
+        def __init__(self):
+            super().__init__(GOOD_VM)
+            self.started = False
+
+        def start(self, profile):
+            super().start(profile)
+            self.started = True
+
+        def _show(self, vm):
+            if self.started:
+                bad = dict(GOOD_VM, clipboard="bidirectional")
+                return "\n".join(f'{k}="{v}"' for k, v in bad.items())
+            return super()._show(vm)
+
+    provider = DriftAfterStart()
+    runner = DynamicRunner(store, provider=provider,
+                           collector_factory=lambda p, g: FakeCollector())
+    inv = store.create_investigation("drift")
+    sid = import_sample(store, inv, make_min_pe(tmp_path / "s.exe"))
+    res = runner.request_run(sid, VMProfile(name="win10-analysis"))
+    assert res["status"] == "refused"
+    assert "post-start isolation re-check failed" in res["reason"]
+    assert not any(c.startswith("copy:") for c in provider.calls)
+
+
+def test_stop_run_records_collection_gaps(store, tmp_path):
+    """C-10: analysis_runs.limitations names every telemetry category
+    with zero events in the run."""
+    provider = FetchProvider(GOOD_VM, guest_files={})
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("gaps")
+    sid = import_sample(store, inv, pe)
+    runner = DynamicRunner(
+        store, provider,
+        collector_factory=lambda p, g: FakeCollector(events=[{
+            "category": "file", "operation": "CreateFileW",
+            "args": {}, "status": "collected"}]))
+    res = runner.request_run(sid, VMProfile(name="win10-analysis",
+                                            guest_user="u"))
+    assert res["status"] == "running"
+    rid = res["run_id"]
+    runner.stop_run(rid)
+    row = store.db.execute(
+        "SELECT limitations FROM analysis_runs WHERE id=?",
+        (rid,)).fetchone()
+    lims = json.loads(row["limitations"])
+    cats = {l["category"] for l in lims}
+    assert "file" not in cats
+    assert {"memory", "network", "process", "registry", "thread",
+            "module"} <= cats, cats
