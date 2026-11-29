@@ -14,6 +14,32 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+SCHEMA_VERSION = 1
+
+# Ordered migrations: MIGRATIONS[from_version] upgrades the database from
+# from_version to from_version + 1. Each entry is a list of SQLite
+# statements applied inside one transaction. The SCHEMA constant always
+# describes the LATEST layout (used for fresh databases); migrations carry
+# older databases forward one version at a time (MH1-PER-001).
+MIGRATIONS: dict[int, list[str]] = {}
+
+
+class SchemaError(RuntimeError):
+    """The database schema cannot be used by this build of MALHOUND."""
+
+
+class SchemaTooNewError(SchemaError):
+    """The database was written by a newer MALHOUND; refuse to open it."""
+
+    def __init__(self, found: int, supported: int):
+        super().__init__(
+            f"database schema version {found} is newer than this MALHOUND "
+            f"supports (schema version {supported}); refusing to open it - "
+            f"use the MALHOUND version that wrote this data directory")
+        self.found = found
+        self.supported = supported
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS investigations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,8 +156,51 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.executescript(SCHEMA)
+        self._open_or_migrate()
         self.db.commit()
+
+    # ---- schema versioning (MH1-PER-001) ----
+
+    def _open_or_migrate(self) -> None:
+        current = int(self.db.execute("PRAGMA user_version").fetchone()[0])
+        has_tables = self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='investigations'").fetchone() is not None
+        if current > SCHEMA_VERSION:
+            raise SchemaTooNewError(current, SCHEMA_VERSION)
+        if current == 0:
+            # Either a fresh directory, or a legacy database written before
+            # schema versioning existed. A legacy database with tables has
+            # exactly the v1 layout, so it becomes v1 by stamping it.
+            self.db.executescript(SCHEMA)
+            current = 1 if has_tables else SCHEMA_VERSION
+            self.db.execute(f"PRAGMA user_version={current}")
+        while current < SCHEMA_VERSION:
+            statements = MIGRATIONS.get(current)
+            if statements is None:
+                raise SchemaError(
+                    f"no migration registered from schema version {current} "
+                    f"to {current + 1}; cannot open this database")
+            self._backup_before_migration(current)
+            with self.db:
+                for stmt in statements:
+                    self.db.execute(stmt)
+                current += 1
+                self.db.execute(f"PRAGMA user_version={current}")
+        # Defensive: a database at the current version must really have the
+        # current tables (covers hand-stamped user_version values).
+        self.db.executescript(SCHEMA)
+
+    def _backup_before_migration(self, from_version: int) -> Path:
+        """Copy the live database (WAL included) next to the original
+        before any migration runs; returns the backup path."""
+        backup = self.root / f"malhound.db.backup-v{from_version}"
+        dst = sqlite3.connect(backup)
+        try:
+            self.db.backup(dst)
+        finally:
+            dst.close()
+        return backup
 
     def close(self) -> None:
         self.db.close()
