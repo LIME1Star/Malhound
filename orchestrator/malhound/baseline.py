@@ -182,7 +182,7 @@ def run_baseline(corpus_dir: str, dest: str) -> dict[str, Any]:
     if not corpus.is_dir():
         raise FileNotFoundError(corpus_dir)
     exp_path = corpus / "expectations.json"
-    expectations = (json.loads(exp_path.read_text())
+    expectations = (json.loads(exp_path.read_text(encoding="utf-8"))
                     if exp_path.exists() else {})
     results = []
     for f in sorted(corpus.iterdir()):
@@ -202,7 +202,7 @@ def run_baseline(corpus_dir: str, dest: str) -> dict[str, Any]:
                 run_static_analysis(store, ctx, sid)
                 art = store.root / "artifacts" / f"sample-{sid}-strings.json"
                 m["_string_values"] = (
-                    [s["value"] for s in json.loads(art.read_text())]
+                    [s["value"] for s in json.loads(art.read_text(encoding="utf-8"))]
                     if art.exists() else [])
                 for fnd in store.findings_for(sid):
                     if fnd["kind"] == "static_iocs":
@@ -221,6 +221,6 @@ def run_baseline(corpus_dir: str, dest: str) -> dict[str, Any]:
                  "failed; a verdict marked false was not met. No "
                  "verdict is ever inferred from absence of evidence."),
     }
-    with open(dest, "w") as fh:
+    with open(dest, "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=1)
     return summary

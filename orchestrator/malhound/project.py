@@ -60,14 +60,14 @@ def export_project(store: Store, inv_id: int, dest: str) -> str:
                  "recomputed on import; a finding says what it said "
                  "when it was recorded."),
     }
-    with open(dest, "w") as f:
+    with open(dest, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1)
     return dest
 
 
 def import_project(store: Store, src: str,
                    name: str | None = None) -> dict[str, Any]:
-    with open(src) as f:
+    with open(src, encoding="utf-8") as f:
         doc = json.load(f)
     if doc.get("format") != FORMAT:
         raise ValueError(f"not a MALHOUND project file: {src}")

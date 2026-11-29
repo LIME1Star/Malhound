@@ -139,7 +139,7 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
 
 def export_json(store: Store, inv_id: int, dest: str) -> str:
     data = build_report_data(store, inv_id)
-    with open(dest, "w") as f:
+    with open(dest, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     return dest
 
@@ -360,6 +360,6 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                      f"<td>{_esc(e['detail'])}</td></tr>")
         p.append("</table></div>")
     p.append("</body></html>")
-    with open(dest, "w") as f:
+    with open(dest, "w", encoding="utf-8") as f:
         f.write("\n".join(p))
     return dest

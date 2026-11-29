@@ -65,7 +65,7 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int) -> None:
 
     art = store.root / "artifacts" / f"sample-{sample_id}-structure.json"
     import json
-    art.write_text(json.dumps(result.structure, indent=1))
+    art.write_text(json.dumps(result.structure, indent=1), encoding="utf-8")
     store.add_finding(sample_id, "structure", "pe_structure",
                       {"artifact": art.name,
                        "machine": result.structure.get("machine"),
@@ -93,7 +93,7 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int) -> None:
     for s in strings:
         classified[s.classification] = classified.get(s.classification, 0) + 1
     art = store.root / "artifacts" / f"sample-{sample_id}-strings.json"
-    art.write_text(json.dumps([s._asdict() for s in strings]))
+    art.write_text(json.dumps([s._asdict() for s in strings]), encoding="utf-8")
     store.add_finding(sample_id, "strings", "string_table",
                       {"artifact": art.name, "count": len(strings),
                        "by_classification": classified,
@@ -164,7 +164,7 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int) -> None:
     if xor_hits:
         import json as _json
         art = store.root / "artifacts" / f"sample-{sample_id}-xor-strings.json"
-        art.write_text(_json.dumps(xor_hits))
+        art.write_text(_json.dumps(xor_hits), encoding="utf-8")
 
     store.set_sample_status(sample_id, "static_complete")
     ctx.progress(1.0, "static analysis complete")

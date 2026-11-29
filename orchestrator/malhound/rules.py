@@ -503,7 +503,7 @@ def _feature_match(feat: dict, bundle: dict) -> tuple[bool, dict]:
 def load_capa_rules(paths: list[Path]) -> list[dict]:
     rules = []
     for p in paths:
-        for doc in yaml.safe_load_all(p.read_text()):
+        for doc in yaml.safe_load_all(p.read_text(encoding="utf-8")):
             if doc:
                 rules.append(doc)
     return rules

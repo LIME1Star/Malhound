@@ -58,6 +58,10 @@ fn orchestrator_command() -> Command {
 fn spawn_sidecar() -> Result<Sidecar, String> {
     let mut child = orchestrator_command()
         .arg("serve")
+        // Defence in depth for MH1-RPT-001: every file the orchestrator
+        // writes already names encoding="utf-8"; this keeps Python from
+        // falling back to a legacy locale encoding anywhere we missed.
+        .env("PYTHONUTF8", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

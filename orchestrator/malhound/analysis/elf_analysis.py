@@ -30,7 +30,7 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
     for s in strings:
         classified[s.classification] = classified.get(s.classification, 0) + 1
     art = store.root / "artifacts" / f"sample-{sid}-strings.json"
-    art.write_text(json.dumps([s._asdict() for s in strings]))
+    art.write_text(json.dumps([s._asdict() for s in strings]), encoding="utf-8")
     store.add_finding(sid, "strings", "string_table",
                       {"artifact": art.name, "count": len(strings),
                        "by_classification": classified,
@@ -61,7 +61,7 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
     })
     if hits:
         (store.root / "artifacts" / f"sample-{sid}-xor-strings.json"
-         ).write_text(json.dumps(hits))
+         ).write_text(json.dumps(hits), encoding="utf-8")
 
 
 def run_elf_rules(store: Store, sid: int, data: bytes, elf: dict) -> dict:
@@ -110,7 +110,7 @@ def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
                     "Generic string/IOC stages still ran."})
     else:
         art = store.root / "artifacts" / f"sample-{sid}-structure.json"
-        art.write_text(json.dumps(elf, indent=1))
+        art.write_text(json.dumps(elf, indent=1), encoding="utf-8")
         store.add_finding(sid, "structure", "elf_structure", {
             "artifact": art.name,
             **{k: elf.get(k) for k in (

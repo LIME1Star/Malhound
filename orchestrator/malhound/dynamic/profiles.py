@@ -29,7 +29,7 @@ def _load(store: Store) -> dict[str, dict[str, Any]]:
     if not p.exists():
         return {}
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -56,7 +56,7 @@ def save_profile(store: Store, data: dict[str, Any]) -> dict[str, Any]:
         "allow_contained_network": bool(
             data.get("allow_contained_network", False)),
     }
-    _path(store).write_text(json.dumps(profiles, indent=2))
+    _path(store).write_text(json.dumps(profiles, indent=2), encoding="utf-8")
     return _public(profiles[name])
 
 
@@ -65,7 +65,7 @@ def delete_profile(store: Store, name: str) -> bool:
     if name not in profiles:
         return False
     del profiles[name]
-    _path(store).write_text(json.dumps(profiles, indent=2))
+    _path(store).write_text(json.dumps(profiles, indent=2), encoding="utf-8")
     return True
 
 

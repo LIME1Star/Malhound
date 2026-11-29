@@ -156,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
 
     password = ""
     if args.guest_password_file:
-        password = Path(args.guest_password_file).read_text().strip()
+        password = Path(args.guest_password_file).read_text(encoding="utf-8").strip()
     profile = VMProfile(
         name=args.vm, clean_snapshot=args.snapshot,
         allow_contained_network=args.allow_contained_network,

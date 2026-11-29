@@ -40,7 +40,7 @@ def _gather(store: Store, sample_id: int) -> dict[str, set]:
     art = store.root / "artifacts" / f"sample-{sample_id}-strings.json"
     if art.exists():
         try:
-            for s in json.loads(art.read_text()):
+            for s in json.loads(art.read_text(encoding="utf-8")):
                 v = s.get("value", "")
                 if len(v) >= _MIN_STRING_LEN:
                     feats["strings"].add(v)

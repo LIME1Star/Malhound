@@ -41,7 +41,7 @@ def _load_yara_rules() -> tuple[list, int]:
     rules = []
     for p in yara_paths:
         try:
-            rules.extend(parse_yara_rules(p.read_text()))
+            rules.extend(parse_yara_rules(p.read_text(encoding="utf-8")))
         except Exception:
             continue  # an unparseable rule file narrows coverage;
                       # rules_loaded shows what was usable
@@ -216,7 +216,7 @@ class DynamicRunner:
                           "arrived; nothing analyzed",
                 "source": "orchestrator", "status": "error"})
             return
-        for guest_path in manifest.read_text().splitlines():
+        for guest_path in manifest.read_text(encoding="utf-8").splitlines():
             guest_path = guest_path.strip()
             if not guest_path:
                 continue

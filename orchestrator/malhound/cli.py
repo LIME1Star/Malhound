@@ -86,7 +86,7 @@ def _job_disassembly(store, ctx, payload):
     out = disassemble_sample(sample_bytes(store, sid))
     insns = out.pop("_instructions", [])
     art = store.root / "artifacts" / f"sample-{sid}-disasm.json"
-    art.write_text(json.dumps(insns))
+    art.write_text(json.dumps(insns), encoding="utf-8")
     store.add_finding(sid, "disasm", "disassembly_summary",
                       {k: v for k, v in out.items()})
     store.add_finding(sid, "disasm", "disassembly_listing",
@@ -123,7 +123,7 @@ def _job_recursive_disasm(store, ctx, payload):
         "semantics": semantics,
         "jump_tables": out.get("jump_tables", []),
         "coverage": out.get("coverage", {}),
-        "seeding": out.get("seeding", {})}))
+        "seeding": out.get("seeding", {})}), encoding="utf-8")
     store.add_finding(sid, "disasm", "cfg_summary",
                       {**out, "artifact": art.name})
     return {"functions": len(functions),
@@ -183,7 +183,7 @@ def _job_rules(store, ctx, payload):
     yara_rules = []
     for p in list(yara_paths) + [Path(e) for e in extra
                                  if str(e).endswith(".yar")]:
-        yara_rules.extend(parse_yara_rules(p.read_text()))
+        yara_rules.extend(parse_yara_rules(p.read_text(encoding="utf-8")))
     yhits = yara_match(data, yara_rules)
     bundle = build_feature_bundle(pe_info, pe_deep, strings_result,
                                   recoveries, yara_matches=yhits)
@@ -218,7 +218,7 @@ def _job_string_decoding(store, ctx, payload):
     stack_note = None
     if art.exists():
         from .strdec import stack_strings
-        stack = stack_strings(json.loads(art.read_text()))
+        stack = stack_strings(json.loads(art.read_text(encoding="utf-8")))
         store.add_finding(sid, "strings", "stack_strings",
                           {"recovered": stack, "count": len(stack)})
     else:
@@ -331,7 +331,7 @@ def dispatch(action: str, payload: dict[str, Any], *,
             if not art.exists():
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
-            return {"available": True, **json.loads(art.read_text())}
+            return {"available": True, **json.loads(art.read_text(encoding="utf-8"))}
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":
@@ -455,7 +455,7 @@ def dispatch(action: str, payload: dict[str, Any], *,
             inv_id = payload["investigation_id"]
             dest = store.root / "artifacts" / f"report-preview-{inv_id}.html"
             render_html(store, inv_id, str(dest))
-            return {"html": dest.read_text(), "path": str(dest)}
+            return {"html": dest.read_text(encoding="utf-8"), "path": str(dest)}
         if action == "request_dynamic_run":
             if _serve is None:
                 # A one-shot process exits when this call returns; it
@@ -573,11 +573,11 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 return {"available": False,
                         "note": "run run_disassembly first to produce the "
                                 "instruction listing artifact"}
-            insns = json.loads(art.read_text())
+            insns = json.loads(art.read_text(encoding="utf-8"))
             cfg_art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
             cfg = None
             if cfg_art.exists():
-                cfg = json.loads(cfg_art.read_text())
+                cfg = json.loads(cfg_art.read_text(encoding="utf-8"))
             functions = (cfg or {}).get("functions", [])
             block_fns = [f for f in functions
                          if isinstance(f, dict) and f.get("blocks")]
