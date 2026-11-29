@@ -39,6 +39,13 @@ def test_legacy_unversioned_database_is_adopted_as_v1(tmp_path):
             sample_id INTEGER NOT NULL, vm_profile TEXT NOT NULL,
             started_at REAL, ended_at REAL, status TEXT NOT NULL,
             isolation_report TEXT NOT NULL, limitations TEXT NOT NULL);
+        CREATE TABLE hypotheses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sample_id INTEGER NOT NULL, kind TEXT NOT NULL,
+            explanation TEXT NOT NULL, source TEXT NOT NULL,
+            confidence TEXT NOT NULL, confidence_basis TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'proposed',
+            created_at REAL NOT NULL);
     """)
     db.execute("INSERT INTO investigations (name, created_at) VALUES ('keep', 1)")
     db.execute("INSERT INTO findings (sample_id, stage, kind, data,"

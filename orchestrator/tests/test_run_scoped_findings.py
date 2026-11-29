@@ -162,6 +162,13 @@ def test_v1_database_migrates_and_preserves_findings(tmp_path):
             sample_id INTEGER NOT NULL, vm_profile TEXT NOT NULL,
             started_at REAL, ended_at REAL, status TEXT NOT NULL,
             isolation_report TEXT NOT NULL, limitations TEXT NOT NULL);
+        CREATE TABLE hypotheses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sample_id INTEGER NOT NULL, kind TEXT NOT NULL,
+            explanation TEXT NOT NULL, source TEXT NOT NULL,
+            confidence TEXT NOT NULL, confidence_basis TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'proposed',
+            created_at REAL NOT NULL);
     """ + V1_FINDINGS)
     db.execute("INSERT INTO investigations VALUES (1, 'i', 1, 'open', '')")
     db.execute("INSERT INTO samples VALUES (1, 1, 'a', 'b', 'c', 1, 'f',"

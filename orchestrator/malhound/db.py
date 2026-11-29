@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Ordered migrations: MIGRATIONS[from_version] upgrades the database from
 # from_version to from_version + 1. Each entry is a list of SQLite
@@ -39,6 +39,13 @@ MIGRATIONS: dict[int, list[str]] = {
     2: [
         "ALTER TABLE analysis_runs ADD COLUMN stages TEXT NOT NULL"
         " DEFAULT '{}'",
+    ],
+    # v3 -> v4 (MH1-EVD-004): re-correlation supersedes stale hypotheses
+    # under a new correlation_run_id instead of skipping existing kinds.
+    3: [
+        "ALTER TABLE hypotheses ADD COLUMN correlation_run_id INTEGER",
+        "ALTER TABLE hypotheses ADD COLUMN superseded INTEGER NOT NULL"
+        " DEFAULT 0",
     ],
 }
 
@@ -128,16 +135,18 @@ CREATE TABLE IF NOT EXISTS hypotheses (
     kind TEXT NOT NULL,
     explanation TEXT NOT NULL,
     source TEXT NOT NULL,            -- static | dynamic | correlated
-    confidence TEXT NOT NULL,        -- low | medium | high, with basis below
+    confidence TEXT NOT NULL,        -- indicator | corroborated | strong, with basis below
     confidence_basis TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'proposed',  -- proposed | confirmed | rejected | needs_investigation
+    correlation_run_id INTEGER,     -- analysis_runs id of the correlation that produced this version
+    superseded INTEGER NOT NULL DEFAULT 0,  -- 1 = replaced by a newer correlation, kept for history
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS evidence (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     hypothesis_id INTEGER NOT NULL REFERENCES hypotheses(id) ON DELETE CASCADE,
     direction TEXT NOT NULL,         -- supporting | contradicting | missing
-    ref_type TEXT NOT NULL,          -- finding | runtime_event | import | string | section
+    ref_type TEXT NOT NULL,          -- finding | runtime_event | import | string | section | analysis_run | sample
     ref_id INTEGER,
     ref_detail TEXT NOT NULL DEFAULT '{}',  -- JSON snapshot of the referenced fact
     created_at REAL NOT NULL
@@ -452,16 +461,23 @@ class Store:
     # ---- hypotheses / evidence / annotations ----
 
     def add_hypothesis(self, sample_id: int, *, kind: str, explanation: str,
-                       source: str, confidence: str, confidence_basis: str) -> int:
+                       source: str, confidence: str, confidence_basis: str,
+                       state: str = "proposed",
+                       correlation_run_id: int | None = None) -> int:
         cur = self.db.execute(
             """INSERT INTO hypotheses
                (sample_id, kind, explanation, source, confidence,
-                confidence_basis, created_at)
-               VALUES (?,?,?,?,?,?,?)""",
+                confidence_basis, state, correlation_run_id, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
             (sample_id, kind, explanation, source, confidence,
-             confidence_basis, time.time()))
+             confidence_basis, state, correlation_run_id, time.time()))
         self.db.commit()
         return int(cur.lastrowid)
+
+    def supersede_hypothesis(self, hyp_id: int) -> None:
+        self.db.execute("UPDATE hypotheses SET superseded=1 WHERE id=?",
+                        (hyp_id,))
+        self.db.commit()
 
     def set_hypothesis_state(self, hyp_id: int, state: str) -> None:
         if state not in ("proposed", "confirmed", "rejected", "needs_investigation"):
@@ -482,10 +498,12 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
-    def hypotheses_for(self, sample_id: int) -> list[dict[str, Any]]:
-        rows = self.db.execute(
-            "SELECT * FROM hypotheses WHERE sample_id=? ORDER BY id",
-            (sample_id,)).fetchall()
+    def hypotheses_for(self, sample_id: int,
+                       include_superseded: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM hypotheses WHERE sample_id=?"
+        if not include_superseded:
+            sql += " AND superseded=0"
+        rows = self.db.execute(sql + " ORDER BY id", (sample_id,)).fetchall()
         out = []
         for r in rows:
             d = dict(r)

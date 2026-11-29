@@ -6,13 +6,16 @@ Correlates static findings and runtime events into hypotheses. Rules:
     evidence references, contradicting or missing evidence, its source
     (static | dynamic | correlated), and a confidence description with the
     basis stated;
-  - an API import alone never proves behavior: import-only support caps
-    confidence at low and always generates a "missing" evidence entry asking
-    for runtime observation;
+  - an API import alone never proves behavior: import-only support is an
+    indicator and always generates a "missing" evidence entry asking for
+    runtime observation (MH1-EVD-001: indicator | corroborated | strong;
+    corroborated and strong require observed runtime arguments matching a
+    static indicator - see docs/CORRELATION-RULES.md);
   - nothing is presented as confirmed; analysts confirm or reject.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from ..db import Store
@@ -85,7 +88,7 @@ _RULES: dict[str, dict[str, Any]] = {
 }
 
 
-def _gather_static(store: Store, sample_id: int) -> dict[str, set[str]]:
+def _gather_static(store: Store, sample_id: int) -> dict[str, Any]:
     dlls, funcs = set(), set()
     for f in store.findings_for(sample_id, "imports"):
         d = f["data"]
@@ -94,61 +97,136 @@ def _gather_static(store: Store, sample_id: int) -> dict[str, set[str]]:
             for fn in d.get("functions", []):
                 if fn.get("name"):
                     funcs.add(fn["name"].lower())
-    return {"dlls": dlls, "functions": funcs}
+    # Static strings give correlation the concrete indicators (paths,
+    # registry keys, URLs) that runtime arguments can be matched against.
+    strings: set[str] = set()
+    import json as _json
+    for f in store.findings_for(sample_id, "strings"):
+        if f["kind"] != "string_table":
+            continue
+        art = store.root / "artifacts" / f["data"].get("artifact", "")
+        if art.is_file():
+            try:
+                for s in _json.loads(art.read_text(encoding="utf-8")):
+                    v = s.get("value", "")
+                    if len(v) >= 5:
+                        strings.add(v.lower())
+            except Exception:
+                pass  # an unreadable artifact narrows matching, honestly
+    return {"dlls": dlls, "functions": funcs, "strings": strings}
 
 
-def _gather_dynamic(store: Store, sample_id: int) -> dict[str, int]:
-    cats: dict[str, int] = {}
+def _gather_dynamic(store: Store, sample_id: int) -> list[dict[str, Any]]:
     rows = store.db.execute(
-        """SELECT e.category, COUNT(*) AS n FROM runtime_events e
+        """SELECT e.id, e.run_id, e.category, e.args FROM runtime_events e
            JOIN analysis_runs r ON r.id = e.run_id
            WHERE r.sample_id=? AND e.status='collected'
-           GROUP BY e.category""", (sample_id,)).fetchall()
-    for r in rows:
-        cats[r["category"]] = r["n"]
-    return cats
+           ORDER BY e.id""", (sample_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _event_arg_strings(event: dict[str, Any]) -> set[str]:
+    import json as _json
+    try:
+        args = _json.loads(event["args"]) if isinstance(
+            event["args"], str) else event["args"]
+    except Exception:
+        return set()
+    out: set[str] = set()
+
+    def walk(v: Any) -> None:
+        if isinstance(v, str) and len(v) >= 5:
+            out.add(v.lower())
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+
+    walk(args)
+    return out
 
 
 def correlate_sample(store: Store, sample_id: int) -> list[int]:
-    """Build hypotheses for one sample from its current static findings and
-    runtime events. Returns the created hypothesis ids. Idempotent per kind:
-    existing hypotheses of the same kind are left untouched."""
+    """Build or refresh hypotheses for one sample from its current static
+    findings and runtime events. Returns the active hypothesis ids.
+
+    MH1-EVD-001: matching is argument-aware. A static import alone is an
+    indicator; a runtime event only raises confidence when its observed
+    arguments match a static indicator (same key / path / address). An
+    event in a related category whose arguments match nothing stays an
+    indicator (X-8).
+
+    MH1-EVD-002: every evidence row references a real record. Runtime
+    support cites actual event rows; "missing" evidence cites the
+    latest dynamic run that was searched (analysis_run), or the sample
+    itself when no run exists.
+
+    MH1-EVD-004: re-correlation runs under a new correlation_run_id.
+    A hypothesis whose content changed supersedes the old version (kept
+    with superseded=1); an analyst-set state (confirmed / rejected /
+    needs_investigation) is carried to the new version.
+    """
     static = _gather_static(store, sample_id)
-    dynamic = _gather_dynamic(store, sample_id)
-    existing = {h["kind"] for h in store.hypotheses_for(sample_id)}
-    created: list[int] = []
+    events = _gather_dynamic(store, sample_id)
+    existing = {h["kind"]: h
+                for h in store.hypotheses_for(sample_id)}
+    corr_run = store.begin_run(sample_id, "correlation")
+    active: list[int] = []
 
     for kind, rule in _RULES.items():
-        if kind in existing:
-            continue
         hit_dlls = static["dlls"] & rule["imports"]
         hit_funcs = static["functions"] & rule["functions"]
-        hit_events = {c: n for c, n in dynamic.items()
-                      if c in rule["event_categories"]}
-        if not hit_funcs and not hit_events:
+        cat_events = [e for e in events
+                      if e["category"] in rule["event_categories"]]
+        if not hit_funcs and not cat_events:
             continue
 
-        if hit_events and hit_funcs:
-            source, confidence = "correlated", "medium"
-            basis = ("Both static capability (imports) and runtime activity "
-                     "were observed; instrumentation coverage is never "
-                     "complete, so absence of further events is not evidence "
-                     "of absence.")
-        elif hit_events:
-            source, confidence = "dynamic", "medium"
-            basis = ("Based on observed runtime events only. Collection "
-                     "coverage depends on architecture, privileges and "
-                     "anti-instrumentation behavior.")
+        # Argument-aware matching: an observed event corroborates the
+        # static indicator only when one of its arguments appears in the
+        # sample's static strings (same key / path / address).
+        matched: list[tuple[dict[str, Any], str]] = []
+        for e in cat_events:
+            overlap = _event_arg_strings(e) & static["strings"]
+            if overlap:
+                matched.append((e, sorted(overlap)[0]))
+        matched_values = {m[1] for m in matched}
+
+        if len(matched_values) >= 2:
+            confidence = "strong"
+        elif len(matched_values) == 1:
+            confidence = "corroborated"
         else:
-            source, confidence = "static", "low"
+            confidence = "indicator"
+
+        if matched:
+            source = "correlated" if hit_funcs else "dynamic"
+            basis = (f"{len(matched)} observed event(s) carry arguments "
+                     f"matching the sample's static strings "
+                     f"({', '.join(sorted(matched_values)[:3])}); coverage "
+                     f"is never complete, so absence of further events is "
+                     f"not evidence of absence.")
+        elif cat_events:
+            source = "correlated" if hit_funcs else "dynamic"
+            basis = ("Runtime events occurred in a related category, but "
+                     "none of their arguments match a static indicator, "
+                     "so this stays an indicator (argument-aware rule "
+                     "MH1-EVD-001).")
+        else:
+            source = "static"
             basis = ("Based on imports only. An imported function is an "
                      "indicator: it does not show the function is ever "
                      "called or that the behavior occurs.")
 
-        hid = store.add_hypothesis(
-            sample_id, kind=kind, explanation=rule["explanation"],
-            source=source, confidence=confidence, confidence_basis=basis)
+        old = existing.get(kind)
+        old_state = old["state"] if old else "proposed"
+        carried_state = (old_state if old_state != "proposed"
+                         else "proposed")
 
+        # Build the desired evidence set first so unchanged hypotheses
+        # are left untouched (no churn on identical re-correlation).
+        desired_ev: list[dict[str, Any]] = []
         for f in store.findings_for(sample_id, "imports"):
             d = f["data"]
             if f["kind"] in ("imported_dll", "delay_imported_dll") and (
@@ -156,21 +234,78 @@ def correlate_sample(store: Store, sample_id: int) -> list[int]:
                 relevant = [fn for fn in d.get("functions", [])
                             if fn.get("name", "").lower() in hit_funcs]
                 if relevant or d.get("dll", "").lower() in rule["imports"]:
-                    store.add_evidence(
-                        hid, direction="supporting", ref_type="finding",
-                        ref_id=f["id"],
-                        detail={"dll": d.get("dll"),
-                                "functions": [fn.get("name") for fn in relevant]})
-        for cat, n in hit_events.items():
+                    desired_ev.append({
+                        "direction": "supporting", "ref_type": "finding",
+                        "ref_id": f["id"],
+                        "detail": {"dll": d.get("dll"),
+                                   "functions": [fn.get("name")
+                                                 for fn in relevant]}})
+        for e, arg in matched:
+            desired_ev.append({
+                "direction": "supporting", "ref_type": "runtime_event",
+                "ref_id": e["id"],
+                "detail": {"category": e["category"],
+                           "matched_argument": arg,
+                           "run_id": e["run_id"]}})
+        if not matched and cat_events:
+            for e in cat_events[:3]:
+                desired_ev.append({
+                    "direction": "supporting", "ref_type": "runtime_event",
+                    "ref_id": e["id"],
+                    "detail": {"category": e["category"],
+                               "matched_argument": None,
+                               "run_id": e["run_id"],
+                               "note": "category matches the rule but no "
+                                       "observed argument matches a static "
+                                       "indicator"}})
+        if not cat_events:
+            run_row = store.db.execute(
+                "SELECT id FROM analysis_runs WHERE sample_id=?"
+                " AND kind='dynamic' AND status='completed'"
+                " ORDER BY id DESC LIMIT 1", (sample_id,)).fetchone()
+            if run_row:
+                desired_ev.append({
+                    "direction": "missing", "ref_type": "analysis_run",
+                    "ref_id": int(run_row["id"]),
+                    "detail": {"note": "The latest completed dynamic run "
+                                       "observed no events in this rule's "
+                                       "categories; collection coverage is "
+                                       "never complete."}})
+            else:
+                desired_ev.append({
+                    "direction": "missing", "ref_type": "sample",
+                    "ref_id": sample_id,
+                    "detail": {"note": "No dynamic run has observed this "
+                                       "sample; runtime confirmation is "
+                                       "unavailable so far."}})
+
+        def signature(h: dict[str, Any]) -> tuple:
+            return (h["source"], h["confidence"], h["explanation"],
+                    tuple(sorted(
+                        (e["direction"], e["ref_type"],
+                         json.dumps(e["ref_detail"], sort_keys=True))
+                        for e in h.get("evidence", []))))
+
+        if old and signature(old) == (
+                source, confidence, rule["explanation"],
+                tuple(sorted(
+                    (e["direction"], e["ref_type"],
+                     json.dumps(e["detail"], sort_keys=True))
+                    for e in desired_ev))):
+            active.append(old["id"])
+            continue
+
+        if old:
+            store.supersede_hypothesis(old["id"])
+        hid = store.add_hypothesis(
+            sample_id, kind=kind, explanation=rule["explanation"],
+            source=source, confidence=confidence, confidence_basis=basis,
+            state=carried_state, correlation_run_id=corr_run)
+        for ev in desired_ev:
             store.add_evidence(
-                hid, direction="supporting", ref_type="runtime_event",
-                ref_id=None,
-                detail={"category": cat, "event_count": n})
-        if not hit_events:
-            store.add_evidence(
-                hid, direction="missing", ref_type="runtime_event",
-                ref_id=None,
-                detail={"note": "No runtime run has observed this behavior; "
-                                "dynamic confirmation is unavailable so far."})
-        created.append(hid)
-    return created
+                hid, direction=ev["direction"], ref_type=ev["ref_type"],
+                ref_id=ev["ref_id"], detail=ev["detail"])
+        active.append(hid)
+
+    store.end_run(corr_run, "completed")
+    return active

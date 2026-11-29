@@ -120,15 +120,20 @@ def test_correlation_static_only_caps_confidence(store, tmp_path):
     assert len(net) == 1
     net = net[0]
     assert net["source"] == "static"
-    assert net["confidence"] == "low"
+    assert net["confidence"] == "indicator"  # MH1-EVD-001: never above indicator
     assert "not show" in net["confidence_basis"] or "indicator" in net["confidence_basis"]
     dirs = {e["direction"] for e in net["evidence"]}
     assert "supporting" in dirs and "missing" in dirs
-    # idempotent
-    assert correlate_sample(store, sid) == []
+    # re-correlation with unchanged evidence keeps the same hypothesis:
+    # no new version, nothing superseded (MH1-EVD-004)
+    again = correlate_sample(store, sid)
+    assert again == [net["id"]]
+    assert len(store.hypotheses_for(sid, include_superseded=True)) == len(hyps)
 
 
 def test_correlation_with_runtime_events_upgrades(store, tmp_path):
+    """X-8 should-not-escalate: a runtime event in a related category
+    whose arguments match no static indicator stays an indicator."""
     pe = make_pe_with_code(tmp_path / "net.exe", CODE,
                            [("WS2_32.dll", "connect")])
     inv = store.create_investigation("case")
@@ -136,21 +141,29 @@ def test_correlation_with_runtime_events_upgrades(store, tmp_path):
     ctx = JobContext(store, store.job_create("static", "sample", sid),
                      threading.Event())
     run_static_analysis(store, ctx, sid)
-    # simulate a completed run with network events
+    # simulate a completed run with a network event whose arguments do
+    # not match any static string
     rid = store.db.execute(
         "INSERT INTO analysis_runs (sample_id, vm_profile, status)"
         " VALUES (?, 'win10-analysis', 'completed')", (sid,)).lastrowid
     store.db.execute(
-        "INSERT INTO runtime_events (run_id, ts, category, operation)"
-        " VALUES (?, 1.0, 'network', 'connect')", (rid,))
+        "INSERT INTO runtime_events (run_id, ts, category, operation, args)"
+        " VALUES (?, 1.0, 'network', 'connect', ?)",
+        (rid, '{"host": "198.51.100.99", "port": 443}'))
     store.db.commit()
     correlate_sample(store, sid)
     net = [h for h in store.hypotheses_for(sid)
            if h["kind"] == "possible_network_communication"][0]
-    assert net["source"] == "correlated"
-    assert net["confidence"] == "medium"
-    assert any(e["direction"] == "supporting" and e["ref_type"] == "runtime_event"
-               for e in net["evidence"])
+    assert net["confidence"] == "indicator"
+    assert "arguments match" in net["confidence_basis"] or \
+           "none of their arguments" in net["confidence_basis"]
+    # runtime evidence rows cite real event records (MH1-EVD-002)
+    rt = [e for e in net["evidence"] if e["ref_type"] == "runtime_event"]
+    assert rt and all(e["ref_id"] is not None for e in rt)
+    for e in rt:
+        row = store.db.execute("SELECT 1 FROM runtime_events WHERE id=?",
+                               (e["ref_id"],)).fetchone()
+        assert row is not None
 
 
 def test_no_imports_no_hypotheses(store, tmp_path):
