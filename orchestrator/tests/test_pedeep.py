@@ -210,6 +210,7 @@ def test_resource_fanout_cap_reported():
     assert "resource_fanout" in out["truncated"]
 
 
+@needs_putty
 def test_resource_tree_without_budget_hit_has_no_truncated_key():
     data = open("/tmp/putty64.exe", "rb").read()
     from malhound.pedeep import analyze_resources
