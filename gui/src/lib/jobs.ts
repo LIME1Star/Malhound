@@ -10,7 +10,10 @@ export interface JobRow {
   detail?: string;
 }
 
-const TERMINAL = ["completed", "failed", "canceled"];
+// 'interrupted' is terminal too (MH1-JOB-002): the orchestrator reaps
+// jobs whose process died, and a reaped job will never move again.
+// Treating it as non-terminal used to poll a dead job until timeout.
+const TERMINAL = ["completed", "failed", "canceled", "interrupted"];
 
 export async function awaitJob(
   result: any,
@@ -29,6 +32,11 @@ export async function awaitJob(
         throw new Error(`job ${job.id} failed: ${job.detail ?? "no detail"}`);
       if (job.status === "canceled")
         throw new Error(`job ${job.id} was canceled`);
+      if (job.status === "interrupted")
+        throw new Error(
+          `job ${job.id} was interrupted: the previous process exited ` +
+            `before it finished; its partial output is not a result`
+        );
       return job;
     }
     if (Date.now() >= deadline)

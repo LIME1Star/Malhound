@@ -29,3 +29,8 @@ test("hung job times out instead of polling forever", async () => {
   await assert.rejects(
     awaitJob({ job_id: 9 }, list, { pollMs: 1, timeoutMs: 30 }), /still running/);
 });
+
+test("interrupted job rejects within one poll, naming the status (MH1-JOB-002)", async () => {
+  const list = rows({ id: 5, status: "running" }, { id: 5, status: "interrupted" });
+  await assert.rejects(awaitJob({ job_id: 5 }, list, { pollMs: 1 }), /interrupted/);
+});
