@@ -3,7 +3,7 @@
 ## 0.2.5 (draft build, graph only)
 
 Features
-- Graph nodes carry plain-language titles with observed/inferred/unknown chips and a "why this label" evidence panel. API behaviors come from a fixed ~400-entry table (exact names only). Capability, not proof of intent.
+- Graph nodes carry plain-language titles with observed/inferred/unknown chips and a "why this label" evidence panel. API behaviors come from a fixed 333-entry table (exact names only). Capability, not proof of intent.
 - Decision and plain-block titles are produced only when the instructions support them; otherwise a generic title is used. Loop labels need a real back edge.
 - Long functions (over 25 blocks) open as an overview of at most 15 nodes, with hidden counts. "Show all" opens everything.
 - Edge routing: forward edges no longer pass behind nodes (seeded geometry test, 8 random graphs x 60 nodes). Back edges are still side curves. Minimap when part of the graph is off-screen.

@@ -38,7 +38,7 @@ brings this).
 
 The windows-build CI is green: MSVC core build, frozen sidecar smoke
 test (7/7 on the runner), NSIS bundle, draft release with
-MALHOUND_0.1.0_x64-setup.exe (19.5 MiB). The app itself has never been
+MALHOUND_0.2.5_x64-setup.exe (the installer name follows tauri.conf.json; the 0.1.0 build was 19.5 MiB). The app itself has never been
 launched on a real Windows machine - no display existed anywhere in the
 pipeline.
 

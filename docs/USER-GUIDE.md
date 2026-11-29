@@ -23,25 +23,37 @@ jobs), `samples/` (imported binaries, named by SHA-256), `artifacts/`
 
 ## Workspaces
 
+The app has eight workspaces (the layout mirrors the PRD and is kept
+for 1.0):
+
 - **Investigation Home** - investigations, samples, analysis status
   board (which stages produced results, which failed), jobs,
   hypotheses, cross-sample comparison.
-- **Code workspace** - per-sample disassembly: function list, listing
-  with cross-references, graph view, pseudo-C tab, address notes
-  (comment / label / bookmark). A `label` note at a function's entry
-  renames it across the workspace.
-- **Runtime workspace** - dynamic runs per sample, VM profiles,
+- **Binary Explorer** - per-sample structure: headers, sections,
+  imports, strings, entropy.
+- **Disassembly** - function list, listing with cross-references,
+  pseudo-C tab, address notes (comment / label / bookmark). A `label`
+  note at a function's entry renames it across the app.
+- **Control Flow** - the function graph with behavior labels and the
+  "why this label" evidence panel.
+- **Runtime Analysis** - dynamic runs per sample, VM profiles,
   isolation preflight, run diff (compare two runs: common behaviors,
   only-A, only-B, argument differences).
-- **Report workspace** - HTML/JSON report preview and export.
+- **Behavioral Analysis** - the runtime event timeline with category
+  and keyword filters.
+- **Evidence Explorer** - findings, hypotheses and their evidence
+  links in one place.
+- **Report Viewer** - HTML/JSON report preview and export.
 
 ## Typical flow
 
 1. Create an investigation, import samples (bytes are hashed and
    stored; duplicates in one investigation are refused).
 2. Run static analysis: structure, strings, IOCs, entropy, deep PE,
-   encoded-string recovery, disassembly (linear + recursive descent),
-   pseudo-C, rules. Every stage records a finding, including failure.
+   encoded-string recovery. Disassembly (linear + recursive descent),
+   pseudo-C, unpacking and rules are separate actions you run next.
+   A stage that finds nothing records an empty finding; a stage that
+   fails is recorded on its job, not as a finding.
 3. (Optional, needs your VM) create a VM profile, pass the isolation
    preflight, start a run. Events are collected from the guest and
    labeled with collection gaps.
@@ -50,9 +62,10 @@ jobs), `samples/` (imported binaries, named by SHA-256), `artifacts/`
 5. Export the report. Sections are split between tool-generated
    observations and analyst-authored conclusions; failed or missing
    stages are listed explicitly.
-6. Save the project as a portable file (samples + findings + notes +
-   hypotheses) and reopen it anywhere - nothing is recomputed on
-   import, the record is restored as-is.
+6. (CLI only - the GUI does not expose this yet) save the project as
+   a portable file with `malhound-orchestrator call export_project` and
+   reopen it with `import_project`; nothing is recomputed on import,
+   the record is restored as-is.
 
 ## Limitations (read these)
 
@@ -117,4 +130,4 @@ Open Disassembly, pick a function, and read the graph pane top to bottom.
 - Functions over 25 blocks open as an overview of at most 15 nodes. "Show all" opens everything. Hidden blocks are counted on screen.
 - The "?" button shows the legend. The "Call graph" tab shows who calls the selected function and what it calls (1 to 3 levels, at most 24 functions). Only direct calls are drawn. Calls through registers are counted per function and never drawn.
 
-Known limits: most called functions inside the sample have no name, so most blocks have no behavior label. Labels come from a fixed table of about 400 Windows APIs. See docs/PLAN-0.2.5.md for measured numbers.
+Known limits: most called functions inside the sample have no name, so most blocks have no behavior label. Labels come from a fixed table of 333 Windows APIs. See docs/PLAN-0.2.5.md for measured numbers.
