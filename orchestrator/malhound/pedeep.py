@@ -214,6 +214,26 @@ def analyze_resources(data: bytes, st: dict[str, Any]) -> dict[str, Any]:
     types: dict[str, int] = {}
     entries: list[dict[str, Any]] = []
 
+    # Hostile-input budgets (MH1-STA-002, section 12.2). The tree walk is
+    # attacker-controlled: directory entries can fan out, revisit the same
+    # directory offsets (cycles) and each leaf used to read up to 1 MiB
+    # with no global bound (audit X-7: minutes-to-hours on a 1 MiB file).
+    # Hitting any bound is reported in `truncated`, never silent.
+    import time as _time
+    MAX_NODES = 10_000        # resource directories visited
+    MAX_DEPTH = 4             # PE trees are type/name/language; deeper is hostile
+    MAX_FANOUT = 64           # entries per directory
+    MAX_PAYLOAD_BYTES = 64 << 20  # total leaf bytes read for entropy
+    WALK_SECONDS = 30.0
+    budget = {"nodes": 0, "payload": 0,
+              "deadline": _time.monotonic() + WALK_SECONDS}
+    visited_dirs: set[int] = set()
+    truncated: list[str] = []
+
+    def hit(reason: str) -> None:
+        if reason not in truncated:
+            truncated.append(reason)
+
     def read_name(name_field: int) -> str | None:
         if not name_field & 0x80000000:
             return None
@@ -225,13 +245,30 @@ def analyze_resources(data: bytes, st: dict[str, Any]) -> dict[str, Any]:
         return s.decode("utf-16le", "replace") if s else None
 
     def walk(dir_off: int, depth: int, type_name: str, name_id: str) -> None:
-        if depth > 3:
+        if depth >= MAX_DEPTH:
+            hit("resource_depth")
             return
+        if dir_off in visited_dirs:
+            hit("resource_cycle")
+            return
+        visited_dirs.add(dir_off)
+        if budget["nodes"] >= MAX_NODES:
+            hit("resource_nodes")
+            return
+        if _time.monotonic() > budget["deadline"]:
+            hit("resource_time")
+            return
+        budget["nodes"] += 1
         hdr = image.read(base_va + dir_off, 16)
         if not hdr or len(hdr) < 16:
             return
         _, _, _, _, n_named, n_id = struct.unpack_from("<IIHHHH", hdr)
-        for i in range(min(n_named + n_id, 64)):
+        if n_named + n_id > MAX_FANOUT:
+            hit("resource_fanout")
+        for i in range(min(n_named + n_id, MAX_FANOUT)):
+            if _time.monotonic() > budget["deadline"]:
+                hit("resource_time")
+                return
             ent = image.read(base_va + dir_off + 16 + i * 8, 8)
             if not ent or len(ent) < 8:
                 return
@@ -254,7 +291,13 @@ def analyze_resources(data: bytes, st: dict[str, Any]) -> dict[str, Any]:
                 if not dent or len(dent) < 16:
                     continue
                 data_rva, size, _, _ = struct.unpack_from("<IIII", dent)
-                payload = image.read(image.base + data_rva, min(size, 1 << 20))
+                want = min(size, 1 << 20)
+                payload = b""
+                if budget["payload"] + want > MAX_PAYLOAD_BYTES:
+                    hit("resource_payload_bytes")
+                else:
+                    payload = image.read(image.base + data_rva, want) or b""
+                    budget["payload"] += len(payload)
                 ent_entry: dict[str, Any] = {
                     "type": tname, "name": nid,
                     "rva": f"0x{data_rva:x}", "size": size,
@@ -276,6 +319,8 @@ def analyze_resources(data: bytes, st: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"present": True, "types": types,
                            "entries": entries[:50],
                            "entry_count": len(entries)}
+    if truncated:
+        out["truncated"] = truncated
     big = [e for e in entries if e["size"] > 0x10000]
     if big:
         out["large_entries_note"] = (

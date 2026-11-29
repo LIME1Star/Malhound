@@ -110,3 +110,110 @@ def test_resource_leaf_entries_enumerated():
     # entries are sorted by size descending
     sizes = [e["size"] for e in r["entries"]]
     assert sizes == sorted(sizes, reverse=True)
+
+
+def _pe_with_resources(tree: bytes, rsrc_rva: int = 0x2000):
+    """Minimal PE32 whose .idata section holds a crafted resource tree."""
+    import struct as _st
+    raw_ptr, raw_size = 0x600, 0x2000
+    b = bytearray(raw_ptr + raw_size)
+    b[0:2] = b"MZ"
+    _st.pack_into("<I", b, 0x3C, 0x80)
+    b[0x80:0x84] = b"PE\0\0"
+    _st.pack_into("<H", b, 0x84, 0x014C)
+    _st.pack_into("<H", b, 0x86, 2)
+    _st.pack_into("<H", b, 0x94, 224)
+    _st.pack_into("<H", b, 0x96, 0x0102)
+    o = 0x98
+    _st.pack_into("<H", b, o, 0x10B)
+    _st.pack_into("<I", b, o + 16, 0x1000)
+    _st.pack_into("<I", b, o + 28, 0x400000)
+    _st.pack_into("<I", b, o + 32, 0x1000)
+    _st.pack_into("<I", b, o + 36, 0x200)
+    _st.pack_into("<I", b, o + 56, 0x3000)
+    _st.pack_into("<I", b, o + 60, 0x400)
+    _st.pack_into("<H", b, o + 68, 3)
+    _st.pack_into("<I", b, o + 92, 16)
+    _st.pack_into("<II", b, o + 96 + 16, rsrc_rva, raw_size)  # resource dir
+    s = o + 224
+    b[s:s + 5] = b".text"
+    _st.pack_into("<IIII", b, s + 8, 0x200, 0x1000, 0x200, 0x400)
+    _st.pack_into("<I", b, s + 36, 0x60000020)
+    b[s + 40:s + 46] = b".idata"
+    _st.pack_into("<IIII", b, s + 48, 0x2000, rsrc_rva, raw_size, raw_ptr)
+    _st.pack_into("<I", b, s + 76, 0x40000040)
+    b[0x400] = 0xC3
+    b[raw_ptr:raw_ptr + len(tree)] = tree
+    return bytes(b)
+
+
+def _rdir(entries, off=0):
+    """One resource directory: 16-byte header + (name, child) pairs."""
+    import struct as _st
+    hdr = _st.pack("<IIHHHH", 0, 0, 0, 0, 0, len(entries))
+    body = b"".join(_st.pack("<II", n, c) for n, c in entries)
+    return hdr, body
+
+
+def test_resource_tree_cycle_and_fanout_bounded():
+    """X-7 / MH1-STA-002: a tree whose directories point back at the root
+    used to walk until the code's own caps (minutes-hours). Now: cycle
+    detection + node budget end it fast and say so."""
+    import struct as _st
+    import time
+    from malhound.pedeep import analyze_resources, deep_analyze
+    from malhound.core import parse_pe
+
+    SUB = 0x600
+    # root: 64 entries, all to the subdir; subdir: 64 entries back to root
+    tree = bytearray(SUB + 16 + 64 * 8)
+    hdr, body = _rdir([(1, 0x80000000 | SUB)] * 64)
+    tree[0:len(hdr) + len(body)] = hdr + body
+    hdr2, body2 = _rdir([(i, 0x80000000 | 0) for i in range(64)])
+    tree[SUB:SUB + len(hdr2) + len(body2)] = hdr2 + body2
+
+    data = _pe_with_resources(bytes(tree))
+    st = parse_pe(data).structure
+    t0 = time.monotonic()
+    out = analyze_resources(data, st)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 5, f"walk took {elapsed:.1f}s"
+    assert "resource_cycle" in out["truncated"]
+    assert out["entry_count"] == 0  # no leaves: cycles are not entries
+
+
+def test_resource_tree_depth_limited_and_reported():
+    import struct as _st
+    from malhound.pedeep import analyze_resources
+    from malhound.core import parse_pe
+
+    # chain of 6 nested directories: deeper than any real PE tree
+    tree = bytearray(6 * 0x40)
+    for d in range(6):
+        nxt = 0x80000000 | ((d + 1) * 0x40) if d < 5 else 0
+        hdr, body = _rdir([(1, nxt)])
+        tree[d * 0x40:d * 0x40 + len(hdr) + len(body)] = hdr + body
+    data = _pe_with_resources(bytes(tree))
+    out = analyze_resources(data, parse_pe(data).structure)
+    assert "resource_depth" in out["truncated"]
+
+
+def test_resource_fanout_cap_reported():
+    import struct as _st
+    from malhound.pedeep import analyze_resources
+    from malhound.core import parse_pe
+
+    hdr = _st.pack("<IIHHHH", 0, 0, 0, 0, 0, 60000)  # absurd entry count
+    tree = hdr + b"\x00" * (64 * 8)
+    data = _pe_with_resources(tree)
+    out = analyze_resources(data, parse_pe(data).structure)
+    assert "resource_fanout" in out["truncated"]
+
+
+def test_resource_tree_without_budget_hit_has_no_truncated_key():
+    data = open("/tmp/putty64.exe", "rb").read()
+    from malhound.pedeep import analyze_resources
+    from malhound.core import parse_pe
+    out = analyze_resources(data, parse_pe(data).structure)
+    assert out["present"] is True
+    assert "truncated" not in out
