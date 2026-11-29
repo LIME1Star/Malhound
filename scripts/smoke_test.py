@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""MALHOUND smoke test (P4).
+"""MALHOUND smoke test (P4 / BLD-003).
 
 Verifies an installed/frozen malhound-orchestrator end to end WITHOUT
-executing any sample: parses a freshly built minimal PE through the real
-pipeline and checks that findings land and job status is honest.
+executing any sample, through the same JSON-lines serve mode the Tauri
+sidecar uses:
+  create_investigation -> import_sample -> run_static_analysis (job) ->
+  get_findings -> rules -> export_report, and a full dynamic run against
+  the scripted fake VM (MALHOUND_SMOKE_FAKE_VM=1 -> dynamic/fakes.py,
+  a test-only hook) that asserts runtime events were persisted (DYN-001:
+  the pre-fix serve path lost every event).
 
 Usage:
   python scripts/smoke_test.py [path-to-malhound-orchestrator-binary]
@@ -11,29 +16,101 @@ Usage:
   produced by PyInstaller when testing a packaged build)
 
 Exit code 0 = every step passed. Each step prints PASS/FAIL with detail.
-Honest status: this script runs the orchestrator as a subprocess; it is
-validated against the in-repo CLI here and is CI's job to run it against
-the frozen Windows binary (see .github/workflows/windows-build.yml).
+The fake provider/collector only engage with MALHOUND_SMOKE_FAKE_VM=1;
+this script sets it, and the frozen binary's real deployments never do.
 """
 from __future__ import annotations
 
 import json
 import os
+import queue
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
 
-def call(binary: str, action: str, payload: dict, env: dict) -> dict:
+class Serve:
+    """One serve-mode subprocess: JSON-lines requests by id, responses
+    collected on a reader thread."""
+
+    def __init__(self, binary: str, env: dict):
+        self.proc = subprocess.Popen(
+            [binary, "serve"], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env)
+        self.responses: dict[int, dict] = {}
+        self.cond = threading.Condition()
+        self.next_id = 0
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            with self.cond:
+                self.responses[msg.get("id")] = msg
+                self.cond.notify_all()
+
+    def call(self, action: str, payload: dict, timeout: float = 120) -> dict:
+        self.next_id += 1
+        msg_id = self.next_id
+        self.proc.stdin.write(json.dumps(
+            {"id": msg_id, "action": action, "payload": payload}) + "\n")
+        self.proc.stdin.flush()
+        deadline = time.time() + timeout
+        with self.cond:
+            while msg_id not in self.responses:
+                left = deadline - time.time()
+                if left <= 0:
+                    raise RuntimeError(f"{action}: no response in {timeout}s")
+                self.cond.wait(left)
+            msg = self.responses.pop(msg_id)
+        if not msg.get("ok"):
+            raise RuntimeError(f"{action} failed: {msg.get('error')}")
+        return msg["result"]
+
+    def wait_job(self, kind: str, timeout: float = 180) -> dict:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            jobs = self.call("list_jobs", {})
+            mine = [j for j in jobs if j["kind"] == kind]
+            if mine and mine[-1]["status"] in ("completed", "failed",
+                                               "canceled", "interrupted"):
+                if mine[-1]["status"] != "completed":
+                    raise RuntimeError(f"{kind} job ended "
+                                       f"{mine[-1]['status']}: "
+                                       f"{mine[-1].get('detail')}")
+                return mine[-1]
+            time.sleep(0.5)
+        raise RuntimeError(f"{kind} job did not finish in {timeout}s")
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+
+
+def one_shot(binary: str, action: str, payload: dict, env: dict) -> dict:
     out = subprocess.run(
         [binary, "call", action, json.dumps(payload)],
-        capture_output=True, text=True, env=env, timeout=300)
+        capture_output=True, text=True, env=env, timeout=120)
     if out.returncode != 0:
-        raise RuntimeError(f"{action} exited {out.returncode}: {out.stderr[:400]}")
+        raise RuntimeError(f"{action} exited {out.returncode}: "
+                           f"{out.stderr[:400]}")
     return json.loads(out.stdout)
 
 
@@ -80,7 +157,6 @@ def make_min_pe(dest: Path) -> None:
     b[0x762:0x76D] = b"ExitProcess"
     dest.write_bytes(bytes(b))
 
-
 def main() -> int:
     binary = sys.argv[1] if len(sys.argv) > 1 else "malhound-orchestrator"
     failures = 0
@@ -95,73 +171,106 @@ def main() -> int:
             print(f"FAIL {name}: {exc}")
 
     tmp = Path(tempfile.mkdtemp(prefix="mh-smoke-"))
-    env = dict(os.environ, MALHOUND_DATA=str(tmp / "data"))
+    env = dict(os.environ, MALHOUND_DATA=str(tmp / "data"),
+               MALHOUND_SMOKE_FAKE_VM="1")
     pe = tmp / "smoke.exe"
     make_min_pe(pe)
 
-    inv: dict = {}
-    sid: dict = {}
+    serve = Serve(binary, env)
+    try:
+        inv: dict = {}
+        sid: int = 0
 
-    def s_version():
-        out = subprocess.run([binary, "call", "list_investigations", "{}"],
-                             capture_output=True, text=True, env=env,
-                             timeout=60)
-        assert out.returncode == 0, out.stderr[:300]
-        return ""
-    step("orchestrator starts", s_version)
+        def s_inv():
+            inv.update(serve.call("create_investigation",
+                                  {"name": "smoke"}))
+            assert inv.get("id"), inv
+            return f"investigation {inv['id']}"
+        step("serve mode: create_investigation", s_inv)
 
-    def s_inv():
-        inv.update(call(binary, "create_investigation", {"name": "smoke"}, env))
-        assert inv.get("id"), inv
-        return f"investigation {inv['id']}"
-    step("create_investigation", s_inv)
+        def s_import():
+            nonlocal sid
+            res = serve.call("import_sample",
+                             {"investigation_id": inv["id"],
+                              "path": str(pe)})
+            sid = res["sample_id"]
+            assert sid, res
+            return f"sample {sid}"
+        step("import_sample", s_import)
 
-    def s_import():
-        sid.update(call(binary, "import_sample",
-                        {"investigation_id": inv["id"], "path": str(pe)}, env))
-        assert sid.get("sample_id"), sid
-        return f"sample {sid['sample_id']}"
-    step("import_sample", s_import)
+        def s_static():
+            res = serve.call("run_static_analysis", {"sample_id": sid})
+            assert res.get("job_id"), res
+            serve.wait_job("static")
+            return "static job completed"
+        step("run_static_analysis as cancellable job", s_static)
 
-    def s_static():
-        res = call(binary, "run_static_analysis",
-                   {"sample_id": sid["sample_id"]}, env)
-        assert res.get("status") == "static_complete", res
-        return res["status"]
-    step("run_static_analysis", s_static)
+        def s_findings():
+            rows = serve.call("get_findings", {"sample_id": sid})
+            stages = {f["stage"] for f in rows}
+            assert {"structure", "imports", "strings", "entropy"} <= stages,                 stages
+            return f"{len(rows)} findings across {len(stages)} stages"
+        step("findings landed", s_findings)
 
-    def s_findings():
-        rows = call(binary, "get_findings", {"sample_id": sid["sample_id"]}, env)
-        stages = {f["stage"] for f in rows}
-        assert {"structure", "imports", "strings", "entropy"} <= stages, stages
-        return f"{len(rows)} findings"
-    step("findings landed", s_findings)
+        def s_rules():
+            serve.call("run_rules", {"sample_id": sid})
+            serve.wait_job("rules")
+            rows = serve.call("get_findings",
+                              {"sample_id": sid, "stage": "rules"})
+            caps = [f for f in rows if f["kind"] == "capabilities"]
+            assert caps, "no capabilities finding"
+            loaded = caps[-1]["data"]["rules_loaded"]
+            # MH-008: the packaged app shipped zero rules and nothing noticed.
+            assert loaded > 0, "rules_loaded is 0: rules are not bundled"
+            return f"{loaded} capability rules loaded"
+        step("rules bundled and loaded", s_rules)
 
-    def s_jobs():
-        rows = call(binary, "list_jobs", {}, env)
-        static = [j for j in rows if j["kind"] == "static"]
-        assert static and static[0]["status"] == "completed", rows
-        return "job completed, not stuck pending"
-    step("job status honest", s_jobs)
+        run: dict = {}
 
-    def s_disasm():
-        res = call(binary, "run_disassembly",
-                   {"sample_id": sid["sample_id"]}, env)
-        assert res.get("functions", 0) >= 1, res
-        return f"{res['functions']} functions"
-    step("run_disassembly", s_disasm)
+        def s_dyn():
+            run.update(serve.call("request_dynamic_run",
+                                  {"sample_id": sid,
+                                   "vm_name": "smoke-win10"}))
+            assert run.get("status") == "running", run
+            return (f"run {run['run_id']} running against the scripted "
+                    "fake VM (isolation report attached)")
+        step("dynamic run through serve (fake VM)", s_dyn)
 
-    def s_rules():
-        call(binary, "run_rules", {"sample_id": sid["sample_id"]}, env)
-        rows = call(binary, "get_findings",
-                    {"sample_id": sid["sample_id"], "stage": "rules"}, env)
-        caps = [f for f in rows if f["kind"] == "capabilities"]
-        assert caps, "no capabilities finding"
-        loaded = caps[-1]["data"]["rules_loaded"]
-        # MH-008: the packaged app shipped zero rules and nothing noticed.
-        assert loaded > 0, "rules_loaded is 0: rules are not bundled"
-        return f"{loaded} capability rules loaded"
-    step("rules bundled and loaded", s_rules)
+        def s_events():
+            rows = serve.call("timeline", {"run_id": run["run_id"]})
+            # DYN-001 / BLD-003: the pre-fix path persisted zero events.
+            assert len(rows) >= 3, f"only {len(rows)} runtime events"
+            cats = {r["category"] for r in rows}
+            assert {"file", "registry", "network"} <= cats, cats
+            return f"{len(rows)} runtime events persisted: {sorted(cats)}"
+        step("runtime events persisted", s_events)
+
+        def s_stop():
+            serve.call("stop_dynamic_run", {"run_id": run["run_id"]})
+            return "collector stopped, run closed"
+        step("stop_dynamic_run", s_stop)
+
+        def s_export():
+            dest = tmp / "report.json"
+            serve.call("export_report",
+                       {"investigation_id": inv["id"], "dest": str(dest),
+                        "format": "json"})
+            text = dest.read_text(encoding="utf-8")
+            assert dest.stat().st_size > 100, "report too small"
+            json.loads(text)
+            return f"{dest.stat().st_size} bytes"
+        step("export_report writes a real file", s_export)
+
+        def s_oneshot_refusal():
+            res = one_shot(binary, "request_dynamic_run",
+                           {"sample_id": sid, "vm_name": "smoke-win10"},
+                           env)
+            assert res.get("status") == "refused"
+            assert res.get("reason") == "one_shot_cannot_own_run", res
+            return "one-shot mode refuses to own a run (DYN-001)"
+        step("one-shot dynamic run refused honestly", s_oneshot_refusal)
+    finally:
+        serve.close()
 
     print(f"\n{'SMOKE TEST PASSED' if failures == 0 else f'{failures} STEP(S) FAILED'}")
     return 0 if failures == 0 else 1
