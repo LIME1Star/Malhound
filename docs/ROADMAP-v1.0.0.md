@@ -69,8 +69,9 @@ targets now split blocks, and duplicate edges are gone.
 - [~] Jump tables surface as switch comments (full switch structuring still open).
 - [ ] Quality bar: structure a majority of functions on each
       known-sample baseline binary (M6), measured and reported per
-      sample, not asserted. (57% on the one real sample so far; the
-      bar is a majority on every baseline binary.)
+      sample, not asserted. The measured baselines live in
+      ACCURACY-BASELINE.md (an earlier "57%" figure quoted here was
+      inflated and has been removed; see C-3).
 
 ## M4 - Full IDA-style GUI (from P7, P8, P10)
 
