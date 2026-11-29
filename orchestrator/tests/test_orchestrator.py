@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from malhound.db import Store
+from malhound.cli import dispatch
 from malhound.jobs import JobRunner
 from malhound.samples import DuplicateSampleError, import_sample, sample_bytes
 from malhound.strings import classify, extract_strings
@@ -291,3 +292,21 @@ def test_utf16_strings_found_at_odd_offsets():
         vals = [s.value for s in extract_strings(pad + wide + b"\xff\xff")
                 if s.encoding == "utf16le"]
         assert "kernel32.dll" in vals, (len(pad), vals)
+
+
+def test_rename_and_delete_investigation_actions(tmp_path):
+    """C-8: PRD promises create/rename/open/delete; the actions exist."""
+    d = str(tmp_path / "data")
+    inv = dispatch("create_investigation",
+                   {"name": "before", "data_dir": d})["id"]
+    out = dispatch("rename_investigation",
+                   {"investigation_id": inv, "name": "after",
+                    "data_dir": d})
+    assert out["ok"]
+    names = [i["name"] for i in dispatch("list_investigations",
+                                         {"data_dir": d})]
+    assert names == ["after"]
+    out = dispatch("delete_investigation",
+                   {"investigation_id": inv, "data_dir": d})
+    assert out["ok"]
+    assert dispatch("list_investigations", {"data_dir": d}) == []

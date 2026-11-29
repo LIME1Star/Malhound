@@ -10,6 +10,8 @@ Usage:
 Actions:
   create_investigation   {name}
   list_investigations    {}
+  rename_investigation   {investigation_id, name}
+  delete_investigation   {investigation_id}   (destructive; GUI confirms first)
   import_sample          {investigation_id, path}
   run_static_analysis    {sample_id}            (job-tracked; async in serve mode)
   run_unpack           {sample_id, passwords?, max_depth?}  (recursive inert unpacking)
@@ -296,6 +298,18 @@ def dispatch(action: str, payload: dict[str, Any], *,
             return result
         if action == "create_investigation":
             return {"id": store.create_investigation(payload["name"])}
+        if action == "rename_investigation":
+            store.rename_investigation(payload["investigation_id"],
+                                       payload["name"])
+            store.db.commit()
+            return {"ok": True}
+        if action == "delete_investigation":
+            # Destructive: removes the investigation and everything it
+            # owns. The GUI is expected to confirm with the user before
+            # calling this; the action itself does not ask.
+            store.delete_investigation(payload["investigation_id"])
+            store.db.commit()
+            return {"ok": True}
         if action == "list_investigations":
             return store.list_investigations()
         if action == "delete_investigation":
