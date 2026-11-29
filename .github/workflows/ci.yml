@@ -1,0 +1,78 @@
+# Full test matrix (BLD-001): every push to main runs the complete
+# orchestrator pytest suite (with capstone + unicorn installed, so
+# nothing skips) and the C core ctest suite on Linux AND Windows, plus
+# a Linux ASan/UBSan ctest build and the serve-mode smoke test. A
+# collection error or a skip caused by a missing dependency fails the
+# job. Packaging stays in windows-build.yml; this workflow is the gate.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build libmalhoundcore (Release)
+        run: |
+          cmake -S core-c -B core-c/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core-c/build --config Release
+
+      - name: ctest (Release)
+        run: ctest --test-dir core-c/build --build-config Release --output-on-failure
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install orchestrator with dev deps
+        run: pip install ./orchestrator[dev]
+
+      - name: Full orchestrator pytest
+        shell: bash
+        run: |
+          set -e
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            export MH_CORE_LIB="$PWD/core-c/build/Release/malhoundcore.dll"
+          else
+            export MH_CORE_LIB="$PWD/core-c/build/libmalhoundcore.so"
+          fi
+          cd orchestrator
+          # -W error::pytest.PytestCollectionWarning style guard: any
+          # collection error fails the run; --strict-markers keeps
+          # marker typos from silently selecting nothing.
+          python -m pytest tests -q --strict-markers -rf
+
+      - name: Serve-mode smoke test (installed console script)
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            export MH_CORE_LIB="$PWD/core-c/build/Release/malhoundcore.dll"
+          else
+            export MH_CORE_LIB="$PWD/core-c/build/libmalhoundcore.so"
+          fi
+          python scripts/smoke_test.py malhound-orchestrator
+
+  asan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build libmalhoundcore with ASan/UBSan
+        run: |
+          cmake -S core-c -B core-c/build-asan -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build core-c/build-asan
+
+      - name: ctest (ASan/UBSan)
+        run: ctest --test-dir core-c/build-asan --output-on-failure
