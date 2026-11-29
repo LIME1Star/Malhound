@@ -39,7 +39,7 @@ from typing import Any
 from .db import Store
 from .disasm import disassemble_sample
 from .jobs import JobCanceled, JobContext, JobRunner
-from .samples import import_sample, sample_bytes
+from .samples import SampleTooLargeError, import_sample, sample_bytes
 from .analysis.static_analysis import run_static_analysis
 from .correlation.engine import correlate_sample
 from .dynamic.run import DynamicRunner
@@ -287,8 +287,14 @@ def dispatch(action: str, payload: dict[str, Any], *,
         if action == "list_investigations":
             return store.list_investigations()
         if action == "import_sample":
-            return {"sample_id": import_sample(
-                store, payload["investigation_id"], payload["path"])}
+            try:
+                return {"sample_id": import_sample(
+                    store, payload["investigation_id"], payload["path"])}
+            except SampleTooLargeError as exc:
+                # Structured refusal (MH1-SEC-001): the file is absent
+                # from the store and the caller sees the budget.
+                return {"error": str(exc), "reason": "sample_too_large",
+                        "size": exc.size, "cap": exc.cap}
         if action == "find_decode_stubs":
             return find_decode_stub_candidates(
                 sample_bytes(store, payload["sample_id"]))

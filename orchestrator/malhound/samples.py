@@ -40,6 +40,31 @@ class DuplicateSampleError(Exception):
         self.sha256 = sha256
 
 
+# A sample is adversarial input: its size bounds every downstream
+# stage's cost (MH1-SEC-001, section 12.2). 256 MiB initial budget,
+# analyst-configurable; a refused file is never stored.
+DEFAULT_MAX_SAMPLE_BYTES = 256 << 20
+
+
+def max_sample_bytes() -> int:
+    raw = os.environ.get("MALHOUND_MAX_SAMPLE_BYTES", "")
+    try:
+        v = int(raw)
+        return v if v > 0 else DEFAULT_MAX_SAMPLE_BYTES
+    except ValueError:
+        return DEFAULT_MAX_SAMPLE_BYTES
+
+
+class SampleTooLargeError(Exception):
+    def __init__(self, size: int, cap: int):
+        super().__init__(
+            f"sample is {size} bytes, over the import size budget of "
+            f"{cap} bytes (MALHOUND_MAX_SAMPLE_BYTES); the file was not "
+            f"stored")
+        self.size = size
+        self.cap = cap
+
+
 def detect_type(path: str | Path) -> str:
     """Type from file magic, never from the file name. Magic only says
     what the file claims to be, not that it is well formed."""
@@ -63,9 +88,13 @@ def import_sample(store: Store, inv_id: int, src_path: str | Path,
     if not src.is_file():
         raise FileNotFoundError(src)
 
+    cap = max_sample_bytes()
+    size = src.stat().st_size
+    if size > cap:
+        raise SampleTooLargeError(size, cap)
+
     with src.open("rb") as f:
         hashes = hash_stream(f)
-    size = src.stat().st_size
 
     existing = store.find_sample_by_hash(inv_id, hashes["sha256"])
     if existing:
