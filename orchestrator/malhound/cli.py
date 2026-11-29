@@ -342,7 +342,7 @@ def dispatch(action: str, payload: dict[str, Any], *,
             return {"id": store.add_annotation(
                 payload["target_type"], payload["target_id"], payload["body"])}
         if action == "investigation_overview":
-            from .report.report import _STAGE_ORDER
+            from .report.report import stage_gap_lines
             inv_id = payload["investigation_id"]
             inv = next((i for i in store.list_investigations()
                         if i["id"] == inv_id), None)
@@ -365,9 +365,9 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 if smp["analysis_status"] == "static_partial_malformed_elf":
                     gaps.append("static analysis: ELF is malformed or truncated; "
                         "structure is partial, see anomalies")
-                for st in _STAGE_ORDER:
-                    if st not in present and st != "dynamic":
-                        gaps.append(f"stage '{st}' has no results")
+                _, stage_status = store.latest_static_stage_statuses(
+                    smp["id"])
+                gaps.extend(stage_gap_lines(present, stage_status))
                 runs = store.db.execute(
                     "SELECT COUNT(*) FROM analysis_runs WHERE sample_id=?"
                     " AND kind='dynamic'",

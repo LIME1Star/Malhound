@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Ordered migrations: MIGRATIONS[from_version] upgrades the database from
 # from_version to from_version + 1. Each entry is a list of SQLite
@@ -33,7 +33,18 @@ MIGRATIONS: dict[int, list[str]] = {
         "ALTER TABLE analysis_runs ADD COLUMN kind TEXT NOT NULL"
         " DEFAULT 'dynamic'",
     ],
+    # v2 -> v3 (MH1-STA-004): each run records the six-state outcome of
+    # every stage, so empty, failed, truncated and skipped are
+    # distinguishable in the DB, the report and the GUI.
+    2: [
+        "ALTER TABLE analysis_runs ADD COLUMN stages TEXT NOT NULL"
+        " DEFAULT '{}'",
+    ],
 }
+
+# MH1-STA-004: the only stage outcomes the DB, report and GUI may show.
+STAGE_STATES = ("completed", "completed_empty", "failed", "truncated",
+                "skipped", "not_run")
 
 
 class SchemaError(RuntimeError):
@@ -108,7 +119,8 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
     ended_at REAL,
     status TEXT NOT NULL DEFAULT 'pending',  -- pending | running | stopped | stop_failed | completed | failed | refused
     isolation_report TEXT NOT NULL DEFAULT '{}',  -- JSON: what was verified
-    limitations TEXT NOT NULL DEFAULT '[]'        -- JSON: collection gaps
+    limitations TEXT NOT NULL DEFAULT '[]',       -- JSON: collection gaps
+    stages TEXT NOT NULL DEFAULT '{}'             -- JSON: stage -> {status, detail}
 );
 CREATE TABLE IF NOT EXISTS hypotheses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -326,6 +338,40 @@ class Store:
         self.db.commit()
         if getattr(self._active_run, "run_id", None) == run_id:
             self._active_run.run_id = None
+
+    # ---- per-stage outcomes (MH1-STA-004) ----
+
+    def set_stage_status(self, run_id: int, stage: str, status: str,
+                         detail: str = "") -> None:
+        if status not in STAGE_STATES:
+            raise ValueError(f"unknown stage status {status!r}; "
+                             f"must be one of {', '.join(STAGE_STATES)}")
+        row = self.db.execute(
+            "SELECT stages FROM analysis_runs WHERE id=?", (run_id,)).fetchone()
+        stages = json.loads(row["stages"]) if row else {}
+        stages[stage] = {"status": status, "detail": detail}
+        self.db.execute(
+            "UPDATE analysis_runs SET stages=? WHERE id=?",
+            (json.dumps(stages), run_id))
+        self.db.commit()
+
+    def stage_statuses(self, run_id: int) -> dict[str, dict[str, str]]:
+        row = self.db.execute(
+            "SELECT stages FROM analysis_runs WHERE id=?", (run_id,)).fetchone()
+        return json.loads(row["stages"]) if row else {}
+
+    def latest_static_stage_statuses(
+            self, sample_id: int) -> tuple[int | None, dict[str, dict[str, str]]]:
+        """(run_id, stage statuses) of the newest static run, completed or
+        not: the status of a failed run is exactly what the report must
+        show (MH1-STA-004)."""
+        row = self.db.execute(
+            "SELECT id, stages FROM analysis_runs WHERE sample_id=?"
+            " AND kind='static' ORDER BY id DESC LIMIT 1",
+            (sample_id,)).fetchone()
+        if not row:
+            return None, {}
+        return int(row["id"]), json.loads(row["stages"])
 
     def runs_for(self, sample_id: int,
                  kind: str | None = None) -> list[dict[str, Any]]:

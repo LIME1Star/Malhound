@@ -18,6 +18,30 @@ _STAGE_ORDER = ["structure", "imports", "exports", "strings", "entropy",
                 "disasm", "dynamic", "correlation"]
 
 
+def stage_gap_lines(present: set[str],
+                    stage_status: dict[str, dict[str, str]]) -> list[str]:
+    """Honest per-stage gap lines (MH1-STA-004). A completed_empty stage
+    is not a gap; failed/truncated/skipped/not_run say exactly that;
+    stages with no recorded status (disasm, correlation, pre-v3 runs)
+    fall back to 'has no results' when no findings exist."""
+    gaps: list[str] = []
+    for st in _STAGE_ORDER:
+        if st == "dynamic":
+            continue
+        info = stage_status.get(st)
+        if info is None:
+            if st not in present:
+                gaps.append(f"stage '{st}' has no results")
+            continue
+        status = info["status"]
+        if status in ("completed", "completed_empty"):
+            continue
+        detail = info.get("detail", "")
+        gaps.append(f"stage '{st}' {status}"
+                    + (f": {detail}" if detail else ""))
+    return gaps
+
+
 def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
     inv = next((i for i in store.list_investigations() if i["id"] == inv_id),
                None)
@@ -27,6 +51,8 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
     for s in store.list_samples(inv_id):
         findings = store.findings_for(s["id"])
         stages_present = {f["stage"] for f in findings}
+        static_runs = store.runs_for(s["id"], kind="static")
+        stage_run_id, stage_status = store.latest_static_stage_statuses(s["id"])
         failed_or_missing = []
         if s["analysis_status"] == "static_failed_not_pe":
             failed_or_missing.append(
@@ -38,9 +64,8 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
         if s["analysis_status"] == "static_partial_malformed_elf":
             failed_or_missing.append("static analysis: ELF is malformed or truncated; "
                 "structure is partial, see anomalies")
-        for st in _STAGE_ORDER:
-            if st not in stages_present and st != "dynamic":
-                failed_or_missing.append(f"stage '{st}' has no results")
+        for line in stage_gap_lines(stages_present, stage_status):
+            failed_or_missing.append(line)
         runs = store.db.execute(
             "SELECT * FROM analysis_runs WHERE sample_id=? AND kind='dynamic'"
             " ORDER BY id",
@@ -48,7 +73,6 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
         if not runs:
             failed_or_missing.append(
                 "dynamic analysis: never run; no runtime evidence exists")
-        static_runs = store.runs_for(s["id"], kind="static")
         hypotheses = store.hypotheses_for(s["id"])
         annotations = store.annotations_for("sample", s["id"])
         iocs: dict[str, list[str]] = {}
@@ -73,6 +97,8 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                           "detected_type", "imported_at", "analysis_status")},
             "static_findings": findings,
             "static_runs": static_runs,
+            "static_stage_status": stage_status,
+            "static_stage_status_run": stage_run_id,
             # consolidated section lists only categories with values;
             # the raw findings keep every category, empty ones included
             "iocs": {k: sorted(v) for k, v in sorted(iocs.items()) if v},
@@ -238,6 +264,18 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                 f"latest completed run per stage (run #{latest['id']}, "
                 f"{_esc(latest['status'])}); older runs are kept and marked "
                 f"superseded.</em></p>")
+        # MH1-STA-004: six distinguishable stage outcomes; a stage that
+        # found nothing is completed_empty, never failed, and a failed
+        # stage is never rendered as "nothing found".
+        stage_status = s.get("static_stage_status") or {}
+        if stage_status:
+            p.append("<table><tr><th>Stage</th><th>Outcome</th>"
+                     "<th>Detail</th></tr>")
+            for stage, st in stage_status.items():
+                p.append(f"<tr><td>{_esc(stage)}</td>"
+                         f"<td>{_esc(st['status'])}</td>"
+                         f"<td>{_esc(st.get('detail', ''))}</td></tr>")
+            p.append("</table>")
         for f in s["static_findings"]:
             if f["kind"] == "pe_structure":
                 d = f["data"]
