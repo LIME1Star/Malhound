@@ -7,7 +7,7 @@ from __future__ import annotations
 from ..core import parse_pe
 from ..db import Store
 from ..iocs import exclude_filenames, extract_iocs
-from ..jobs import JobContext
+from ..jobs import JobCanceled, JobContext
 from ..pedeep import deep_analyze
 from ..samples import sample_bytes
 from ..strings import extract_strings
@@ -15,6 +15,24 @@ from ..strdec import stack_strings, xor_single_byte
 
 
 def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
+    """Every run belongs to an analysis_runs row; findings written during
+    it carry that run id, so re-analysis supersedes instead of
+    duplicating (MH1-STA-003)."""
+    run_id = store.begin_run(sample_id, "static")
+    status = "completed"
+    try:
+        _run_static_body(store, ctx, sample_id)
+    except JobCanceled:
+        status = "stopped"
+        raise
+    except Exception:
+        status = "failed"
+        raise
+    finally:
+        store.end_run(run_id, status)
+
+
+def _run_static_body(store: Store, ctx: JobContext, sample_id: int) -> None:
     store.set_sample_status(sample_id, "analyzing_static")
     ctx.progress(0.05, "reading sample")
     data = sample_bytes(store, sample_id)

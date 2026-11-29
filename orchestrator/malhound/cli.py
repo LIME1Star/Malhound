@@ -310,7 +310,11 @@ def dispatch(action: str, payload: dict[str, Any], *,
             return store.list_samples(payload["investigation_id"])
         if action == "get_findings":
             return store.findings_for(payload["sample_id"],
-                                      payload.get("stage"))
+                                      payload.get("stage"),
+                                      bool(payload.get("include_superseded")))
+        if action == "get_runs":
+            return store.runs_for(payload["sample_id"],
+                                  payload.get("kind"))
         if action == "get_cfg":
             sid = payload["sample_id"]
             art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
@@ -355,7 +359,8 @@ def dispatch(action: str, payload: dict[str, Any], *,
                     if st not in present and st != "dynamic":
                         gaps.append(f"stage '{st}' has no results")
                 runs = store.db.execute(
-                    "SELECT COUNT(*) FROM analysis_runs WHERE sample_id=?",
+                    "SELECT COUNT(*) FROM analysis_runs WHERE sample_id=?"
+                    " AND kind='dynamic'",
                     (smp["id"],)).fetchone()[0]
                 if not runs:
                     gaps.append("dynamic analysis: never run; no runtime "
@@ -425,7 +430,7 @@ def dispatch(action: str, payload: dict[str, Any], *,
             out["provider_available"] = True
             return out
         if action == "list_runs":
-            q = ("SELECT id, sample_id, vm_profile, status, started_at,"
+            q = ("SELECT id, sample_id, kind, vm_profile, status, started_at,"
                  " ended_at, isolation_report FROM analysis_runs")
             args: tuple = ()
             if payload.get("sample_id"):
@@ -433,8 +438,8 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 args = (payload["sample_id"],)
             q += " ORDER BY id DESC LIMIT 100"
             rows = store.db.execute(q, args).fetchall()
-            cols = ["id", "sample_id", "vm_profile", "status", "started_at",
-                    "ended_at", "isolation_report"]
+            cols = ["id", "sample_id", "kind", "vm_profile", "status",
+                    "started_at", "ended_at", "isolation_report"]
             return [dict(zip(cols, r)) for r in rows]
         if action == "preview_report":
             inv_id = payload["investigation_id"]

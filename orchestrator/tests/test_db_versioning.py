@@ -21,20 +21,40 @@ def test_fresh_database_is_stamped_with_current_version(tmp_path):
 
 
 def test_legacy_unversioned_database_is_adopted_as_v1(tmp_path):
-    # A data directory written before versioning existed: full v1 tables,
-    # user_version = 0.
+    # A data directory written before versioning existed: the v1 layout
+    # (findings without run_id, runs without kind), user_version = 0.
     root = tmp_path / "data"
     root.mkdir()
     db = sqlite3.connect(root / "malhound.db")
-    db.executescript(SCHEMA)
+    db.executescript("""
+        CREATE TABLE investigations (id INTEGER PRIMARY KEY, name TEXT,
+                                     created_at REAL, status TEXT, notes TEXT);
+        CREATE TABLE findings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sample_id INTEGER NOT NULL,
+            stage TEXT NOT NULL, kind TEXT NOT NULL,
+            data TEXT NOT NULL, created_at REAL NOT NULL);
+        CREATE TABLE analysis_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sample_id INTEGER NOT NULL, vm_profile TEXT NOT NULL,
+            started_at REAL, ended_at REAL, status TEXT NOT NULL,
+            isolation_report TEXT NOT NULL, limitations TEXT NOT NULL);
+    """)
     db.execute("INSERT INTO investigations (name, created_at) VALUES ('keep', 1)")
+    db.execute("INSERT INTO findings (sample_id, stage, kind, data,"
+               " created_at) VALUES (1, 'structure', 'k', '{}', 1)")
     db.commit()
     db.close()
 
     store = Store(root)
+    # Adopted as v1, then migrated forward like any stamped v1 database.
     assert _user_version(store.db) == SCHEMA_VERSION
     names = [r["name"] for r in store.db.execute("SELECT name FROM investigations")]
     assert names == ["keep"]
+    rows = store.findings_for(1, include_superseded=True)
+    assert len(rows) == 1 and rows[0]["run_id"] is None
+    cols = {r[1] for r in store.db.execute("PRAGMA table_info(analysis_runs)")}
+    assert "kind" in cols
     store.close()
 
 

@@ -42,11 +42,13 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
             if st not in stages_present and st != "dynamic":
                 failed_or_missing.append(f"stage '{st}' has no results")
         runs = store.db.execute(
-            "SELECT * FROM analysis_runs WHERE sample_id=? ORDER BY id",
+            "SELECT * FROM analysis_runs WHERE sample_id=? AND kind='dynamic'"
+            " ORDER BY id",
             (s["id"],)).fetchall()
         if not runs:
             failed_or_missing.append(
                 "dynamic analysis: never run; no runtime evidence exists")
+        static_runs = store.runs_for(s["id"], kind="static")
         hypotheses = store.hypotheses_for(s["id"])
         annotations = store.annotations_for("sample", s["id"])
         iocs: dict[str, list[str]] = {}
@@ -70,6 +72,7 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                          ("sha256", "md5", "sha1", "size", "file_name",
                           "detected_type", "imported_at", "analysis_status")},
             "static_findings": findings,
+            "static_runs": static_runs,
             # consolidated section lists only categories with values;
             # the raw findings keep every category, empty ones included
             "iocs": {k: sorted(v) for k, v in sorted(iocs.items()) if v},
@@ -227,6 +230,14 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
             p.append("</ul>")
 
         p.append("<h3>Static findings (tool-generated)</h3>")
+        runs = s.get("static_runs", [])
+        if runs:
+            latest = runs[-1]
+            p.append(
+                f"<p><em>{len(runs)} static analysis run(s); showing the "
+                f"latest completed run per stage (run #{latest['id']}, "
+                f"{_esc(latest['status'])}); older runs are kept and marked "
+                f"superseded.</em></p>")
         for f in s["static_findings"]:
             if f["kind"] == "pe_structure":
                 d = f["data"]

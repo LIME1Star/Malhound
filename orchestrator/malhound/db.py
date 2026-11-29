@@ -10,18 +10,30 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Ordered migrations: MIGRATIONS[from_version] upgrades the database from
 # from_version to from_version + 1. Each entry is a list of SQLite
 # statements applied inside one transaction. The SCHEMA constant always
 # describes the LATEST layout (used for fresh databases); migrations carry
 # older databases forward one version at a time (MH1-PER-001).
-MIGRATIONS: dict[int, list[str]] = {}
+MIGRATIONS: dict[int, list[str]] = {
+    # v1 -> v2 (MH1-STA-003): findings belong to an analysis run; runs
+    # distinguish static from dynamic so "latest completed run per stage"
+    # can supersede older static runs without touching dynamic history.
+    1: [
+        "ALTER TABLE findings ADD COLUMN run_id INTEGER"
+        " REFERENCES analysis_runs(id)",
+        "CREATE INDEX idx_findings_run ON findings(run_id)",
+        "ALTER TABLE analysis_runs ADD COLUMN kind TEXT NOT NULL"
+        " DEFAULT 'dynamic'",
+    ],
+}
 
 
 class SchemaError(RuntimeError):
@@ -65,12 +77,14 @@ CREATE TABLE IF NOT EXISTS samples (
 CREATE TABLE IF NOT EXISTS findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+    run_id INTEGER REFERENCES analysis_runs(id),
     stage TEXT NOT NULL,            -- structure | imports | strings | entropy | disasm | ...
     kind TEXT NOT NULL,
     data TEXT NOT NULL,             -- JSON payload
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_findings_sample ON findings(sample_id, stage);
+CREATE INDEX IF NOT EXISTS idx_findings_run ON findings(run_id);
 CREATE TABLE IF NOT EXISTS runtime_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id INTEGER NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
@@ -88,6 +102,7 @@ CREATE INDEX IF NOT EXISTS idx_events_run ON runtime_events(run_id, ts);
 CREATE TABLE IF NOT EXISTS analysis_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'dynamic',  -- static | dynamic
     vm_profile TEXT NOT NULL,
     started_at REAL,
     ended_at REAL,
@@ -156,6 +171,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
+        self._active_run = threading.local()  # per-job-thread current run
         self._open_or_migrate()
         self.db.commit()
 
@@ -171,9 +187,14 @@ class Store:
         if current == 0:
             # Either a fresh directory, or a legacy database written before
             # schema versioning existed. A legacy database with tables has
-            # exactly the v1 layout, so it becomes v1 by stamping it.
-            self.db.executescript(SCHEMA)
-            current = 1 if has_tables else SCHEMA_VERSION
+            # exactly the v1 layout, so it becomes v1 by stamping it and
+            # migrates forward like any stamped v1 database; creating the
+            # latest schema first would build v2 indexes over v1 tables.
+            if has_tables:
+                current = 1
+            else:
+                self.db.executescript(SCHEMA)
+                current = SCHEMA_VERSION
             self.db.execute(f"PRAGMA user_version={current}")
         while current < SCHEMA_VERSION:
             statements = MIGRATIONS.get(current)
@@ -269,29 +290,101 @@ class Store:
 
     # ---- findings ----
 
-    def add_finding(self, sample_id: int, stage: str, kind: str,
-                    data: Any, created_at: float | None = None) -> int:
+    def begin_run(self, sample_id: int, kind: str,
+                  vm_profile: str = "") -> int:
+        """Open an analysis run; returns its id. Findings written with
+        this run_id belong to it (MH1-STA-003)."""
         cur = self.db.execute(
-            "INSERT INTO findings (sample_id, stage, kind, data, created_at)"
-            " VALUES (?,?,?,?,?)",
-            (sample_id, stage, kind, json.dumps(data),
+            "INSERT INTO analysis_runs (sample_id, kind, vm_profile,"
+            " started_at, status) VALUES (?,?,?,?,'running')",
+            (sample_id, kind, vm_profile, time.time()))
+        self.db.commit()
+        # Job threads run concurrently on one Store; the active run is
+        # per-thread so two overlapping analyses never swap run ids.
+        self._active_run.run_id = int(cur.lastrowid)
+        return int(self._active_run.run_id)
+
+    def end_run(self, run_id: int, status: str) -> None:
+        self.db.execute(
+            "UPDATE analysis_runs SET status=?, ended_at=? WHERE id=?",
+            (status, time.time(), run_id))
+        self.db.commit()
+        if getattr(self._active_run, "run_id", None) == run_id:
+            self._active_run.run_id = None
+
+    def runs_for(self, sample_id: int,
+                 kind: str | None = None) -> list[dict[str, Any]]:
+        if kind:
+            rows = self.db.execute(
+                "SELECT * FROM analysis_runs WHERE sample_id=? AND kind=?"
+                " ORDER BY id", (sample_id, kind)).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM analysis_runs WHERE sample_id=? ORDER BY id",
+                (sample_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def _latest_run_per_stage(self, sample_id: int) -> dict[str, int]:
+        """Newest completed run holding findings for each stage."""
+        rows = self.db.execute(
+            "SELECT f.stage, f.run_id FROM findings f"
+            " JOIN analysis_runs r ON r.id = f.run_id"
+            " WHERE f.sample_id=? AND r.status='completed'"
+            " ORDER BY r.started_at DESC, r.id DESC", (sample_id,)).fetchall()
+        latest: dict[str, int] = {}
+        for r in rows:
+            latest.setdefault(r["stage"], r["run_id"])
+        return latest
+
+    def add_finding(self, sample_id: int, stage: str, kind: str,
+                    data: Any, created_at: float | None = None,
+                    run_id: int | None = None) -> int:
+        if run_id is None:
+            run_id = getattr(self._active_run, "run_id", None)
+        cur = self.db.execute(
+            "INSERT INTO findings (sample_id, run_id, stage, kind, data, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (sample_id, run_id, stage, kind, json.dumps(data),
              created_at if created_at is not None else time.time()))
         self.db.commit()
         return int(cur.lastrowid)
 
-    def findings_for(self, sample_id: int, stage: str | None = None) -> list[dict[str, Any]]:
+    def findings_for(self, sample_id: int, stage: str | None = None,
+                     include_superseded: bool = False) -> list[dict[str, Any]]:
+        """Visible findings: the latest completed run's findings per stage
+        (MH1-STA-003). Findings with no run (legacy or run-less sources
+        such as correlation) stay visible for stages no completed run
+        covers. include_superseded=True returns every row with a
+        'superseded' flag instead."""
+        latest = self._latest_run_per_stage(sample_id)
+        covered = set(latest)
         if stage:
             rows = self.db.execute(
-                "SELECT * FROM findings WHERE sample_id=? AND stage=? ORDER BY id",
+                "SELECT f.*, r.status AS run_status FROM findings f"
+                " LEFT JOIN analysis_runs r ON r.id = f.run_id"
+                " WHERE f.sample_id=? AND f.stage=? ORDER BY f.id",
                 (sample_id, stage)).fetchall()
         else:
             rows = self.db.execute(
-                "SELECT * FROM findings WHERE sample_id=? ORDER BY id",
+                "SELECT f.*, r.status AS run_status FROM findings f"
+                " LEFT JOIN analysis_runs r ON r.id = f.run_id"
+                " WHERE f.sample_id=? ORDER BY f.id",
                 (sample_id,)).fetchall()
         out = []
         for r in rows:
             d = dict(r)
             d["data"] = json.loads(d["data"])
+            run = d.get("run_id")
+            if d["stage"] in covered:
+                visible = run == latest[d["stage"]]
+            else:
+                # No completed run covers this stage: keep legacy run-less
+                # findings (correlation sources, pre-run databases) and
+                # partial findings from failed/interrupted runs visible.
+                visible = run is None or d.get("run_status") != "completed"
+            d["superseded"] = not visible
+            if not include_superseded and not visible:
+                continue
             out.append(d)
         return out
 
