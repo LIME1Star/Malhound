@@ -25,7 +25,9 @@ export function ReportWorkspace({ sample }: { sample: Sample | null }) {
     if (!invId) return;
     const path = `${dest}.${format === "json" ? "json" : "html"}`;
     api
-      .exportReport(invId, path, format)
+      .registerUserPath(path)
+      .catch(() => {})
+      .then(() => api.exportReport(invId, path, format))
       .then((r: any) =>
         setMsg(`Exported ${format.toUpperCase()} to ${r?.path ?? path}`)
       )

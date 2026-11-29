@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { FIXTURE } from "../lib/fixture";
 import { api } from "../lib/bridge";
 
 // Run diff view (P8 / M4). Compares two dynamic runs through the
@@ -48,7 +49,7 @@ export function RunDiff({ runs }: { runs: RunRow[] }) {
 
   // Fixture previews may preselect a pair and auto-run the diff.
   useEffect(() => {
-    const fx = (window as any).__MALHOUND_FIXTURE__;
+    const fx = FIXTURE;
     if (fx?.initialDiffA != null && fx?.initialDiffB != null) {
       setA(fx.initialDiffA);
       setB(fx.initialDiffB);

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { FIXTURE } from "./lib/fixture";
 import { api } from "./lib/bridge";
 import { Finding, Sample } from "./lib/types";
 import { MenuBar, ToolBar, NavBand, TabStrip } from "./views/Chrome";
@@ -30,7 +31,7 @@ const WORKSPACES: { title: string; icon: IconName }[] = [
 export default function App() {
   // Fixture mode (static previews/tests) may seed the initial view.
   const fx = (typeof window !== "undefined"
-    ? (window as any).__MALHOUND_FIXTURE__
+    ? FIXTURE
     : null) ?? {};
   const [ws, setWs] = useState<string>(
     fx.initialWorkspace ?? "Investigation Home"

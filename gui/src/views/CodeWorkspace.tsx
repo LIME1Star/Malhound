@@ -1,4 +1,5 @@
 import { edgePoints, edgeSvgPath, layoutCfg } from "../lib/cfglayout";
+import { FIXTURE } from "../lib/fixture";
 import { BlockSem, evidenceLines, nodeColor, readingGuide, wrapTitle, CAT_COLOR } from "../lib/graphlabel";
 import { buildView, GView } from "../lib/graphgroup";
 import { buildCallGraph } from "../lib/callgraph";
@@ -219,8 +220,8 @@ export function CodeWorkspace({
   const [blkSel, setBlkSel] = useState<string>("");
   const [insSel, setInsSel] = useState<Ins | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
-  const fxTab = (window as any).__MALHOUND_FIXTURE__?.initialMidTab;
-  const [legend, setLegend] = useState(!!(window as any).__MALHOUND_FIXTURE__?.initialLegend);
+  const fxTab = FIXTURE?.initialMidTab;
+  const [legend, setLegend] = useState(!!FIXTURE?.initialLegend);
   const [midTab, setMidTab] = useState<"listing" | "pseudoc" | "callgraph">(
     fxTab === "pseudoc" ? "pseudoc" : fxTab === "callgraph" ? "callgraph" : "listing");
   const [pseudoc, setPseudoc] = useState<any>(null);
@@ -272,7 +273,7 @@ export function CodeWorkspace({
         setFnSel(
           (cur) =>
             cur ||
-            (window as any).__MALHOUND_FIXTURE__?.initialFn ||
+            FIXTURE?.initialFn ||
             c.functions[0]?.va ||
             ""
         );

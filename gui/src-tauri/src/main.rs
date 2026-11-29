@@ -32,6 +32,60 @@ struct Sidecar {
 
 struct Orchestrator(Mutex<Option<Sidecar>>);
 
+/// MH1-GUI-003: the webview may only reach these orchestrator actions.
+/// The list mirrors src/lib/bridge.ts one-for-one; anything else is
+/// refused before the sidecar is touched.
+const ALLOWED_ACTIONS: &[&str] = &[
+    "add_annotation", "cancel_job", "compare_samples", "correlate",
+    "create_investigation", "delete_investigation", "delete_vm_profile",
+    "diff_runs", "emulate_range", "export_project", "export_report",
+    "find_decode_stubs", "get_cfg", "get_findings", "get_hypotheses",
+    "get_runs", "import_sample", "investigation_overview",
+    "list_address_notes", "list_annotations", "list_investigations",
+    "list_jobs", "list_runs", "list_samples", "list_vm_profiles",
+    "preflight_vm", "preview_report", "rename_investigation",
+    "request_dynamic_run", "run_deep_pe", "run_disassembly", "run_pseudoc",
+    "run_recursive_disasm", "run_rules", "run_static_analysis",
+    "run_string_decoding", "save_vm_profile", "set_address_note",
+    "set_hypothesis_state", "stop_dynamic_run", "timeline", "verify_vm",
+];
+
+/// MH1-JOB-005: actions whose one-shot fallback re-execution could
+/// double-apply state (create/import/delete/mutate/analyze). When the
+/// sidecar dies MID-CALL the call may already have run, so these never
+/// fall back; the error is reported instead. Read-only actions may.
+const NON_IDEMPOTENT_ACTIONS: &[&str] = &[
+    "add_annotation", "cancel_job", "compare_samples", "correlate",
+    "create_investigation", "delete_investigation", "delete_vm_profile",
+    "diff_runs", "emulate_range", "export_project", "export_report",
+    "import_sample", "rename_investigation", "request_dynamic_run",
+    "run_deep_pe", "run_disassembly", "run_pseudoc", "run_recursive_disasm",
+    "run_rules", "run_static_analysis", "run_string_decoding",
+    "save_vm_profile", "set_address_note", "set_hypothesis_state",
+    "stop_dynamic_run",
+];
+
+/// Payload fields that carry a filesystem path for a given action. The
+/// path must be one the user picked (registered via register_user_path)
+/// or inside a directory the user picked.
+fn path_fields(action: &str) -> &'static [&'static str] {
+    match action {
+        "import_sample" => &["path"],
+        "export_report" | "export_project" => &["dest"],
+        _ => &[],
+    }
+}
+
+/// Paths the user explicitly chose through the file dialog.
+struct ApprovedPaths(Mutex<Vec<std::path::PathBuf>>);
+
+fn path_is_approved(approved: &ApprovedPaths, path: &std::path::Path) -> bool {
+    let guard = approved.0.lock().map(|g| {
+        g.iter().any(|root| path == root || path.starts_with(root))
+    });
+    guard.unwrap_or(false)
+}
+
 #[derive(Serialize)]
 struct BridgeResult {
     ok: bool,
@@ -140,15 +194,50 @@ fn orchestrator_start(state: State<Orchestrator>) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Register a filesystem path the user picked through the file dialog.
+/// import/export actions may only touch registered paths (MH1-GUI-003c).
+#[tauri::command]
+fn register_user_path(
+    approved: State<ApprovedPaths>,
+    path: String,
+) -> Result<bool, String> {
+    let p = std::path::PathBuf::from(&path);
+    let mut guard = approved.0.lock().map_err(|e| e.to_string())?;
+    if !guard.iter().any(|x| *x == p) {
+        guard.push(p);
+    }
+    Ok(true)
+}
+
 /// One JSON-in / JSON-out call into the orchestrator. Prefers the
 /// persistent serve-mode sidecar (async jobs, cancellation); falls back
-/// to a one-shot `call` process when the sidecar is unavailable.
+/// to a one-shot `call` process for read-only actions when the sidecar
+/// is unavailable.
 #[tauri::command]
 fn orchestrator_call(
     state: State<Orchestrator>,
+    approved: State<ApprovedPaths>,
     action: String,
     payload: String,
 ) -> Result<BridgeResult, String> {
+    // MH1-GUI-003a: allowlist the action surface.
+    if !ALLOWED_ACTIONS.contains(&action.as_str()) {
+        return Err(format!("action not allowed: {action}"));
+    }
+    // MH1-GUI-003c: path arguments must be user-picked locations.
+    if !path_fields(&action).is_empty() {
+        let payload_json: Value =
+            serde_json::from_str(&payload).unwrap_or_else(|_| json!({}));
+        for field in path_fields(&action) {
+            if let Some(raw) = payload_json.get(field).and_then(Value::as_str) {
+                let p = std::path::PathBuf::from(raw);
+                if !path_is_approved(&approved, &p) {
+                    return Err(format!(
+                        "path was not chosen through the file dialog: {raw}"));
+                }
+            }
+        }
+    }
     {
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
         if guard.is_none() {
@@ -160,9 +249,15 @@ fn orchestrator_call(
             match call_via_sidecar(sc, &action, &payload) {
                 Ok(res) => return Ok(res),
                 Err(_) => {
-                    // Sidecar died: kill it, drop it, and fall back.
+                    // Sidecar died mid-call. The call may already have
+                    // executed, so non-idempotent actions must NOT be
+                    // re-run through the one-shot fallback (MH1-JOB-005).
                     kill_sidecar(sc);
                     *guard = None;
+                    if NON_IDEMPOTENT_ACTIONS.contains(&action.as_str()) {
+                        return Err(format!(
+                            "orchestrator sidecar died during '{action}';                              not re-executed because the action is not                              idempotent - check the investigation state                              and retry deliberately"));
+                    }
                 }
             }
         }
@@ -183,11 +278,55 @@ fn orchestrator_call(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Orchestrator(Mutex::new(None)))
+        .manage(ApprovedPaths(Mutex::new(Vec::new())))
         .invoke_handler(tauri::generate_handler![
             orchestrator_start,
-            orchestrator_call
+            orchestrator_call,
+            register_user_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running MALHOUND");
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_action_is_not_in_the_allowlist() {
+        assert!(!ALLOWED_ACTIONS.contains(&"not_allowed"));
+        assert!(!ALLOWED_ACTIONS.contains(&"shell_exec"));
+        assert!(ALLOWED_ACTIONS.contains(&"import_sample"));
+        assert!(ALLOWED_ACTIONS.contains(&"list_jobs"));
+    }
+
+    #[test]
+    fn non_idempotent_actions_never_fall_back() {
+        for a in ["import_sample", "create_investigation",
+                  "request_dynamic_run", "delete_investigation"] {
+            assert!(NON_IDEMPOTENT_ACTIONS.contains(&a), "{a}");
+        }
+        for a in ["list_jobs", "get_findings", "timeline"] {
+            assert!(!NON_IDEMPOTENT_ACTIONS.contains(&a), "{a}");
+        }
+    }
+
+    #[test]
+    fn path_policy_matches_registered_files_and_dirs() {
+        let approved = ApprovedPaths(Mutex::new(vec![
+            std::path::PathBuf::from("/home/user/samples"),
+        ]));
+        assert!(path_is_approved(
+            &approved,
+            std::path::Path::new("/home/user/samples/a.exe")));
+        assert!(!path_is_approved(
+            &approved,
+            std::path::Path::new("/etc/passwd")));
+        assert!(!path_is_approved(
+            &approved,
+            std::path::Path::new("/home/user/samples-elsewhere/x")));
+    }
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { FIXTURE } from "../lib/fixture";
 import { api } from "../lib/bridge";
 
 // Cross-sample comparison view (P10 / M4). One click compares every
@@ -42,7 +43,7 @@ export function SampleCompare({ invId }: { invId: number | null }) {
 
   // Fixture previews may auto-run the comparison.
   useEffect(() => {
-    const fx = (window as any).__MALHOUND_FIXTURE__;
+    const fx = FIXTURE;
     if (fx?.initialCompare && invId) {
       api
         .compareInvestigation(invId)

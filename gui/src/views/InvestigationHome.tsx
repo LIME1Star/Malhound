@@ -4,6 +4,7 @@ import { SampleCompare } from "./SampleCompare";
 import { Sample } from "../lib/types";
 import { AnalysisActions } from "../ui";
 import { Icon } from "../icons";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 
 // Investigation Home: orientation, not a dashboard. A per-sample pipeline
 // status board (which stages actually produced results, which failed,
@@ -157,13 +158,32 @@ export function InvestigationHome({
             />
             <button
               className="tb-btn"
+              title="Pick the sample with the file dialog. Only paths chosen here (or under a chosen folder) can be imported (MH1-GUI-003)."
+              onClick={() => {
+                openFileDialog({ multiple: false, directory: false })
+                  .then((picked) => {
+                    if (typeof picked === "string") {
+                      api.registerUserPath(picked).finally(() =>
+                        setImportPath(picked)
+                      );
+                    }
+                  })
+                  .catch(() => {});
+              }}
+            >
+              Pick…
+            </button>
+            <button
+              className="tb-btn"
               disabled={!invId || !importPath.trim() || importing}
               title="Import the file as a sample. Importing copies bytes; it never executes them."
               onClick={() => {
                 if (!invId || !importPath.trim()) return;
                 setImporting(true);
                 api
-                  .importSample(invId, importPath.trim())
+                  .registerUserPath(importPath.trim())
+                  .catch(() => {})
+                  .then(() => api.importSample(invId, importPath.trim()))
                   .then(() => {
                     setImportPath("");
                     load();

@@ -2,6 +2,7 @@
 // The GUI carries no analysis logic; every call is JSON in / JSON out.
 import { invoke } from "@tauri-apps/api/core";
 import { awaitJob } from "./jobs";
+import { FIXTURE } from "./fixture";
 
 interface BridgeResult {
   ok: boolean;
@@ -10,9 +11,9 @@ interface BridgeResult {
 }
 
 export async function call<T>(action: string, payload: object): Promise<T> {
-  // Fixture mode (static preview outside Tauri): a page may inject
-  // window.__MALHOUND_FIXTURE__ with canned orchestrator responses.
-  const fx = (window as any).__MALHOUND_FIXTURE__;
+  // Dev-only fixture harness with canned orchestrator responses
+  // (tree-shaken out of production bundles; see lib/fixture.ts).
+  const fx = FIXTURE;
   if (fx) {
     const v = typeof fx[action] === "function" ? fx[action](payload) : fx[action];
     if (v === undefined) throw new Error(`fixture missing action ${action}`);
@@ -30,6 +31,8 @@ export const api = {
   createInvestigation: (name: string) =>
     call<{ id: number }>("create_investigation", { name }),
   listInvestigations: () => call<any[]>("list_investigations", {}),
+  registerUserPath: (path: string) =>
+    invoke<boolean>("register_user_path", { path }),
   importSample: (investigation_id: number, path: string) =>
     call<{ sample_id: number }>("import_sample", { investigation_id, path }),
   runStatic: (sample_id: number) =>
