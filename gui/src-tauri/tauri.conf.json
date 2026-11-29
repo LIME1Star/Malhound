@@ -38,7 +38,8 @@
       "binaries/malhound-orchestrator"
     ],
     "resources": {
-      "binaries/core/": "core/"
+      "binaries/core/": "core/",
+      "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     }
   }
 }

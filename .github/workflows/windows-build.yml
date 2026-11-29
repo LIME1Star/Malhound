@@ -64,6 +64,14 @@ jobs:
         run: npm ci
         working-directory: gui
 
+      - name: License gate + generate installer notices (BLD-004)
+        shell: bash
+        run: |
+          # Full Rust graph via cargo metadata + npm tree; fails on any
+          # license outside the allowlist. Emits the notices file the
+          # installer bundles (tauri.conf.json resources).
+          python scripts/license_report.py --emit gui/src-tauri/THIRD-PARTY-NOTICES.txt
+
       - name: GUI unit tests (layout, timeline, jobs)
         run: |
           npm run test:layout

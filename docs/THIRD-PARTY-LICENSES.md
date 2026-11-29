@@ -1,27 +1,96 @@
 # Third-party licenses
 
-MALHOUND is licensed GPL-2.0-only (see `LICENSE`). This file records what was actually checked. It is not legal advice.
+MALHOUND is licensed GPL-2.0-only (see `LICENSE`). This file records what
+was checked, how, and when. It is not legal advice.
 
-## Bundled in the Windows installer (frozen orchestrator sidecar)
+The mechanical gate is `scripts/license_report.py`: it resolves the full
+Rust dependency graph through `cargo metadata` and walks
+`gui/node_modules`, fails the build on any license outside its
+allowlist, and emits the installer notices file
+(`--emit`, run by `.github/workflows/windows-build.yml` on every
+installer build, with full license texts fetched from the SPDX
+license-list-data repository at generation time). Anything the gate
+rejects gets a documented human decision here.
+
+## Python components frozen into the orchestrator sidecar
 
 | Component | License | How it was checked |
 |---|---|---|
-| Unicorn (`unicorn` 2.1.4, `libunicorn`) | **GPL-2.0** | Upstream repository `COPYING` is the GNU GPL version 2, and its README says "released under the GPL license" (github.com/unicorn-engine/unicorn). The PyPI page and the wheel metadata say "BSD License" and the wheel contains no license file, so they disagree with upstream. Upstream was treated as correct. |
-| Capstone (`capstone` 5.0.9) | BSD-3-Clause style | `LICENSE.TXT` shipped in the wheel (COSEINC, redistribution with notice). |
-| PyYAML (`pyyaml` 6.0.4) | MIT | `LICENSE` shipped in the wheel. |
+| Unicorn (`unicorn`, `libunicorn`) | **GPL-2.0-only** | Upstream repository `COPYING` is the GNU GPL version 2 and its README says "released under the GPL license" (github.com/unicorn-engine/unicorn). The PyPI page and wheel metadata say "BSD License" and the wheel ships no license file, so they disagree with upstream; upstream was treated as correct. |
+| Capstone (`capstone`) | BSD-3-Clause style | `LICENSE.TXT` shipped in the wheel (COSEINC, redistribution with notice). |
+| PyYAML (`pyyaml`) | MIT | `LICENSE` shipped in the wheel. |
 
-`scripts/malhound-orchestrator.spec` includes the native Unicorn library in the sidecar, so the installer redistributes it.
+`scripts/malhound-orchestrator.spec` includes the native Unicorn library
+in the sidecar, so the installer redistributes it. Because MALHOUND is
+GPL-2.0-only and Unicorn is GPL-2.0-only, they are license-compatible for
+this combination; anyone who distributes the installer must also make
+the corresponding source available (GPL section 3). This repository is
+that source.
 
-Because MALHOUND is GPL-2.0-only and Unicorn is GPL-2.0, they are license-compatible for this combination. Anyone who distributes the installer must also make the corresponding source available (GPL section 3). This repository is that source.
+## Build-time tools (not distributed inside the app)
 
-## Not bundled by default
+- **PyInstaller** (freezes the sidecar): GPL-2.0-or-later **with the
+  bootloader exception** - verified against upstream `COPYING.txt`
+  (github.com/pyinstaller/pyinstaller, 2026-11-29). The exception grants
+  unlimited permission to embed the compiled bootloader in the frozen
+  executable and distribute the result without restriction coming from
+  those files, so the frozen sidecar is not encumbered by PyInstaller's
+  GPL.
 
-- Frida (`frida`, optional `dynamic` extra): license not checked here.
+## Optional Python extra (not bundled by default)
 
-## Not audited
+- **Frida** (`frida`, the `dynamic` extra an analyst installs on the VM
+  host): wxWindows Library Licence, Version 3.1 - verified against
+  upstream `COPYING` (github.com/frida/frida, 2026-11-29). That license
+  is the GNU Library (Lesser) GPL version 2 or later **with a linking
+  exception**: binary object code based on the library may be used,
+  copied, linked and distributed under your own terms. Using Frida as an
+  installed library therefore does not impose LGPL terms on MALHOUND.
+  Frida is never frozen into the installer; analysts install it
+  themselves when they use dynamic analysis.
 
-Rust crates used by the Tauri shell (Tauri is documented upstream as MIT or Apache-2.0; Apache-2.0 alone is not compatible with GPL-2.0-only, so the MIT option applies), npm packages in `gui/`, and PyInstaller (used at build time). These have not been audited. Run a license scan before a wider release.
+## Rust crates (Tauri shell)
+
+Direct dependencies in `gui/src-tauri/Cargo.toml`, licenses read from
+the crates.io API on 2026-11-29:
+
+| Crate | License |
+|---|---|
+| tauri 2 | Apache-2.0 OR MIT |
+| tauri-build 2 | Apache-2.0 OR MIT |
+| tauri-plugin-shell 2 | Apache-2.0 OR MIT |
+| tauri-plugin-dialog 2 | Apache-2.0 OR MIT |
+| serde 1 | MIT OR Apache-2.0 |
+| serde_json 1 | MIT OR Apache-2.0 |
+
+The full transitive graph is resolved by `cargo metadata` inside
+`scripts/license_report.py` on every installer build (windows-build.yml);
+any crate outside the allowlist (MIT, Apache-2.0, ISC, BSD-2/3-Clause,
+Zlib, CC0-1.0, Unicode-DFS-2016, Unicode-3.0, 0BSD, MPL-2.0) fails the
+build and lands here with a decision. For dual-licensed crates the
+**MIT** option is used: MALHOUND is GPL-2.0-only, and Apache-2.0 alone
+is one-way incompatible with GPL-2.0-only, while MIT is compatible.
+
+## npm packages (GUI)
+
+73 packages in the locked install (`npm ci` from `package-lock.json`),
+inventoried by `scripts/license_report.py` on 2026-11-29: MIT x59,
+ISC x5, Apache-2.0 x2, Apache-2.0 OR MIT x4, MIT OR Apache-2.0 x1,
+BSD-3-Clause x1, CC-BY-4.0 x1 (caniuse-lite, a build-time browserslist
+data package; the attribution requirement is met by this notices file).
+None are missing a declared license. Direct dependencies are
+@tauri-apps/api, @tauri-apps/plugin-dialog, react and react-dom (all
+MIT or MIT OR Apache-2.0). The gate re-checks this set on every
+installer build.
+
+## Installer notices
+
+`windows-build.yml` runs `scripts/license_report.py --emit
+gui/src-tauri/THIRD-PARTY-NOTICES.txt` before the Tauri build, and
+`tauri.conf.json` bundles that file into the installer, so every
+installed copy carries the generated notices with full license texts.
 
 ## Source files
 
-Individual source files do not carry a license header. The `LICENSE` file at the repository root applies to the whole repository.
+Individual source files do not carry a license header. The `LICENSE`
+file at the repository root applies to the whole repository.

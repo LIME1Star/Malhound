@@ -62,6 +62,19 @@ jobs:
           fi
           python scripts/smoke_test.py malhound-orchestrator
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: doc-lint (version strings, pinned numeric claims, license file)
+        run: python scripts/doc_lint.py
+
   asan:
     runs-on: ubuntu-latest
     steps:
