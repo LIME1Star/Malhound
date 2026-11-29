@@ -94,6 +94,29 @@ class DynamicRunner:
         try:
             self.provider.restore_snapshot(profile)
             self.provider.start(profile)
+            # DYN-002 / C-9: the gate above verified the VM as found;
+            # restore+start can land on a different configuration (a
+            # stale snapshot, drifted settings). Re-verify the running
+            # guest before the sample is copied in; on failure power
+            # off and record the refusal, never run the sample in an
+            # unverified state.
+            try:
+                verify_or_refuse(self.provider, profile)
+            except VMVerificationError as exc:
+                try:
+                    self.provider.poweroff(profile.name)
+                except Exception:
+                    pass
+                self.store.db.execute(
+                    "UPDATE analysis_runs SET status='refused',"
+                    " isolation_report=? WHERE id=?",
+                    (json.dumps({"reason":
+                                 "post-start isolation re-check failed: "
+                                 + str(exc)}), run_id))
+                self.store.db.commit()
+                return {"run_id": run_id, "status": "refused",
+                        "reason": "post-start isolation re-check failed: "
+                                  + str(exc)}
             row = self.store.db.execute(
                 "SELECT sha256 FROM samples WHERE id=?",
                 (sample_id,)).fetchone()
@@ -176,10 +199,25 @@ class DynamicRunner:
                     "operation": "poweroff", "args": "{}",
                     "result": f"poweroff failed: {poweroff_error}",
                     "source": "orchestrator", "status": "error"})
+        # C-10: record collection gaps honestly. Any telemetry category
+        # with zero events in this run is a limitation of the run, not
+        # "nothing happened".
+        from .events import CATEGORIES
+        seen = {r[0] for r in self.store.db.execute(
+            "SELECT DISTINCT category FROM runtime_events WHERE run_id=?",
+            (run_id,)).fetchall()}
+        gaps = sorted(CATEGORIES - seen - {"agent", "artifact", "vm"})
+        limitations = [
+            {"category": c,
+             "detail": f"no {c} events were collected in this run; "
+                       "absence of evidence here is not evidence of "
+                       "absence"}
+            for c in gaps]
         self.store.db.execute(
-            "UPDATE analysis_runs SET status=?, ended_at=? WHERE id=?",
+            "UPDATE analysis_runs SET status=?, ended_at=?, limitations=?"
+            " WHERE id=?",
             ("stop_failed" if poweroff_error else "stopped",
-             time.time(), run_id))
+             time.time(), json.dumps(limitations), run_id))
         self.store.db.commit()
 
     def _fetch_guest_artifacts(self, run_id: int, sample_id: int,
