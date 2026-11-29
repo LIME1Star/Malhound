@@ -68,9 +68,10 @@ def collect_components() -> list[tuple[str, str]]:
             ["cargo", "metadata", "--format-version", "1",
              "--manifest-path",
              str(REPO / "gui" / "src-tauri" / "Cargo.toml")],
-            capture_output=True, text=True, timeout=300)
+            capture_output=True, timeout=300)
         if out.returncode == 0:
-            for pkg in json.loads(out.stdout)["packages"]:
+            meta = json.loads(out.stdout.decode("utf-8", "replace"))
+            for pkg in meta["packages"]:
                 if pkg["name"] != "malhound":
                     comps.append((f"crate {pkg['name']} {pkg['version']}",
                                   pkg.get("license") or "UNKNOWN"))
@@ -113,14 +114,18 @@ def rust_report(bad: list[str]) -> dict[str, int]:
     if not shutil.which("cargo"):
         print("SKIP rust: cargo not on PATH")
         return {}
+    # Bytes, decoded as UTF-8 ourselves: with text=True a Windows
+    # runner decodes cargo's output as cp1252 and crashes on UTF-8
+    # bytes (observed in CI).
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1",
          "--manifest-path", str(REPO / "gui" / "src-tauri" / "Cargo.toml")],
-        capture_output=True, text=True, timeout=300)
+        capture_output=True, timeout=300)
     if out.returncode != 0:
-        bad.append(f"cargo metadata failed: {out.stderr[:300]}")
+        bad.append("cargo metadata failed: "
+                   + out.stderr.decode("utf-8", "replace")[:300])
         return {}
-    meta = json.loads(out.stdout)
+    meta = json.loads(out.stdout.decode("utf-8", "replace"))
     counts: dict[str, int] = {}
     for pkg in meta["packages"]:
         if pkg["name"] == "malhound":
