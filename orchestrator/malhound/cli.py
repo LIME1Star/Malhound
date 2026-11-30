@@ -214,6 +214,22 @@ def _job_rules(store, ctx, payload):
     yhits = yara_match(data, yara_rules)
     bundle = build_feature_bundle(pe_info, pe_deep, strings_result,
                                   recoveries, yara_matches=yhits)
+    # Blob findings from the static pipeline become characteristics, so
+    # capability rules can use them. Source and label travel with them.
+    for f in store.findings_for(sid, "entropy"):
+        if f["kind"] == "high_entropy_regions" and f["data"].get("regions"):
+            bundle["characteristics"].add("high-entropy-region")
+    for f in store.findings_for(sid, "strings"):
+        if f["kind"] != "trial_decryption":
+            continue
+        for t in f["data"].get("recovered", []):
+            bundle["characteristics"].add("trial-decrypted-payload")
+            pl = t.get("payload", {})
+            if pl.get("api_hash_resolutions"):
+                bundle["characteristics"].add("api-hash-stub")
+            for r in pl.get("api_hash_resolutions", []):
+                bundle["characteristics"].add("payload-api:" + r["api"].lower())
+            bundle["recovered_strings"].extend(pl.get("strings", []))
     capa_rules = load_capa_rules(
         list(capa_paths) + [Path(e) for e in extra
                             if str(e).endswith((".yaml", ".yml"))])

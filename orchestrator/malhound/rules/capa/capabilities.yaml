@@ -222,3 +222,47 @@ features:
     - string: '(?m)^\.text$'
     - api: kernel32.ReadFile
     - api: kernel32.VirtualProtect
+---
+name: contain a high-entropy blob inside a section
+namespace: anti-analysis/embedded-data
+description: >-
+  A contiguous region of at least 512 bytes at 7.0+ bits/byte sits inside a
+  section whose average entropy is lower (windowed entropy). Consistent with
+  an embedded encrypted or compressed payload; random data looks the same,
+  and benign files with compressed resources or crypto tables also match,
+  so this is a weak indicator on its own.
+attck: [T1027.009]
+features:
+  characteristic: high-entropy-region
+---
+name: embedded payload recovered by trial decryption
+namespace: data-manipulation/encryption
+description: >-
+  A high-entropy region decrypted, with a key found next to it, into
+  something that looks like code. Recovered by static trial decryption;
+  the loader's own key handling was not traced and nothing was executed.
+attck: [T1140, T1027.013]
+features:
+  characteristic: trial-decrypted-payload
+---
+name: payload resolves APIs by ROR-13 hash
+namespace: linking/hashed-api
+description: >-
+  The trial-decrypted payload loads API addresses through ROR-13 hashes that
+  match known kernel32/wininet/ws2_32 functions (shellcode stub pattern).
+attck: [T1027.007]
+features:
+  characteristic: api-hash-stub
+---
+name: payload stages over HTTP(S) with wininet
+namespace: communication/http
+description: >-
+  The trial-decrypted payload resolves InternetOpenA, InternetConnectA and
+  HttpSendRequestA by hash: an HTTP(S) stager. See the recovered indicators
+  for host and user agent. Static only; the host was never contacted.
+attck: [T1071.001, T1105]
+features:
+  and:
+    - characteristic: payload-api:wininet.dll!internetopena
+    - characteristic: payload-api:wininet.dll!internetconnecta
+    - characteristic: payload-api:wininet.dll!httpsendrequesta

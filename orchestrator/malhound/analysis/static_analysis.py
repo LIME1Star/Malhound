@@ -232,6 +232,28 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
         "explanation": ent.get("explanation"),
     })
 
+    # Windowed entropy: a small encrypted blob inside a big section is
+    # invisible in the per-section average above.
+    from ..blobscan import high_entropy_regions
+    spans = []
+    for sec in result.structure.get("sections", []):
+        try:
+            spans.append((sec["name"], int(str(sec["raw_offset"]), 0),
+                          int(str(sec["raw_size"]), 0)))
+        except (KeyError, ValueError):
+            continue
+    if sum(sz for _, _, sz in spans) <= 64 * 1024 * 1024:
+        regions = high_entropy_regions(data, spans)
+        store.add_finding(sample_id, "entropy", "high_entropy_regions", {
+            "regions": regions, "window": 256, "threshold_bits": 7.0,
+            "note": "Contiguous 256-byte windows at >= 7.0 bits/byte inside "
+                    "a section (min 512 bytes). Encrypted, compressed or "
+                    "random data all look like this; it is an indicator."})
+    else:
+        regions = []
+        store.add_finding(sample_id, "entropy", "high_entropy_regions", {
+            "regions": [], "skipped": "sections total over 64 MB"})
+
     # Stage 5: deep PE profile (overlay, Rich, imphash, cert, TLS, .NET,
     # debug dir, resources).
     ctx.progress(0.93, "deep PE profile")
@@ -265,6 +287,25 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
         import json as _json
         art = store.root / "artifacts" / f"sample-{sample_id}-xor-strings.json"
         art.write_text(_json.dumps(xor_hits), encoding="utf-8")
+
+    # Trial decryption of high-entropy regions against adjacent key
+    # candidates. Labeled as recovered by trial decryption; never executed.
+    from ..blobscan import trial_decrypt
+    from ..iocs import extract_iocs as _ex
+    trials = []
+    for reg in regions:
+        t = trial_decrypt(data, reg)
+        if t:
+            t["region"] = reg
+            t["payload"]["iocs"] = {k: v for k, v in _ex(
+                t["payload"]["strings"]).items() if v}
+            trials.append(t)
+    store.add_finding(sample_id, "strings", "trial_decryption", {
+        "recovered": trials, "regions_tried": len(regions),
+        "limitations": "Only RC4, repeating-key XOR and their two-step "
+                       "combinations were tried, with keys taken from "
+                       "16/24/32-byte runs next to the region. A "
+                       "miss does not mean the region is not encrypted."})
 
     store.set_sample_status(sample_id, "static_complete")
     ctx.progress(1.0, "static analysis complete")
