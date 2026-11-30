@@ -119,7 +119,8 @@ def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
 
         runs = store.db.execute(
             "SELECT status, count(*) c FROM analysis_runs"
-            " WHERE sample_id=? GROUP BY status", (sid,)).fetchall()
+            " WHERE sample_id=? AND kind='dynamic' GROUP BY status",
+            (sid,)).fetchall()
         run_states = {r["status"]: r["c"] for r in runs}
         dynamic_state = ("present" if run_states.get("completed") else
                          "attempted_no_completion" if run_states else

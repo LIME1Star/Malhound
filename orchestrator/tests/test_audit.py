@@ -90,6 +90,21 @@ def test_audit_failed_or_refused_run_is_not_dynamic_evidence(tmp_path):
     store.close()
 
 
+def test_audit_static_and_correlation_runs_are_not_dynamic_evidence(tmp_path):
+    """Regression: completed static/correlation runs used to report
+    dynamic_evidence 'present' (the query did not filter on kind)."""
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("a")
+    sid = import_sample(store, inv, make_min_pe(tmp_path / "x.exe"))
+    for kind in ("static", "correlation"):
+        rid = store.begin_run(sid, kind)
+        store.end_run(rid, "completed")
+    sm = audit_investigation(store, inv)["samples"][0]
+    assert sm["dynamic_evidence"] == "never_run"
+    assert sm["run_states"] == {}
+    store.close()
+
+
 def test_audit_unknown_investigation_raises(tmp_path):
     import pytest
     store = Store(tmp_path / "data")
