@@ -133,7 +133,60 @@ def extract_iocs(strings: list[str],
                 d = m.group(0).lower().rstrip(".")
                 if d not in _DOMAIN_DENY and not d.endswith(".onion"):
                     found["domains"].add(d)
+    _drop_toolchain_noise(found, filtered)
     return {k: sorted(v) for k, v in sorted(found.items())}
+
+
+# Compiler/runtime boilerplate that ships in every binary built with the
+# toolchain (libgcc's "report bugs" text). Not infrastructure of the sample.
+_TOOLCHAIN_DOMAINS = {"gcc.gnu.org"}
+_TOOLCHAIN_URL = re.compile(r"^https?://gcc\.gnu\.org/bugs/?$", re.I)
+
+
+def _drop_toolchain_noise(found: dict[str, set[str]],
+                          filtered: list | None) -> None:
+    for cat, bad in (
+            ("urls", {u for u in found.get("urls", ())
+                      if _TOOLCHAIN_URL.match(u)}),
+            ("domains", found.get("domains", set()) & _TOOLCHAIN_DOMAINS)):
+        for v in sorted(bad):
+            found[cat].discard(v)
+            if filtered is not None:
+                filtered.append({
+                    "category": cat, "value": v,
+                    "reason": "compiler/runtime boilerplate (GCC bug-report "
+                              "text), not sample infrastructure"})
+
+
+# Names of tools a sample looks for (debuggers, VM guest services, network
+# and PE tools). They are what the sample searches for, not files it drops.
+ANALYSIS_TOOL_NAMES = re.compile(
+    r"^(x64dbg|x32dbg|ollydbg|idaq?(64)?|wireshark|procmon(64)?|procexp(64)?|"
+    r"processhacker|systeminformer|pestudio|pe-bear|die|peid|lordpe|importrec|"
+    r"regshot|apimonitor|fiddler|dnspy|scylla|cff explorer|windbg|"
+    r"immunitydebugger|vboxservice|vboxtray|vmwaretray|vmwareuser|vmtoolsd|"
+    r"evmtoolsd|vmacthlp|qemu-ga|prl_tools|httpdebugger|tcpview|"
+    r"autoruns(64)?)(\.exe)?$", re.I)
+
+
+def split_analysis_tool_names(iocs: dict[str, list[str]],
+                              filtered: list | None = None,
+                              min_cluster: int = 5) -> list[str]:
+    """Move a cluster (>= min_cluster) of analysis-tool names out of the
+    filename IOCs and return them. Fewer than min_cluster stay filenames.
+    The names stay reported, in their own list, never discarded."""
+    names = [f for f in iocs.get("filenames", [])
+             if ANALYSIS_TOOL_NAMES.match(f)]
+    if len(names) < min_cluster:
+        return []
+    keep = set(names)
+    iocs["filenames"] = [f for f in iocs["filenames"] if f not in keep]
+    if filtered is not None:
+        filtered.append({
+            "category": "filenames", "value": f"{len(names)} names",
+            "reason": "analysis-tool process-name cluster, reported "
+                      "separately as names the sample looks for"})
+    return sorted(names, key=str.lower)
 
 
 def exclude_filenames(iocs: dict[str, list[str]],

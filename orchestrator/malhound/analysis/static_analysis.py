@@ -208,9 +208,12 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
                   + result.structure.get("delay_imports", []))
         if d.get("dll")
     })
+    from ..iocs import split_analysis_tool_names
+    tool_names = split_analysis_tool_names(raw_iocs, filtered)
     store.add_finding(sample_id, "iocs", "static_iocs",
                       {"iocs": {cat: raw_iocs.get(cat, [])
                                 for cat in _IOC_CATEGORIES},
+                       "analysis_tool_names": tool_names,
                        "filtered": filtered,
                        "note": "extracted from static strings; a string "
                                "that looks like an indicator is not "

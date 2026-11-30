@@ -234,6 +234,60 @@ def api_hash_table() -> dict[int, str]:
 _ASCII = re.compile(rb"[\x20-\x7e]{6,}")
 
 
+_INET_SECURE = 0x00800000
+_INET_IGNORE_CERT = 0x00003000     # CN invalid | date invalid
+
+
+def parse_http_stager(out: bytes, hashes: list[dict[str, Any]],
+                      strings: list[str], ips: list[str]) -> dict[str, Any] | None:
+    """Read connection settings from a wininet stager by instruction
+    pattern (Metasploit reverse_http(s) x64 layout). Pattern-based: each
+    value says where it was read; anything not found is left out, never
+    guessed. Returns None when the payload is not an HTTP stager."""
+    at = {h["api"].split("!")[-1]: h["offset"] for h in hashes}
+    if "InternetConnectA" not in at or "HttpOpenRequestA" not in at:
+        return None
+    res: dict[str, Any] = {"read_from": "instruction patterns in the "
+                           "decrypted stub (static, not executed)"}
+    if ips:
+        res["host"] = ips[0]
+    ua = next((x for x in strings if x.startswith("Mozilla/")), None)
+    if ua:
+        res["user_agent"] = ua
+    uri = next((x for x in strings if x.startswith("/") and len(x) >= 20), None)
+    if uri:
+        res["uri"] = uri
+        res["uri_length"] = len(uri)
+    # InternetConnectA(hInet, host, port, ...): port is `mov r8, imm32`
+    # (49 C7 C0 imm32) shortly before the hash call.
+    o = at["InternetConnectA"]
+    m = out[max(0, o - 24):o]
+    mm = re.search(rb"\x49\xc7\xc0(....)", m, re.S)
+    if mm:
+        res["port"] = int.from_bytes(mm.group(1), "little")
+    # HttpOpenRequestA flags: `movabs rax, imm64` (48 B8) before its hash.
+    o = at["HttpOpenRequestA"]
+    m = out[max(0, o - 40):o]
+    mm = re.search(rb"\x48\xb8(........)", m, re.S)
+    if mm:
+        fl = int.from_bytes(mm.group(1), "little")
+        res["request_flags"] = f"0x{fl:08x}"
+        res["https"] = bool(fl & _INET_SECURE)
+        res["ignore_cert_errors"] = (fl & _INET_IGNORE_CERT) == _INET_IGNORE_CERT
+    # Retry count: `push imm8; pop rdi` between HttpOpenRequestA and
+    # InternetSetOptionA. Delay: `mov rcx, imm32` before the Sleep hash.
+    end = at.get("InternetSetOptionA", o + 60)
+    mm = re.search(rb"\x6a(.)\x5f", out[o:end], re.S)
+    if mm:
+        res["retry_count"] = mm.group(1)[0]
+    if "Sleep" in at:
+        so = at["Sleep"]
+        mm = re.search(rb"\x48\xc7\xc1(....)", out[max(0, so - 16):so], re.S)
+        if mm:
+            res["retry_delay_ms"] = int.from_bytes(mm.group(1), "little")
+    return res
+
+
 def analyze_payload(out: bytes) -> dict[str, Any]:
     """Static facts about a decrypted payload. No emulation, no execution."""
     table = api_hash_table()
@@ -246,12 +300,14 @@ def analyze_payload(out: bytes) -> dict[str, Any]:
     strings = [s.decode() for s in _ASCII.findall(out)]
     ips = sorted({s for s in strings if re.fullmatch(
         r"\d{1,3}(\.\d{1,3}){3}", s)})
+    stager = parse_http_stager(out, hashes, strings, ips)
     return {
         "size": len(out),
         "sha256": hashlib.sha256(out).hexdigest(),
         "api_hash_resolutions": hashes,
         "strings": strings[:40],
         "ipv4": ips,
+        "stager": stager,
     }
 
 

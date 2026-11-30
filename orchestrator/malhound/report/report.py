@@ -42,6 +42,54 @@ def stage_gap_lines(present: set[str],
     return gaps
 
 
+RECOVERED_LABEL = "recovered by trial decryption (static)"
+
+
+def recovered_ioc_rows(findings: list[dict]) -> list[dict[str, str]]:
+    """Indicators read out of a trial-decrypted stager, each labeled with
+    how it was obtained. The key and payload bytes are never included, only
+    hashes."""
+    rows: list[dict[str, str]] = []
+    for f in findings:
+        if f["kind"] != "trial_decryption":
+            continue
+        for t in f["data"].get("recovered", []):
+            pl = t.get("payload", {})
+            st = pl.get("stager") or {}
+
+            def add(kind: str, value: Any, note: str = "") -> None:
+                if value is None or value == "":
+                    return
+                rows.append({"type": kind, "value": str(value),
+                             "label": RECOVERED_LABEL, "note": note})
+            if st.get("host") is not None and st.get("port") is not None:
+                add("c2_endpoint", f"{st['host']}:{st['port']}",
+                    "private (RFC1918) address" if str(
+                        st["host"]).startswith(("10.", "192.168.")) else "")
+            else:
+                add("c2_host", st.get("host"))
+                add("c2_port", st.get("port"))
+            if "https" in st:
+                add("https", "yes" if st["https"] else "no",
+                    "request flags " + str(st.get("request_flags", "")))
+            if "ignore_cert_errors" in st:
+                add("ignores_certificate_errors",
+                    "yes" if st["ignore_cert_errors"] else "no")
+            add("uri", st.get("uri"),
+                f"{st.get('uri_length', '')} characters")
+            add("user_agent", st.get("user_agent"))
+            add("retry_count", st.get("retry_count"))
+            add("retry_delay_ms", st.get("retry_delay_ms"))
+            add("key_sha256", t.get("key_sha256"),
+                f"{t.get('key_len')}-byte key at file offset "
+                f"{t.get('key_offset')}; key bytes not stored")
+            add("encrypted_blob_sha256", t.get("region", {}).get("sha256"),
+                f"file offset {t.get('region', {}).get('offset')}")
+            add("decrypted_payload_sha256", pl.get("sha256"),
+                "payload bytes not stored")
+    return rows
+
+
 def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
     inv = next((i for i in store.list_investigations() if i["id"] == inv_id),
                None)
@@ -90,7 +138,15 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                 for m in f["data"].get("matches", []):
                     if m["rule"] not in yara:
                         yara.append(m["rule"])
+        tool_names: list[str] = []
+        for f in findings:
+            if f["kind"] == "static_iocs":
+                for n in f["data"].get("analysis_tool_names", []):
+                    if n not in tool_names:
+                        tool_names.append(n)
         samples.append({
+            "recovered_iocs": recovered_ioc_rows(findings),
+            "analysis_tool_names": tool_names,
             "sample_id": s["id"],
             "identity": {k: s[k] for k in
                          ("sha256", "md5", "sha1", "size", "file_name",
@@ -250,6 +306,25 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                          + "<br>".join(_esc(v) for v in values)
                          + "</code></td></tr>")
             p.append("</table>")
+        if s.get("recovered_iocs"):
+            p.append("<h3>Indicators recovered by trial decryption "
+                     "(static)</h3><p class='warn'>Read from the decrypted "
+                     "stager without running it. Key and payload bytes are "
+                     "not stored, only hashes.</p><table><tr><th>Type</th>"
+                     "<th>Value</th><th>Note</th><th>How obtained</th></tr>")
+            for r in s["recovered_iocs"]:
+                p.append(f"<tr><td>{_esc(r['type'])}</td><td><code>"
+                         f"{_esc(r['value'])}</code></td><td>"
+                         f"{_esc(r['note'])}</td><td>{_esc(r['label'])}"
+                         "</td></tr>")
+            p.append("</table>")
+        if s.get("analysis_tool_names"):
+            p.append("<h3>Process names the sample looks for</h3><p "
+                     "class='warn'>Analysis tool, debugger and VM process "
+                     "names found in the file. These are what the sample "
+                     "searches for, not files it drops.</p><p><code>"
+                     + _esc(", ".join(s["analysis_tool_names"]))
+                     + "</code></p>")
         if s["yara_rules"]:
             p.append("<h3>YARA rule matches (tool-generated)</h3><ul>")
             for rule in s["yara_rules"]:
