@@ -317,3 +317,41 @@ def test_split_keeps_function_ownership_and_edges_consistent(tmp_path):
     starts = {blk["start"] for blk in out["blocks"]}
     assert all(e["from"] in starts for e in out["edges"]
                if e["from"] != "0x-1")
+
+
+# -- .pdata (x64 exception directory) roots -------------------------------
+
+def test_pdata_entries_become_function_roots(monkeypatch):
+    import types
+
+    import malhound.rdisasm as rd
+    code = bytearray(b"\xcc" * 0x80)
+    code[0x00] = 0xC3                      # entry: ret
+    code[0x40:0x44] = b"\x31\xC0\x90\xC3"  # uncalled function, no prologue
+    pd = _struct.pack("<III", 0x1040, 0x1044, 0x3000)
+    pd += _struct.pack("<III", 0x1040, 0x1044, 0x3000)   # duplicate entry
+    pd += _struct.pack("<III", 0x9000, 0x9004, 0x3000)   # not executable
+    data = bytes(code) + pd
+    st = {"pe32plus": True,
+          "optional_header": {"image_base": "0x140000000",
+                              "entry_point_rva": "0x1000"},
+          "data_directories": [{"name": "exception", "rva": "0x2000",
+                                "size": len(pd)}],
+          "sections": [
+              {"name": ".text", "virtual_address": "0x1000",
+               "virtual_size": hex(len(code)), "raw_offset": "0x0",
+               "raw_size": hex(len(code)), "permissions": "r-x"},
+              {"name": ".pdata", "virtual_address": "0x2000",
+               "virtual_size": hex(len(pd)), "raw_offset": hex(len(code)),
+               "raw_size": hex(len(pd)), "permissions": "r--"}]}
+    fake = types.SimpleNamespace(is_pe=True, status="ok", structure=st)
+    monkeypatch.setattr(rd, "parse_pe", lambda _d: fake)
+    out = rd.recursive_disassemble(data, seed_from_linear=False)
+    fns = {int(f["va"], 16): f for f in out["functions"]}
+    assert 0x140001040 in fns and fns[0x140001040]["kind"] == "pdata_function"
+    assert out["pdata_roots"] == {"present": True, "entries": 3, "rooted": 1}
+    # without the directory the uncalled function stays unreached
+    st["data_directories"] = []
+    out2 = rd.recursive_disassemble(data, seed_from_linear=False)
+    assert 0x140001040 not in {int(f["va"], 16) for f in out2["functions"]}
+    assert out2["pdata_roots"]["present"] is False

@@ -554,6 +554,27 @@ def recursive_disassemble(data: bytes,
                     break
                 if image.executable(cb):
                     roots.append((cb, "tls_callback", False))
+    # x64 exception directory (.pdata): one RUNTIME_FUNCTION per function,
+    # written by the compiler, so these are real function starts rather
+    # than heuristic seeds.
+    pdata = {"present": False, "entries": 0, "rooted": 0}
+    if is64:
+        for d in st.get("data_directories", []):
+            if d.get("name") == "exception" and _hx(d.get("rva")):
+                pdata["present"] = True
+                rva, size = _hx(d.get("rva")), int(d.get("size") or 0)
+                seen_pd: set[int] = set()
+                for k in range(min(size // 12, 200_000)):
+                    raw = image.read(base + rva + 12 * k, 12)
+                    if not raw or len(raw) < 12:
+                        break
+                    begin, end_, _unw = struct.unpack("<III", raw)
+                    pdata["entries"] += 1
+                    if begin and begin < end_ and begin not in seen_pd \
+                            and image.executable(base + begin):
+                        seen_pd.add(begin)
+                        roots.append((base + begin, "pdata_function", False))
+                pdata["rooted"] = len(seen_pd)
     for r in extra_roots:
         roots.append((r, "analyst_root", False))
 
@@ -600,6 +621,7 @@ def recursive_disassemble(data: bytes,
         })
         builder.descend([(v, "linear_seed", True) for v in seeds])
     out["seeding"] = seeding
+    out["pdata_roots"] = pdata
 
     # Coverage: reached vs unreached bytes per executable region, counted
     # from covered bytes so overlapping blocks never double-count.
