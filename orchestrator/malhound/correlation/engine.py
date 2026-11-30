@@ -116,12 +116,14 @@ def _gather_static(store: Store, sample_id: int) -> dict[str, Any]:
     return {"dlls": dlls, "functions": funcs, "strings": strings}
 
 
-def _gather_dynamic(store: Store, sample_id: int) -> list[dict[str, Any]]:
+def _gather_dynamic(store: Store, run_id: int) -> list[dict[str, Any]]:
+    """Collected runtime events of exactly one run (MH1-EVD-005: runs
+    are never merged; two runs are compared only through the explicit
+    diff feature)."""
     rows = store.db.execute(
         """SELECT e.id, e.run_id, e.category, e.args FROM runtime_events e
-           JOIN analysis_runs r ON r.id = e.run_id
-           WHERE r.sample_id=? AND e.status='collected'
-           ORDER BY e.id""", (sample_id,)).fetchall()
+           WHERE e.run_id=? AND e.status='collected'
+           ORDER BY e.id""", (run_id,)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -148,9 +150,16 @@ def _event_arg_strings(event: dict[str, Any]) -> set[str]:
     return out
 
 
-def correlate_sample(store: Store, sample_id: int) -> list[int]:
+def correlate_sample(store: Store, sample_id: int,
+                     run_id: int | None = None) -> list[int]:
     """Build or refresh hypotheses for one sample from its current static
-    findings and runtime events. Returns the active hypothesis ids.
+    findings and the runtime events of ONE dynamic run. Returns the
+    active hypothesis ids.
+
+    MH1-EVD-005: correlation is scoped to a single dynamic run. With
+    run_id=None the latest completed dynamic run is used; an explicit
+    run_id must belong to this sample. Events from other runs never
+    leak in, so hypotheses built from run A are unaffected by run B.
 
     MH1-EVD-001: matching is argument-aware. A static import alone is an
     indicator; a runtime event only raises confidence when its observed
@@ -169,7 +178,21 @@ def correlate_sample(store: Store, sample_id: int) -> list[int]:
     needs_investigation) is carried to the new version.
     """
     static = _gather_static(store, sample_id)
-    events = _gather_dynamic(store, sample_id)
+    if run_id is None:
+        row = store.db.execute(
+            "SELECT id FROM analysis_runs WHERE sample_id=?"
+            " AND kind='dynamic' AND status='completed'"
+            " ORDER BY id DESC LIMIT 1", (sample_id,)).fetchone()
+        dyn_run = int(row["id"]) if row else None
+    else:
+        row = store.db.execute(
+            "SELECT id FROM analysis_runs WHERE id=? AND sample_id=?"
+            " AND kind='dynamic'", (run_id, sample_id)).fetchone()
+        if row is None:
+            raise ValueError(
+                f"no dynamic run {run_id} for sample {sample_id}")
+        dyn_run = run_id
+    events = _gather_dynamic(store, dyn_run) if dyn_run is not None else []
     existing = {h["kind"]: h
                 for h in store.hypotheses_for(sample_id)}
     corr_run = store.begin_run(sample_id, "correlation")
@@ -261,15 +284,12 @@ def correlate_sample(store: Store, sample_id: int) -> list[int]:
                                        "observed argument matches a static "
                                        "indicator"}})
         if not cat_events:
-            run_row = store.db.execute(
-                "SELECT id FROM analysis_runs WHERE sample_id=?"
-                " AND kind='dynamic' AND status='completed'"
-                " ORDER BY id DESC LIMIT 1", (sample_id,)).fetchone()
-            if run_row:
+            if dyn_run is not None:
                 desired_ev.append({
                     "direction": "missing", "ref_type": "analysis_run",
-                    "ref_id": int(run_row["id"]),
-                    "detail": {"note": "The latest completed dynamic run "
+                    "ref_id": dyn_run,
+                    "detail": {"note": f"Dynamic run #{dyn_run} (the run "
+                                       "this correlation is scoped to) "
                                        "observed no events in this rule's "
                                        "categories; collection coverage is "
                                        "never complete."}})

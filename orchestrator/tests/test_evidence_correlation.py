@@ -84,7 +84,11 @@ def test_matching_arguments_escalate(analyzed):
     assert h["confidence"] == "corroborated"
     assert "software\\badco\\run" in h["confidence_basis"]  # matched values are normalized to lowercase
 
+    # A second distinct matched argument escalates to strong, but only
+    # within ONE run (EVD-005): the events must live in the same run.
     _completed_run_with_events(store, sid, [
+        ("registry", "RegSetValueExA",
+         {"key": "Software\\BadCo\\Run", "value": "svc"}),
         ("file", "CreateFileA", {"path": "C:\\badco\\svc.exe"})])
     correlate_sample(store, sid)
     h = _hyp(store, sid)[0]
@@ -143,3 +147,36 @@ def test_identical_recorrelation_creates_no_new_version(analyzed):
     correlate_sample(store, sid)
     correlate_sample(store, sid)
     assert len(store.hypotheses_for(sid, include_superseded=True)) == 1
+
+
+def test_correlation_scoped_to_one_run(analyzed):
+    """EVD-005: correlation reads exactly one dynamic run. A matching
+    event in run B must not corroborate hypotheses scoped to run A;
+    an explicit run_id for another sample is refused."""
+    store, sid = analyzed
+    _add_static_strings(store, sid, ["Software\\BadCo\\Run"])
+    run_a = _completed_run_with_events(store, sid, [])
+    run_b = _completed_run_with_events(store, sid, [
+        ("registry", "RegSetValueExA",
+         {"key": "Software\\BadCo\\Run", "value": "svc"})])
+
+    correlate_sample(store, sid, run_id=run_a)
+    h = _hyp(store, sid)[0]
+    assert h["confidence"] == "indicator", \
+        "run B events must not leak into a run A correlation"
+    assert all(
+        e["ref_type"] != "runtime_event" for e in h["evidence"]), \
+        "run A has no events, so no runtime_event evidence may be cited"
+
+    # Default scope is the latest completed run (run B): corroborated.
+    correlate_sample(store, sid)
+    h = _hyp(store, sid)[0]
+    assert h["confidence"] == "corroborated"
+
+    # Scoping back to run A re-evaluates against run A only.
+    correlate_sample(store, sid, run_id=run_a)
+    h = _hyp(store, sid)[0]
+    assert h["confidence"] == "indicator"
+
+    with pytest.raises(ValueError):
+        correlate_sample(store, sid, run_id=999999)
