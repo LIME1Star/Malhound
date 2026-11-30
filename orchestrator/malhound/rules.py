@@ -491,6 +491,19 @@ def _feature_match(feat: dict, bundle: dict) -> tuple[bool, dict]:
         corpus = list(bundle["strings"]) + list(bundle["recovered_strings"])
         m = re.search(pat, "\n".join(corpus))
         return bool(m), {"string": pat}
+    if "string_count" in feat:
+        # Count DISTINCT strings (case-insensitive) matching a pattern; the
+        # rule fires at >= min. Used for clusters such as a process-name
+        # blacklist, where one name alone is noise.
+        spec = feat["string_count"]
+        rx = re.compile(spec["pattern"], re.I)
+        corpus = {x.lower() for x in bundle["strings"]}
+        corpus |= {x.lower() for x in bundle["recovered_strings"]}
+        hits = sorted(x for x in corpus if rx.search(x))
+        need = int(spec.get("min", 2))
+        return len(hits) >= need, {"string_count": spec["pattern"],
+                                   "min": need, "matched": len(hits),
+                                   "examples": hits[:12]}
     if "section" in feat:
         ok = feat["section"].lower() in bundle["sections"]
         return ok, {"section": feat["section"]}
