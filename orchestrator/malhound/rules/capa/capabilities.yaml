@@ -77,3 +77,148 @@ description: Contains a second embedded PE image.
 attck: [T1027.009]
 features:
   characteristic: yara:embedded_pe
+---
+name: inject via Early Bird APC
+namespace: process/inject/apc
+description: >-
+  Imports the API set for Early Bird APC injection (create a process, allocate
+  and write remote memory, queue an APC, resume). Import evidence only: it
+  shows the capability is linked in, not that it ran.
+attck: [T1055.004]
+features:
+  and:
+    - or:
+      - api: kernel32.CreateProcessA
+      - api: kernel32.CreateProcessW
+    - api: kernel32.VirtualAllocEx
+    - api: kernel32.WriteProcessMemory
+    - api: kernel32.QueueUserAPC
+    - api: kernel32.ResumeThread
+---
+name: hijack thread context
+namespace: process/inject/thread-hijack
+description: >-
+  Imports Get/SetThreadContext with ResumeThread and remote memory write, the
+  pattern used by entry-point replacement and thread hijacking. Import
+  evidence only.
+attck: [T1055.003, T1055.012]
+features:
+  and:
+    - api: kernel32.GetThreadContext
+    - api: kernel32.SetThreadContext
+    - api: kernel32.ResumeThread
+    - api: kernel32.WriteProcessMemory
+---
+name: hollow a process via NtUnmapViewOfSection
+namespace: process/inject/hollowing
+description: References NtUnmapViewOfSection together with remote memory writes.
+attck: [T1055.012]
+features:
+  and:
+    - string: 'NtUnmapViewOfSection'
+    - api: kernel32.WriteProcessMemory
+---
+name: query debugger state (API)
+namespace: anti-analysis/anti-debugging
+description: >-
+  Calls a documented debugger-detection API, or queries NtQueryInformationProcess
+  with a debugger-related information class name present in strings.
+attck: [T1622]
+features:
+  or:
+    - api: kernel32.IsDebuggerPresent
+    - api: kernel32.CheckRemoteDebuggerPresent
+    - and:
+      - string: 'NtQueryInformationProcess'
+      - string: '(?i)ProcessDebug(Port|Flags|ObjectHandle)|debugger attached'
+---
+name: read PEB BeingDebugged directly
+namespace: anti-analysis/anti-debugging
+description: >-
+  Code reads the PEB through the segment register and tests the
+  BeingDebugged byte (yara:peb_beingdebugged_check). Bytes only: a code
+  pattern, not proof the check is reachable.
+attck: [T1622]
+features:
+  characteristic: yara:peb_beingdebugged_check
+---
+name: check sandbox resources (CPU, RAM, uptime)
+namespace: anti-analysis/anti-vm
+description: >-
+  Imports the APIs that read CPU count, physical memory and uptime, the usual
+  low-resource sandbox checks. Common in benign software too.
+attck: [T1497.001]
+features:
+  and:
+    - api: kernel32.GetSystemInfo
+    - api: kernel32.GlobalMemoryStatusEx
+    - api: kernel32.GetTickCount64
+---
+name: check for user activity (cursor movement)
+namespace: anti-analysis/anti-sandbox
+description: Samples the cursor position (GetCursorPos) and sleeps between samples.
+attck: [T1497.002]
+features:
+  and:
+    - api: user32.GetCursorPos
+    - api: kernel32.Sleep
+    - or:
+      - string: '(?i)cursor.{0,12}(did not|not) mo'
+      - string: '(?i)mouse'
+---
+name: list analysis-tool and VM process names
+namespace: anti-analysis/anti-analysis-tools
+description: >-
+  Contains a cluster of analysis tool, debugger or VM guest process names
+  (ASCII or UTF-16) together with a process-enumeration API. A cluster of five
+  or more is a blacklist indicator; the strings alone do not show it is used.
+attck: [T1497.001, T1057]
+features:
+  and:
+    - or:
+      - api: kernel32.CreateToolhelp32Snapshot
+      - api: psapi.EnumProcesses
+    - string_count:
+        pattern: '^(x64dbg|x32dbg|ollydbg|idaq?(64)?|wireshark|procmon(64)?|procexp(64)?|processhacker|systeminformer|pestudio|pe-bear|die|peid|lordpe|importrec|regshot|apimonitor|fiddler|dnspy|scylla|cff explorer|windbg|immunitydebugger|vboxservice|vboxtray|vmwaretray|vmwareuser|vmtoolsd|evmtoolsd|vmacthlp|qemu-ga|prl_tools|httpdebugger|tcpview|autoruns(64)?)(\.exe)?$'
+        min: 5
+---
+name: patch ETW event writing
+namespace: defense-evasion/etw
+description: >-
+  Names EtwEventWrite or NtTraceEvent next to memory-protection APIs, the
+  pattern for disabling ETW by patching ntdll in memory.
+attck: [T1562.006]
+features:
+  and:
+    - string: 'EtwEventWrite|NtTraceEvent'
+    - or:
+      - api: kernel32.VirtualProtect
+      - api: kernel32.VirtualProtectEx
+---
+name: patch AMSI scan functions
+namespace: defense-evasion/amsi
+description: >-
+  Loads amsi.dll and names AmsiScanBuffer or AmsiOpenSession with
+  memory-protection APIs, the pattern for AMSI bypass by in-memory patching.
+attck: [T1562.001]
+features:
+  and:
+    - string: '(?i)amsi\.dll'
+    - string: 'AmsiScanBuffer|AmsiOpenSession'
+    - api: kernel32.LoadLibraryA
+    - or:
+      - api: kernel32.VirtualProtect
+      - api: kernel32.VirtualProtectEx
+---
+name: reload clean ntdll from disk (unhooking)
+namespace: defense-evasion/unhook
+description: >-
+  Builds a path to ntdll.dll, reads the file, and has memory-protection APIs:
+  consistent with overwriting the loaded ntdll .text with a clean copy.
+attck: [T1562.001, T1027.007]
+features:
+  and:
+    - string: '(?i)[\\/]ntdll\.dll'
+    - string: '(?m)^\.text$'
+    - api: kernel32.ReadFile
+    - api: kernel32.VirtualProtect

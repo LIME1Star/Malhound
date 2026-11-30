@@ -45,3 +45,16 @@ rule suspicious_url_scheme : network {
     condition:
         any of them
 }
+
+rule peb_beingdebugged_check : anti_debug {
+    meta:
+        description = "Reads the PEB through gs:[0x60] / fs:[0x30] and tests the BeingDebugged byte at PEB+2"
+        author = "malhound"
+    strings:
+        $x64a = { 65 48 8B ?? 25 60 00 00 00 [0-16] 80 ?? 02 00 }
+        $x64b = { 65 48 8B ?? 25 60 00 00 00 [0-16] 0F B6 ?? 02 }
+        $x86a = { 64 A1 30 00 00 00 [0-16] 80 ?? 02 00 }
+        $x86b = { 64 A1 30 00 00 00 [0-16] 0F B6 ?? 02 }
+    condition:
+        any of them
+}
