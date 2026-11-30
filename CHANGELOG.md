@@ -2,7 +2,7 @@
 
 ## 0.4.0 (pre-1.0, static-analysis depth)
 
-Goal of this release: make the static pipeline reproduce what a manual reverse-engineering pass found on one unknown x64 loader. It is a pre-release. Everything below was checked on that one sample plus synthetic tests (346 Python tests), not on a range of malware.
+Goal of this release: make the static pipeline reproduce what a manual reverse-engineering pass found on one unknown x64 loader. It is a pre-1.0 release. Everything below was checked on that one sample plus synthetic tests (346 Python tests), not on a range of malware.
 
 New
 - Static trial decryption (blobscan): windowed entropy regions, key-candidate pairing and RC4/XOR trial decryption with prefix screening. Findings are labeled "recovered by trial decryption (static)". Only hashes of the key, blob and payload are stored, never the bytes. Nothing is executed.
