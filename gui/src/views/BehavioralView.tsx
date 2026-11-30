@@ -49,12 +49,40 @@ function StateChip({ state }: { state: string }) {
   return <span className={`chip ${cls}`}>{state}</span>;
 }
 
+// One-line summary of an evidence row's recorded detail. The detail is
+// a JSON snapshot of the referenced fact; never trust a missing field.
+function evDetail(e: any): string {
+  const d = e.ref_detail || {};
+  if (d.note) return String(d.note);
+  if (e.ref_type === "finding")
+    return `${d.dll ?? "?"}: ${(d.functions ?? []).join(", ")}`;
+  if (e.ref_type === "runtime_event")
+    return (
+      `${d.category ?? "?"}` +
+      (d.matched_argument
+        ? ` - matched "${d.matched_argument}"`
+        : " - no argument matched a static indicator") +
+      (d.run_id != null ? ` - run #${d.run_id}` : "")
+    );
+  return JSON.stringify(d).slice(0, 200);
+}
+
+// Where an evidence reference can be inspected.
+const EV_TARGET: Record<string, string> = {
+  finding: "Evidence Explorer",
+  runtime_event: "Runtime Analysis",
+  analysis_run: "Runtime Analysis",
+  sample: "Evidence Explorer",
+};
+
 function HypothesisCard({
   h,
   onState,
+  onEvidenceNav,
 }: {
   h: Hypothesis;
   onState: (id: number, state: string) => void;
+  onEvidenceNav?: (e: any) => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -82,14 +110,19 @@ function HypothesisCard({
           ) : (
             <div className="evtree">
               {h.evidence.map((e: any) => (
-                <div key={e.id} className="evrow">
+                <button
+                  key={e.id}
+                  className="evrow evlink"
+                  title={`Open in ${EV_TARGET[e.ref_type] ?? "Evidence Explorer"}`}
+                  onClick={() => onEvidenceNav?.(e)}
+                >
                   <span
                     className={`chip ${
-                      e.direction === "supports"
+                      e.direction === "supporting"
                         ? "ok"
-                        : e.direction === "contradicts"
+                        : e.direction === "contradicting"
                         ? "bad"
-                        : ""
+                        : "warn"
                     }`}
                   >
                     {e.direction}
@@ -97,8 +130,8 @@ function HypothesisCard({
                   <span className="evop mono">
                     {e.ref_type} #{e.ref_id}
                   </span>{" "}
-                  <span className="note">{e.note}</span>
-                </div>
+                  <span className="note">{evDetail(e)}</span>
+                </button>
               ))}
             </div>
           )}
@@ -128,10 +161,12 @@ export function BehavioralView({
   sample,
   findings,
   onRan,
+  onEvidenceNav,
 }: {
   sample: Sample | null;
   findings: Finding[];
   onRan?: () => void;
+  onEvidenceNav?: (e: any) => void;
 }) {
   const [hyps, setHyps] = useState<Hypothesis[]>([]);
   const [error, setError] = useState("");
@@ -176,7 +211,12 @@ export function BehavioralView({
         </div>
       ) : (
         hyps.map((h) => (
-          <HypothesisCard key={h.id} h={h} onState={setState} />
+          <HypothesisCard
+            key={h.id}
+            h={h}
+            onState={setState}
+            onEvidenceNav={onEvidenceNav}
+          />
         ))
       )}
 

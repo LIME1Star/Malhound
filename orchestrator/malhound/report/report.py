@@ -204,7 +204,8 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
     ]
     for s in data["samples"]:
         i = s["identity"]
-        p.append("<div class='card'><h2>Sample: " + _esc(i["file_name"]) + "</h2>")
+        p.append(f"<div class='card'><a id='sample-{s['sample_id']}'></a>"
+                 "<h2>Sample: " + _esc(i["file_name"]) + "</h2>")
         p.append("<table><tr><th>SHA-256</th><th>MD5</th><th>SHA-1</th>"
                  "<th>Size</th><th>Status</th></tr>")
         p.append(f"<tr><td><code>{_esc(i['sha256'])}</code></td>"
@@ -254,6 +255,16 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
             for rule in s["yara_rules"]:
                 p.append(f"<li><code>{_esc(rule)}</code></li>")
             p.append("</ul>")
+
+        # Per-finding anchors so evidence references elsewhere in the
+        # report are clickable and land on a resolvable row.
+        p.append("<h3>Finding index</h3><table>"
+                 "<tr><th>ID</th><th>Stage</th><th>Kind</th></tr>")
+        for f in s["static_findings"]:
+            p.append(f"<tr><td><a id='finding-{f['id']}'></a>{f['id']}</td>"
+                     f"<td>{_esc(f['stage'])}</td>"
+                     f"<td>{_esc(f['kind'])}</td></tr>")
+        p.append("</table>")
 
         p.append("<h3>Static findings (tool-generated)</h3>")
         runs = s.get("static_runs", [])
@@ -353,8 +364,8 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
         if s["runtime_runs"]:
             p.append("<h3>Runtime runs (tool-generated)</h3><ul>")
             for r in s["runtime_runs"]:
-                p.append(f"<li>run {r['id']} on {_esc(r['vm_profile'])}: "
-                         f"{_esc(r['status'])}</li>")
+                p.append(f"<li><a id='run-{r['id']}'></a>run {r['id']} on "
+                         f"{_esc(r['vm_profile'])}: {_esc(r['status'])}</li>")
             p.append("</ul>")
 
         if s["hypotheses"]:
@@ -375,8 +386,23 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                 if h["evidence"]:
                     p.append("<ul>")
                     for e in h["evidence"]:
-                        p.append(f"<li>({_esc(e['direction'])}, "
-                                 f"{_esc(e['ref_type'])}) "
+                        rt, rid = e["ref_type"], e["ref_id"]
+                        det = e["ref_detail"] or {}
+                        if rt == "finding":
+                            ref = (f"<a href='#finding-{rid}'>"
+                                   f"finding #{rid}</a>")
+                        elif rt == "runtime_event" and det.get("run_id"):
+                            ref = (f"runtime event #{rid} "
+                                   f"(<a href='#run-{det['run_id']}'>"
+                                   f"run #{det['run_id']}</a>)")
+                        elif rt == "analysis_run":
+                            ref = f"<a href='#run-{rid}'>run #{rid}</a>"
+                        elif rt == "sample":
+                            ref = (f"<a href='#sample-{rid}'>"
+                                   f"sample #{rid}</a>")
+                        else:
+                            ref = f"{_esc(rt)} #{rid}"
+                        p.append(f"<li>({_esc(e['direction'])}, {ref}) "
                                  f"{_esc(json.dumps(e['ref_detail'])[:200])}</li>")
                     p.append("</ul>")
                 p.append("</div>")

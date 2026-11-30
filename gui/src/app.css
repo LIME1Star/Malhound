@@ -730,3 +730,12 @@ td .mono, td.mono { color: var(--info); }
 .glegend { font-size: 11px; line-height: 1.5; }
 .gkeys { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 3px 0; }
 .gkeys i { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px; }
+
+/* Clickable evidence rows (Behavioral Analysis) and focus targets
+   (Evidence Explorer finding, Runtime timeline event). */
+.evlink { display: block; width: 100%; text-align: left; background: none;
+  border: 0; cursor: pointer; }
+.evlink:hover { color: var(--text-strong); }
+.evlink:hover .evop { text-decoration: underline; }
+.finding.focus { outline: 1px solid var(--warn, #d29922); border-radius: 4px; }
+.tlrow.focus { background: rgba(210, 153, 34, 0.15); }

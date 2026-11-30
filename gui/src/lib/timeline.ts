@@ -4,6 +4,7 @@
 // the view derives one from the real columns, never invents values.
 
 export interface RtEvent {
+  id?: number;
   ts: number;
   process?: string | null;
   category: string;

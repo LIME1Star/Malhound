@@ -86,7 +86,15 @@ const RUN_HOOKS: [string, string][] = [
   ["network", "connect, send"],
 ];
 
-export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
+export function RuntimeWorkspace({
+  sample,
+  focusRunId,
+  focusEventId,
+}: {
+  sample: Sample | null;
+  focusRunId?: number | null;
+  focusEventId?: number | null;
+}) {
   const [profiles, setProfiles] = useState<VmProfile[]>([]);
   const [sel, setSel] = useState("");
   const [form, setForm] = useState<VmProfile>({
@@ -124,6 +132,11 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
     }
     api.timeline(runSel).then(setEvents).catch(() => setEvents([]));
   }, [runSel]);
+
+  // A clicked evidence row lands here: select the run it cites.
+  useEffect(() => {
+    if (focusRunId != null) setRunSel(focusRunId);
+  }, [focusRunId]);
 
   const pick = (name: string) => {
     setSel(name);
@@ -400,7 +413,11 @@ export function RuntimeWorkspace({ sample }: { sample: Sample | null }) {
             events == null ? (
               <div className="empty">Loading…</div>
             ) : (
-              <Timeline run={runSel} events={events} />
+              <Timeline
+                run={runSel}
+                events={events}
+                focusEventId={focusEventId}
+              />
             )
           )}
         </div>

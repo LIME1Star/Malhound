@@ -44,6 +44,30 @@ export default function App() {
   );
   const [findings, setFindings] = useState<Finding[]>([]);
   const [error, setError] = useState<string>("");
+  // Where a clicked evidence row should land: the finding to highlight
+  // in Evidence Explorer, or the run/event to show in Runtime Analysis.
+  const [evFocus, setEvFocus] = useState<{
+    findingId?: number;
+    runId?: number;
+    eventId?: number;
+  } | null>(null);
+
+  const onEvidenceNav = useCallback((e: any) => {
+    const d = e.ref_detail || {};
+    if (e.ref_type === "finding") {
+      setEvFocus({ findingId: e.ref_id });
+      setWs("Evidence Explorer");
+    } else if (e.ref_type === "runtime_event") {
+      setEvFocus({ runId: d.run_id ?? undefined, eventId: e.ref_id });
+      setWs("Runtime Analysis");
+    } else if (e.ref_type === "analysis_run") {
+      setEvFocus({ runId: e.ref_id });
+      setWs("Runtime Analysis");
+    } else {
+      setEvFocus(null);
+      setWs("Evidence Explorer");
+    }
+  }, []);
 
   const refresh = useCallback(() => {
     if (!sample) {
@@ -100,12 +124,28 @@ export default function App() {
           <ControlFlow sample={sample} findings={findings} />
         )}
         {ws === "Behavioral Analysis" && (
-          <BehavioralView sample={sample} findings={findings} onRan={refresh} />
+          <BehavioralView
+            sample={sample}
+            findings={findings}
+            onRan={refresh}
+            onEvidenceNav={onEvidenceNav}
+          />
         )}
         {ws === "Evidence Explorer" && (
-          <EvidenceView sample={sample} findings={findings} onRan={refresh} />
+          <EvidenceView
+            sample={sample}
+            findings={findings}
+            onRan={refresh}
+            focusFindingId={evFocus?.findingId ?? null}
+          />
         )}
-        {ws === "Runtime Analysis" && <RuntimeWorkspace sample={sample} />}
+        {ws === "Runtime Analysis" && (
+          <RuntimeWorkspace
+            sample={sample}
+            focusRunId={evFocus?.runId ?? null}
+            focusEventId={evFocus?.eventId ?? null}
+          />
+        )}
         {ws === "Report Viewer" && <ReportWorkspace sample={sample} />}
       </main>
       <footer className="statusbar">

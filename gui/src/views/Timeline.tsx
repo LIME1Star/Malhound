@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   RtEvent, categoryCounts, filterEvents, parseArgs, relTime, summarizeArgs,
 } from "../lib/timeline";
@@ -9,7 +9,15 @@ const SHOW = 500;
 // filter, a "problems only" switch (partial/error events), relative
 // time, derived one-line argument summary, expandable full args. When
 // more events match than are shown, the count says so.
-export function Timeline({ run, events }: { run: number; events: RtEvent[] }) {
+export function Timeline({
+  run,
+  events,
+  focusEventId,
+}: {
+  run: number;
+  events: RtEvent[];
+  focusEventId?: number | null;
+}) {
   const [cats, setCats] = useState<Set<string>>(new Set());
   const [kw, setKw] = useState("");
   const [problems, setProblems] = useState(false);
@@ -30,6 +38,18 @@ export function Timeline({ run, events }: { run: number; events: RtEvent[] }) {
     n.has(c) ? n.delete(c) : n.add(c);
     setCats(n);
   };
+
+  // A clicked evidence row lands here: highlight and expand the event.
+  const focusIdx = useMemo(
+    () =>
+      focusEventId == null
+        ? null
+        : shown.findIndex((e: any) => e.id === focusEventId),
+    [shown, focusEventId]
+  );
+  useEffect(() => {
+    if (focusIdx != null && focusIdx >= 0) setOpen(focusIdx);
+  }, [focusIdx]);
 
   return (
     <div className="timeline">
@@ -80,7 +100,11 @@ export function Timeline({ run, events }: { run: number; events: RtEvent[] }) {
           {shown.slice(0, SHOW).map((e, i) => (
             <React.Fragment key={i}>
               <div
-                className={"tlrow mono " + (e.status ?? "collected")}
+                className={
+                  "tlrow mono " +
+                  (e.status ?? "collected") +
+                  (focusIdx === i ? " focus" : "")
+                }
                 onClick={() => setOpen(open === i ? null : i)}
               >
                 <span className="tlt">{relTime(e.ts, t0)}</span>

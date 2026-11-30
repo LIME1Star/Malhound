@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Finding, Sample } from "../lib/types";
 import { Icon } from "../icons";
@@ -71,8 +71,20 @@ function summarize(f: Finding): string {
   }
 }
 
-function FindingRow({ f, sample }: { f: Finding; sample: Sample }) {
-  const [open, setOpen] = useState(false);
+function FindingRow({
+  f,
+  sample,
+  focused,
+}: {
+  f: Finding;
+  sample: Sample;
+  focused?: boolean;
+}) {
+  const [open, setOpen] = useState(!!focused);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView({ block: "center" });
+  }, [focused]);
   const [notes, setNotes] = useState<any[] | null>(null);
   const [draft, setDraft] = useState("");
 
@@ -88,7 +100,7 @@ function FindingRow({ f, sample }: { f: Finding; sample: Sample }) {
   };
 
   return (
-    <div className="finding">
+    <div className={"finding" + (focused ? " focus" : "")} ref={ref}>
       <button className="finding-head" onClick={toggle}>
         <span className={`chev ${open ? "open" : ""}`}>
           <Icon name="chevron" size={12} />
@@ -151,10 +163,12 @@ export function EvidenceView({
   sample,
   findings,
   onRan,
+  focusFindingId,
 }: {
   sample: Sample | null;
   findings: Finding[];
   onRan?: () => void;
+  focusFindingId?: number | null;
 }) {
   const [stageFilter, setStageFilter] = useState<string>("");
   const [q, setQ] = useState("");
@@ -223,7 +237,12 @@ export function EvidenceView({
       ) : (
         <div className="card" style={{ padding: "4px 12px" }}>
           {rows.map((f) => (
-            <FindingRow key={f.id} f={f} sample={sample} />
+            <FindingRow
+              key={f.id}
+              f={f}
+              sample={sample}
+              focused={f.id === focusFindingId}
+            />
           ))}
         </div>
       )}
