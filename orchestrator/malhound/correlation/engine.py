@@ -176,7 +176,6 @@ def correlate_sample(store: Store, sample_id: int) -> list[int]:
     active: list[int] = []
 
     for kind, rule in _RULES.items():
-        hit_dlls = static["dlls"] & rule["imports"]
         hit_funcs = static["functions"] & rule["functions"]
         cat_events = [e for e in events
                       if e["category"] in rule["event_categories"]]
@@ -230,10 +229,13 @@ def correlate_sample(store: Store, sample_id: int) -> list[int]:
         for f in store.findings_for(sample_id, "imports"):
             d = f["data"]
             if f["kind"] in ("imported_dll", "delay_imported_dll") and (
-                    d.get("dll", "").lower() in hit_dlls):
+                    d.get("dll", "").lower() in rule["imports"]):
                 relevant = [fn for fn in d.get("functions", [])
                             if fn.get("name", "").lower() in hit_funcs]
-                if relevant or d.get("dll", "").lower() in rule["imports"]:
+                # A DLL row with zero relevant functions contributed
+                # nothing to this hypothesis; citing it as supporting
+                # evidence would be noise.
+                if relevant:
                     desired_ev.append({
                         "direction": "supporting", "ref_type": "finding",
                         "ref_id": f["id"],
