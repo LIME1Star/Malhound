@@ -20,6 +20,11 @@ above `indicator` (an unrelated `file` event does not corroborate a
 networking hypothesis, and a file event whose path appears nowhere in
 the sample does not corroborate a persistence one).
 
+Correlation is scoped to **one dynamic run** (MH1-EVD-005): the latest
+completed run by default, or an explicit run. Events from other runs
+never leak in; runs are compared only through the explicit diff
+feature.
+
 Coverage caveat, stated on every runtime-backed hypothesis:
 instrumentation coverage is never complete, so absence of further
 events is not evidence of absence.
@@ -32,8 +37,14 @@ Every evidence row references a real, resolvable record:
 - `runtime_event` — the actual observed event row (with the matched
   argument recorded in the detail, or an explicit note that no argument
   matched).
-- `analysis_run` — on `missing` evidence: the latest completed dynamic
-  run that was searched and showed no events in the rule's categories.
+- `analysis_run` — on `contradicting` evidence: the scoped run, when
+  its hook summary shows the relevant telemetry was attached and no
+  events in the rule's categories were observed. This counts against
+  the indicator within that run only (coverage is never complete) and
+  never lowers confidence by itself. On `missing` evidence: the scoped
+  run, when it showed no events and either its hooks for those
+  categories failed to attach (the limitation is stated) or no hook
+  summary was recorded.
 - `sample` — on `missing` evidence when no dynamic run exists yet: the
   scope of the (empty) search.
 

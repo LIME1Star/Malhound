@@ -116,6 +116,50 @@ def _gather_static(store: Store, sample_id: int) -> dict[str, Any]:
     return {"dlls": dlls, "functions": funcs, "strings": strings}
 
 
+# Telemetry categories and the guest-agent hook functions that feed them
+# (mirror of dynamic/agent.py; keep in sync). Used to tell "the hook was
+# attached and saw nothing" apart from "the hook failed, so nothing
+# could be seen" (MH1-EVD-003).
+_HOOKS_BY_CATEGORY: dict[str, set[str]] = {
+    "process": {"createprocessw", "createremotethread"},
+    "file": {"createfilew", "writefile"},
+    "memory": {"virtualalloc", "virtualprotect"},
+    "registry": {"regsetvalueexw", "regcreatekeyexw"},
+    "network": {"connect", "send"},
+}
+
+
+def _hook_coverage(store: Store, run_id: int,
+                   categories: set[str]) -> tuple[set[str], set[str]]:
+    """Split categories into (hook attached, hook failed) for one run,
+    from its hook_summary agent event. Returns two empty sets when the
+    run recorded no hook summary (hook state unknown)."""
+    rows = store.db.execute(
+        "SELECT args FROM runtime_events WHERE run_id=?"
+        " AND operation='hook_summary'", (run_id,)).fetchall()
+    if not rows:
+        return set(), set()
+    failed_fns: set[str] = set()
+    for r in rows:
+        try:
+            args = json.loads(r["args"]) if isinstance(
+                r["args"], str) else r["args"]
+        except Exception:
+            continue
+        failed_fns |= {str(f).lower() for f in (args.get("failed") or [])}
+    active: set[str] = set()
+    failed: set[str] = set()
+    for cat in categories:
+        funcs = _HOOKS_BY_CATEGORY.get(cat)
+        if not funcs:
+            continue  # no hook mapping known: state stays unknown
+        if funcs <= failed_fns:
+            failed.add(cat)
+        else:
+            active.add(cat)
+    return active, failed
+
+
 def _gather_dynamic(store: Store, run_id: int) -> list[dict[str, Any]]:
     """Collected runtime events of exactly one run (MH1-EVD-005: runs
     are never merged; two runs are compared only through the explicit
@@ -284,7 +328,39 @@ def correlate_sample(store: Store, sample_id: int,
                                        "observed argument matches a static "
                                        "indicator"}})
         if not cat_events:
-            if dyn_run is not None:
+            # MH1-EVD-003: an attached hook that observed nothing counts
+            # against the static indicator (contradicting, scoped to this
+            # run); a failed hook means the behavior was never observable
+            # (missing, with the limitation stated).
+            active_hooks, failed_hooks = (
+                _hook_coverage(store, dyn_run, rule["event_categories"])
+                if dyn_run is not None else (set(), set()))
+            if dyn_run is not None and active_hooks:
+                desired_ev.append({
+                    "direction": "contradicting",
+                    "ref_type": "analysis_run",
+                    "ref_id": dyn_run,
+                    "detail": {
+                        "note": f"In run #{dyn_run}, "
+                                f"{', '.join(sorted(active_hooks))} "
+                                "telemetry was attached and observed no "
+                                "events in this rule's categories. This "
+                                "counts against the indicator within this "
+                                "run only: collection coverage is never "
+                                "complete, so it does not disprove the "
+                                "behavior.",
+                        "categories_observed_empty": sorted(active_hooks)}})
+            if dyn_run is not None and failed_hooks:
+                desired_ev.append({
+                    "direction": "missing", "ref_type": "analysis_run",
+                    "ref_id": dyn_run,
+                    "detail": {
+                        "note": f"In run #{dyn_run} the hooks for "
+                                f"{', '.join(sorted(failed_hooks))} failed "
+                                "to attach, so this behavior was not "
+                                "observable in that run.",
+                        "categories_unobservable": sorted(failed_hooks)}})
+            if dyn_run is not None and not active_hooks and not failed_hooks:
                 desired_ev.append({
                     "direction": "missing", "ref_type": "analysis_run",
                     "ref_id": dyn_run,
@@ -293,7 +369,7 @@ def correlate_sample(store: Store, sample_id: int,
                                        "observed no events in this rule's "
                                        "categories; collection coverage is "
                                        "never complete."}})
-            else:
+            if dyn_run is None:
                 desired_ev.append({
                     "direction": "missing", "ref_type": "sample",
                     "ref_id": sample_id,

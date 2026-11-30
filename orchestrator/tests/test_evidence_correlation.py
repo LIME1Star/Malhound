@@ -180,3 +180,64 @@ def test_correlation_scoped_to_one_run(analyzed):
 
     with pytest.raises(ValueError):
         correlate_sample(store, sid, run_id=999999)
+
+
+def _hook_summary(store, rid, attached=10, failed=()):
+    store.db.execute(
+        "INSERT INTO runtime_events (run_id, ts, category, operation,"
+        " args, status) VALUES (?, 0.5, 'agent', 'hook_summary', ?,"
+        " 'collected')",
+        (rid, json.dumps({"attached": attached, "failed": list(failed)})))
+    store.db.commit()
+
+
+def test_active_hook_with_zero_events_contradicts(analyzed):
+    """EVD-003: a completed run whose registry hook attached and which
+    observed no registry events adds a contradicting (in-this-run)
+    evidence row to the persistence hypothesis, with the telemetry
+    caveat stated."""
+    store, sid = analyzed
+    rid = _completed_run_with_events(store, sid, [])
+    _hook_summary(store, rid)
+    correlate_sample(store, sid)
+    h = _hyp(store, sid)[0]
+    contra = [e for e in h["evidence"] if e["direction"] == "contradicting"]
+    assert contra, "expected contradicting evidence"
+    assert contra[0]["ref_type"] == "analysis_run"
+    assert contra[0]["ref_id"] == rid
+    assert "registry" in contra[0]["ref_detail"]["categories_observed_empty"]
+    assert "never complete" in contra[0]["ref_detail"]["note"]
+    # confidence is unchanged: contradicting-in-this-run informs the
+    # analyst, it does not auto-demote the hypothesis
+    assert h["confidence"] == "indicator"
+
+
+def test_failed_hook_shows_limitation_not_contradiction(analyzed):
+    """EVD-003: with the registry hooks failed, no contradicting row is
+    emitted; a missing row states the collection failure instead."""
+    store, sid = analyzed
+    rid = _completed_run_with_events(store, sid, [])
+    _hook_summary(store, rid, attached=8,
+                  failed=["RegSetValueExW", "RegCreateKeyExW"])
+    correlate_sample(store, sid)
+    h = _hyp(store, sid)[0]
+    # persistence spans registry + file: the failed registry hooks give
+    # a missing row, while the attached file hook still contradicts.
+    contra = [e for e in h["evidence"] if e["direction"] == "contradicting"]
+    assert contra and \
+        contra[0]["ref_detail"]["categories_observed_empty"] == ["file"]
+    missing = [e for e in h["evidence"] if e["direction"] == "missing"]
+    assert missing and "failed to attach" in missing[0]["ref_detail"]["note"]
+    assert missing[0]["ref_detail"]["categories_unobservable"] == ["registry"]
+
+
+def test_no_hook_summary_keeps_plain_missing(analyzed):
+    """EVD-003: a run without a hook summary cannot prove its hooks were
+    active, so empty categories stay a plain missing row."""
+    store, sid = analyzed
+    rid = _completed_run_with_events(store, sid, [])
+    correlate_sample(store, sid)
+    h = _hyp(store, sid)[0]
+    assert not [e for e in h["evidence"] if e["direction"] == "contradicting"]
+    missing = [e for e in h["evidence"] if e["direction"] == "missing"]
+    assert missing and missing[0]["ref_id"] == rid
