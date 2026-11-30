@@ -88,6 +88,91 @@ _RULES: dict[str, dict[str, Any]] = {
 }
 
 
+# Static capability rules (rules/capa) feed these hypothesis kinds. Namespace
+# prefix -> (kind, explanation). Always source "static", confidence
+# "indicator": a rule match on file content shows capability, not behavior.
+_CAPABILITY_HYPOTHESES: list[tuple[tuple[str, ...], str, str]] = [
+    (("anti-analysis/anti-debugging", "anti-analysis/anti-vm",
+      "anti-analysis/anti-sandbox", "anti-analysis/anti-analysis-tools"),
+     "possible_anti_analysis",
+     "Static rules matched debugger, VM, sandbox or analysis-tool checks, "
+     "consistent with code that tries to detect or avoid analysis."),
+    (("defense-evasion/",),
+     "possible_defense_evasion",
+     "Static rules matched strings and APIs consistent with disabling or "
+     "bypassing ETW, AMSI or API hooks."),
+    (("data-manipulation/encryption", "anti-analysis/embedded-data",
+      "linking/hashed-api", "communication/http"),
+     "possible_embedded_payload",
+     "Static rules matched an embedded high-entropy blob and, where a key "
+     "sat next to it, a payload recovered by trial decryption. The payload "
+     "was never executed."),
+]
+
+
+def _capability_hypotheses(store: Store, sample_id: int, dyn_run,
+                           corr_run: int, existing: dict) -> list[int]:
+    caps_f = [f for f in store.findings_for(sample_id, "rules")
+              if f["kind"] == "capabilities"]
+    if not caps_f:
+        return []
+    f = caps_f[-1]
+    out: list[int] = []
+    for prefixes, kind, explanation in _CAPABILITY_HYPOTHESES:
+        hits = [c for c in f["data"].get("capabilities", [])
+                if c.get("namespace", "").startswith(prefixes)]
+        if not hits:
+            continue
+        names = sorted(c["capability"] for c in hits)
+        basis = ("Rule match on static file content (capability rules: "
+                 + "; ".join(names) + "). Shows the capability is present "
+                 "in the file, not that it ran.")
+        ev = [{"direction": "supporting", "ref_type": "finding",
+               "ref_id": f["id"],
+               "detail": {"capabilities": names,
+                          "attck": sorted({a for c in hits
+                                           for a in c.get("attck", [])})}}]
+        if dyn_run is None:
+            ev.append({"direction": "missing", "ref_type": "sample",
+                       "ref_id": sample_id,
+                       "detail": {"note": "No dynamic run has observed this "
+                                          "sample; runtime confirmation is "
+                                          "unavailable so far."}})
+        else:
+            ev.append({"direction": "missing", "ref_type": "analysis_run",
+                       "ref_id": dyn_run,
+                       "detail": {"note": "Static rule match only; run "
+                                          f"#{dyn_run} was not matched "
+                                          "against this capability."}})
+        old = existing.get(kind)
+        if old:
+            same = (old["source"] == "static"
+                    and old["confidence"] == "indicator"
+                    and old["explanation"] == explanation
+                    and old["confidence_basis"] == basis
+                    and sorted((e["direction"], e["ref_type"],
+                                json.dumps(e["ref_detail"], sort_keys=True))
+                               for e in old.get("evidence", []))
+                    == sorted((e["direction"], e["ref_type"],
+                               json.dumps(e["detail"], sort_keys=True))
+                              for e in ev))
+            if same:
+                out.append(old["id"])
+                continue
+            store.supersede_hypothesis(old["id"])
+        hid = store.add_hypothesis(
+            sample_id, kind=kind, explanation=explanation, source="static",
+            confidence="indicator", confidence_basis=basis,
+            state=old["state"] if old else "proposed",
+            correlation_run_id=corr_run)
+        for e in ev:
+            store.add_evidence(hid, direction=e["direction"],
+                               ref_type=e["ref_type"], ref_id=e["ref_id"],
+                               detail=e["detail"])
+        out.append(hid)
+    return out
+
+
 def _gather_static(store: Store, sample_id: int) -> dict[str, Any]:
     dlls, funcs = set(), set()
     for f in store.findings_for(sample_id, "imports"):
@@ -405,5 +490,7 @@ def correlate_sample(store: Store, sample_id: int,
                 ref_id=ev["ref_id"], detail=ev["detail"])
         active.append(hid)
 
+    active.extend(_capability_hypotheses(store, sample_id, dyn_run,
+                                         corr_run, existing))
     store.end_run(corr_run, "completed")
     return active
