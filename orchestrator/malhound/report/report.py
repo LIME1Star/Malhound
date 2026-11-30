@@ -256,6 +256,49 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                 p.append(f"<li><code>{_esc(rule)}</code></li>")
             p.append("</ul>")
 
+        caps = [c for f in s["static_findings"] if f["kind"] == "capabilities"
+                for c in f["data"].get("capabilities", [])]
+        if caps:
+            p.append("<h3>Capability rule matches (static indicators)</h3>"
+                     "<p class='warn'>Rule matches on file content. They show "
+                     "a capability is present, not that it ran.</p><table>"
+                     "<tr><th>Capability</th><th>ATT&amp;CK</th></tr>")
+            for c in caps:
+                p.append(f"<tr><td>{_esc(c['capability'])}</td><td>"
+                         f"{_esc(', '.join(c.get('attck', [])))}</td></tr>")
+            p.append("</table>")
+        for f in s["static_findings"]:
+            if f["kind"] == "trial_decryption":
+                for t in f["data"].get("recovered", []):
+                    pl = t.get("payload", {})
+                    p.append(
+                        "<h3>Recovered by trial decryption (static)</h3>"
+                        f"<p class='warn'>{_esc(t.get('label', ''))}</p>"
+                        f"<p>Region offset {t['region']['offset']:#x}, "
+                        f"{t['region']['size']} bytes; method "
+                        f"{_esc(t['method'])}; key of {t['key_len']} bytes "
+                        f"{_esc(t['key_side'])} the blob (sha256 "
+                        f"{_esc(t['key_sha256'][:16])}...); recognised as "
+                        f"{_esc(t['reason'])}. Payload sha256 "
+                        f"{_esc(pl.get('sha256', ''))}.</p>")
+                    if pl.get("api_hash_resolutions"):
+                        p.append("<table><tr><th>Offset</th><th>Hash</th>"
+                                 "<th>API</th></tr>")
+                        for r in pl["api_hash_resolutions"]:
+                            p.append(f"<tr><td>{r['offset']:#x}</td><td>"
+                                     f"{_esc(r['hash'])}</td><td>"
+                                     f"{_esc(r['api'])}</td></tr>")
+                        p.append("</table>")
+                    pi = pl.get("iocs", {})
+                    if pi:
+                        p.append("<table><tr><th>Payload indicator</th>"
+                                 "<th>Values</th></tr>")
+                        for cat, vals in pi.items():
+                            p.append(f"<tr><td>{_esc(cat)}</td><td><code>"
+                                     + "<br>".join(_esc(v) for v in vals)
+                                     + "</code></td></tr>")
+                        p.append("</table>")
+
         # Per-finding anchors so evidence references elsewhere in the
         # report are clickable and land on a resolvable row.
         p.append("<h3>Finding index</h3><table>"
