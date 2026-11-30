@@ -34,7 +34,7 @@ MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws contr
 
 ## Status and limitations (read this first)
 
-Early software with one author. The current release is [v0.3.0](https://github.com/LIME1Star/Malhound/releases), a pre-1.0 audit-hardening release marked as a pre-release on GitHub. What is and is not established:
+Early software with one author. The current release is [v0.4.0](https://github.com/LIME1Star/Malhound/releases), a pre-1.0 release marked as a pre-release on GitHub. What is and is not established:
 
 - **Static analysis only on the host.** MALHOUND does not run a sample on your CPU. One feature emulates decode stubs in a sandboxed CPU emulator. See [Safety](#safety).
 - **Accuracy is not established.** Detection quality (families, IOC precision and recall) has not been measured. The only measurements are two samples: a benign one (PuTTY 64-bit) and an unknown PE with no ground truth. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). On benign PuTTY the IOC extractor reports 17 URLs, 29 emails and 14 domains, which shows how noisy indicators are.
@@ -147,7 +147,7 @@ python -m malhound.cli call run_recursive_disasm '{"sample_id":1}'
 
 Not verified here: `npm run tauri dev` (needs a Rust toolchain and the Tauri platform libraries) and the Windows installer. Every push to main runs the full Python test suite (with capstone and unicorn installed, so nothing skips) and the C core ctest suite on Linux and Windows, plus a Linux ASan/UBSan ctest build and the serve-mode smoke test, in [ci.yml](.github/workflows/ci.yml). The Windows installer build and packaging live in [windows-build.yml](.github/workflows/windows-build.yml). The `core-c` Debug build enables ASan and UBSan; the default build type is Release.
 
-Installer: a `MALHOUND_0.3.0_x64-setup.exe` is attached to the [v0.3.0 release](https://github.com/LIME1Star/Malhound/releases). It is unsigned (SmartScreen will warn) and has not been launched on a clean Windows machine by the author. Full third-party license notices are bundled inside the install.
+Installer: a `MALHOUND_0.4.0_x64-setup.exe` is attached to the [v0.4.0 release](https://github.com/LIME1Star/Malhound/releases). It is unsigned (SmartScreen will warn) and has not been launched on a clean Windows machine by the author. Full third-party license notices are bundled inside the install.
 
 ## Configuration
 

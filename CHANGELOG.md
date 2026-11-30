@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0 (pre-1.0, static-analysis depth)
+
+Goal of this release: make the static pipeline reproduce what a manual reverse-engineering pass found on one unknown x64 loader. It is a pre-release. Everything below was checked on that one sample plus synthetic tests (346 Python tests), not on a range of malware.
+
+New
+- Static trial decryption (blobscan): windowed entropy regions, key-candidate pairing and RC4/XOR trial decryption with prefix screening. Findings are labeled "recovered by trial decryption (static)". Only hashes of the key, blob and payload are stored, never the bytes. Nothing is executed.
+- Stager settings read from the decrypted payload by instruction pattern: C2 host and port, HTTPS flag, certificate-error flag, URI, user agent, retry count and delay. These appear in a separate, labeled report table. The parser knows the Metasploit reverse_http x64 layout only; other layouts return fewer fields, never guessed ones.
+- 12 capability rules (Early Bird APC, thread hijack, hollowing, anti-debug, sandbox checks, analysis-tool blacklist, ETW/AMSI/unhook, embedded blob, ROR-13 API hashing, wininet stager) and one YARA rule. These are static indicators, not proof of behavior.
+- Capability matches feed anti-analysis, defense-evasion and embedded-payload hypotheses in the correlation engine.
+- Disassembly seeds function starts from the x64 .pdata table.
+- Report: capability section, trial-decryption section, clickable evidence references in the GUI, contradicting-evidence rows with a hook-active check, correlation scoped to a single dynamic run.
+
+Fixes
+- The audit's dynamic_evidence count included static and correlation runs and could report "present" without any dynamic run. It now counts dynamic runs only.
+- IOCs: GCC bug-report boilerplate (gcc.gnu.org) is filtered, listed with its reason. A cluster of 5 or more analysis-tool names is reported as "Process names the sample looks for", not as dropped filenames.
+
+Known gaps
+- Trial decryption needs the key next to the blob and an RC4 or XOR scheme. Other ciphers are not tried.
+- String extraction still produces artifacts (for example "sadvapi32.dll") and an analysis-tool name with a space was not matched.
+- Rules are a small demonstration set. Hypotheses are indicators, not detections or verdicts.
+- Dynamic analysis has still never run against a real VirtualBox guest (verified against fakes only).
+- The installer is unsigned (SmartScreen will warn) and has not been tested on a clean Windows 10/11 machine or VM.
+
 ## 0.3.0 (pre-1.0 audit-hardening release)
 
 This release applies an external technical audit of the whole stack (42 commits). It is not the 1.0 release: dynamic analysis and the installer have not yet been validated on a real Windows machine.
