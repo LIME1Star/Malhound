@@ -227,18 +227,28 @@ def export_json(store: Store, inv_id: int, dest: str) -> str:
 
 
 _CSS = """
-html{min-height:100%;background:#0d1117}
-body{font-family:ui-monospace,Menlo,Consolas,monospace;background:#0d1117;
-color:#c9d1d9;max-width:1100px;min-height:100%;margin:0 auto;padding:2rem 1rem}
-h1,h2,h3{color:#e6edf3} .card{background:#161b22;border:1px solid #30363d;
-border-radius:8px;padding:1rem;margin:1rem 0}
+/* MALHOUND Brand Kit v2.0 palette. Standalone file: no bundled fonts, so
+   IBM Plex is used when installed and a system stack otherwise. */
+:root{--obsidian:#0d1014;--graphite:#151a20;--surface:#1c232b;
+--border:#303b46;--paper:#e4e8eb;--amber:#c28d43;--blue:#6397c5;
+--green:#579a79;--red:#b45f56}
+html{min-height:100%;background:var(--obsidian)}
+body{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+background:var(--obsidian);color:#c3cbd3;max-width:1100px;min-height:100%;
+margin:0 auto;padding:2rem 1rem}
+h1,h2,h3{color:var(--paper);font-family:"IBM Plex Sans","Segoe UI",Arial,sans-serif}
+h1{letter-spacing:.22em;text-transform:uppercase;font-weight:500;
+border-left:3px solid var(--amber);padding-left:.8rem}
+.card{background:var(--graphite);border:1px solid var(--border);
+border-radius:6px;padding:1rem;margin:1rem 0}
 table{border-collapse:collapse;width:100%;table-layout:fixed}
-td,th{border:1px solid #30363d;padding:.3rem .5rem;text-align:left;
+td,th{border:1px solid var(--border);padding:.3rem .5rem;text-align:left;
 font-size:.85rem;overflow-wrap:anywhere}
+th{background:var(--surface);color:#8f9ba6}
 td code{word-break:break-all}
-.analyst{border-left:4px solid #d29922;padding-left:.5rem}
-.warn{color:#d29922}.bad{color:#f85149}.ok{color:#3fb950}
-code{color:#79c0ff}
+.analyst{border-left:4px solid var(--amber);padding-left:.5rem}
+.warn{color:var(--amber)}.bad{color:var(--red)}.ok{color:var(--green)}
+code{color:var(--blue)}
 """
 
 
