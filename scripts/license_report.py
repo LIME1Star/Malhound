@@ -40,7 +40,8 @@ RUST_ALLOW = {
     "Unlicense", "MIT-0",
     "MPL-2.0",  # file-level copyleft; review note required in the doc
 }
-NPM_ALLOW = RUST_ALLOW | {"CC-BY-4.0", "Python-2.0", "MIT-0", "BlueOak-1.0.0"}
+NPM_ALLOW = RUST_ALLOW | {"CC-BY-4.0", "Python-2.0", "MIT-0", "BlueOak-1.0.0",
+                          "OFL-1.1"}  # bundled IBM Plex fonts (fontsource)
 
 
 def split_expr(expr: str) -> list[str]:
