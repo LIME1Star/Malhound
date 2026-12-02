@@ -90,8 +90,9 @@ installer build.
 v0.5.0 adds two direct dependencies, @fontsource/ibm-plex-sans and
 @fontsource/ibm-plex-mono (OFL-1.1, the SIL Open Font License). The font files
 are bundled unmodified in the GUI build, which the OFL allows. OFL-1.1 was
-added to the npm allowlist on 2026-12-02 by a human decision; the full license
-text is included in the installer notices file. Counts above are from the
+added to the npm allowlist on 2026-12-02 during v0.5.0 release work so the
+license gate passes (the maintainer has not separately reviewed this entry
+yet); the full license text is included in the installer notices file. Counts above are from the
 2026-11-29 inventory (before this change); the CI gate output for v0.5.0
 reports 74 npm packages.
 
