@@ -8,6 +8,7 @@
 // its alpha and light/mid-tone regions, simplified). The strokes draw in
 // sequence, then the real artwork fades in over them.
 import React, { useCallback, useEffect, useState } from "react";
+import planet from "../assets/planet.png";
 import logoMarkT from "../assets/logo-mark-t.png";
 
 const VIEW = "0 0 267 311";
@@ -69,6 +70,7 @@ export function Splash() {
       role="presentation"
       aria-hidden="true"
     >
+      <img src={planet} alt="" className="splash-planet" />
       <div className="splash-stage">
         <div className="splash-mark">
           <svg viewBox={VIEW} className="splash-strokes">

@@ -14,7 +14,14 @@
   animation: sp-out 250ms ease-in 1900ms forwards;
   cursor: pointer; overflow: hidden; }
 .splash.splash-out { animation: sp-out 160ms ease-in forwards; }
-.splash-stage { display: flex; flex-direction: column; align-items: center;
+.splash-planet { position: absolute; right: -4vw; top: -6vh; height: 92vh;
+  width: auto; max-width: 70vw; object-fit: contain; pointer-events: none;
+  opacity: 0; animation: sp-planet 1100ms ease-out 0ms forwards; }
+[data-theme="light"] .splash-planet { filter: invert(1) contrast(.9); }
+.splash::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 34% 40% at 50% 50%, var(--bg) 0%,
+  transparent 100%); opacity: .8; }
+.splash-stage { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center;
   gap: 18px; }
 .splash-mark { position: relative; width: 150px; height: 175px; }
 .splash-strokes, .splash-art { position: absolute; inset: 0; width: 100%;
@@ -39,7 +46,7 @@
 .splash-tag { font-size: 11px; letter-spacing: .2em; text-transform: uppercase;
   color: var(--text-dim); opacity: 0;
   animation: sp-fade-in 300ms ease-out 1350ms forwards; }
-.splash-line { position: absolute; left: 0; right: 0; top: 50%; height: 1px;
+.splash-line { z-index: 1; position: absolute; left: 0; right: 0; top: 50%; height: 1px;
   margin-top: 118px; background: linear-gradient(90deg, transparent,
   var(--mh-amber) 35%, var(--mh-amber) 65%, transparent);
   transform: scaleX(0); transform-origin: left; opacity: 0;
@@ -49,6 +56,9 @@
   animation: sp-fade-in 300ms ease-out 500ms forwards; }
 
 
+@keyframes sp-planet { to { opacity: .34; } }
+[data-theme="light"] .splash-planet { animation-name: sp-planet-l; }
+@keyframes sp-planet-l { to { opacity: .16; } }
 @keyframes sp-draw { to { stroke-dashoffset: 0; } }
 @keyframes sp-fade-in { to { opacity: 1; } }
 @keyframes sp-fade-out { to { opacity: 0; } }
