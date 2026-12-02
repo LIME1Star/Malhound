@@ -818,7 +818,7 @@ export function CodeWorkspace({
           {fn && cfg.semantics?.functions?.[fn.va] && (
             <div className="gsum">
               <b>{cfg.semantics.functions[fn.va].summary}</b>
-              <span className={"gconf " + cfg.semantics.functions[fn.va].confidence}>
+              <span className={"gconf ev ev-" + cfg.semantics.functions[fn.va].confidence}>
                 {cfg.semantics.functions[fn.va].confidence}
               </span>
             </div>
@@ -1033,7 +1033,7 @@ export function CodeWorkspace({
           {blkSel && cfg.semantics?.blocks?.[blkSel] && (
             <div className="gwhy">
               <div><b>{cfg.semantics.blocks[blkSel].title}</b>
-                <span className={"gconf " + cfg.semantics.blocks[blkSel].confidence}>
+                <span className={"gconf ev ev-" + cfg.semantics.blocks[blkSel].confidence}>
                   {cfg.semantics.blocks[blkSel].confidence}
                 </span></div>
               {evidenceLines(cfg.semantics.blocks[blkSel]).map((l, i) => (

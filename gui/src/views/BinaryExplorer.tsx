@@ -21,7 +21,7 @@ function EntropyBar({ value }: { value: number }) {
       <div
         style={{
           width: `${pct}%`,
-          background: high ? "var(--warn)" : "var(--accent-dim)",
+          background: high ? "var(--warn)" : "var(--mh-blue)",
         }}
       />
     </div>

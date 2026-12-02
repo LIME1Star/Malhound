@@ -135,11 +135,10 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .gconf.observed { fill: var(--ev-observed); color: var(--ev-observed); }
 .gconf.inferred { fill: var(--ev-inferred); color: var(--ev-inferred); }
 .gconf.unknown  { fill: var(--mh-text-dim); color: var(--mh-text-dim); }
-.gconf.observed::before { content: "\25CF  "; font-size: 7px; }
-.gconf.inferred::before { content: "\25D0  "; font-size: 8px; }
-.gsum .gconf { padding: 1px 7px; border-radius: var(--radius); margin-left: 10px;
-  border: 1px solid currentColor; font-size: var(--fs-xs); }
-.gsum .gconf.inferred { border-style: dotted; }
+.gsum .ev, .gwhy .ev { margin-left: 10px; text-transform: uppercase; }
+.ev-unknown { color: var(--mh-text-dim); background: var(--mh-paper-tint);
+  border: 1px solid var(--mh-border); }
+.ev-unknown::before { border-radius: 50%; border: 1px solid currentColor; }
 
 /* ---- textures: subtle, decorative, never behind dense data --------------------- */
 .brand-band { position: relative; display: flex; align-items: center; gap: 18px;
@@ -217,3 +216,7 @@ td .mono, td.mono { color: var(--mh-blue); }
 .board-name { overflow-wrap: anywhere; }
 
 .home-side { overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .codews { overflow-x: auto; }
+  .statusbar .sb-right { display: none; }
+}
