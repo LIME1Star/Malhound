@@ -26,15 +26,15 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo-fixture.gif" alt="Screen recording of the MALHOUND GUI: select a function, overview and show-all, legend, call graph, pseudocode" width="900"><br>
-  <sub>Real GUI, real analysis output of an unknown PE (sha256 starts <code>eceb2f25</code>), driven by a browser script. This is the web build of the GUI, not the installed desktop app. See <a href="#screenshots">Screenshots</a>.</sub>
+  <img src="docs/assets/demo.gif" alt="Screen recording of the MALHOUND GUI: launch animation, disassembly, control-flow graph, call graph, pseudocode, evidence explorer, switch from light to dark theme" width="900"><br>
+  <sub>Real GUI, real analysis output of an unknown PE (sha256 starts <code>eceb2f25</code>), driven by a browser script. It opens with the launch animation, runs in the default light theme and ends by switching to dark. This is the web build of the GUI in headless Chrome, not the installed desktop app. An MP4 of the same recording is at <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>. See <a href="#screenshots">Screenshots</a>.</sub>
 </p>
 
 MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws control-flow and call graphs with plain-language labels. Every label says whether it is observed, inferred or unknown, and shows the evidence behind it. Indicators (URLs, IPs, rule matches) are reported as indicators, never as proof. It is an analysis tool, not an antivirus.
 
 ## Status and limitations (read this first)
 
-Early software with one author. The current release is [v0.4.0](https://github.com/LIME1Star/Malhound/releases), a pre-1.0 release marked as a pre-release on GitHub. What is and is not established:
+Early software with one author. The current release is [v0.5.0](https://github.com/LIME1Star/Malhound/releases), a pre-1.0 release. What is and is not established:
 
 - **Static analysis only on the host.** MALHOUND does not run a sample on your CPU. One feature emulates decode stubs in a sandboxed CPU emulator. See [Safety](#safety).
 - **Accuracy is not established.** Detection quality (families, IOC precision and recall) has not been measured. The only measurements are two samples: a benign one (PuTTY 64-bit) and an unknown PE with no ground truth. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). On benign PuTTY the IOC extractor reports 17 URLs, 29 emails and 14 domains, which shows how noisy indicators are.
@@ -42,22 +42,23 @@ Early software with one author. The current release is [v0.4.0](https://github.c
 - **Graph labels are partial.** Labels come from a fixed table of 333 Windows API names, matched exactly (A/W/Ex suffix normalisation widens matching, not the table). 87% of API calls in the unknown PE (166 of 190) and 76% in PuTTY (704 of 931) map to a behavior. Calls through registers are counted but never named (96 in the unknown PE, 1457 in PuTTY), and most calls between functions inside a sample are unnamed. In a self-check on 5 functions per sample, only 2 of 5 got a concrete purpose. No non-expert has tested whether the graph is understandable on its own.
 - **A behavior label shows capability, not intent.** A benign program that calls a debugger-check API gets the same label as malware.
 - **Dynamic analysis is untested on a real VM.** The Frida-based collection, isolation checks and artifact fetch are covered by tests with fakes and have never run against a real Windows guest.
-- **The Windows installer is unsigned and has never been launched by the author.** CI builds it. SmartScreen will warn. The GUI was checked as a web page in headless Chrome at 1536x869, not as the installed app.
+- **The Windows installer is unsigned and has never been launched by the author.** CI builds it. SmartScreen will warn. The GUI was checked as a web page in headless Chrome (1200x800 and 1280x800 for the v0.5.0 look), not as the installed app.
+- **The v0.5.0 visual identity is lightly tested.** The new look (design tokens, light default, dark alternate, launch animation) was checked in the web build only. The light theme's accent colours are the author's own darkened derivation of a dark-first brand kit. The Runtime Analysis, Control Flow and Call graph tabs were not inspected in the light theme. The wolf mark is still the earlier smooth artwork, not the kit's faceted wolf. The exported report HTML is still dark.
 - **No known-sample corpus.** No malware is stored in this repository, so there is no regression suite against real families.
 - **Function boundaries are heuristic.** Packed samples show the packer, not the payload.
 
 ## Screenshots
 
-All images are the web build of the real GUI, loaded with real MALHOUND output for the unknown PE above and captured in headless Chrome at 1536x869. Nothing is mocked and nothing was produced by the installed desktop app.
+All images are the web build of the real GUI (v0.5.0 look), loaded with real MALHOUND output for the unknown PE above and captured in headless Chrome at 1200x800. Nothing is mocked and nothing was produced by the installed desktop app. Light is the default theme; the title bar has a toggle.
 
 | | |
 |---|---|
-| ![A 12-block function with the legend open](docs/assets/screenshots/graph-small-legend.png) | ![A 123-block function in overview mode](docs/assets/screenshots/graph-overview-123-blocks.png) |
-| Control-flow graph of a small function, legend open: node titles, confidence chips, colour stripes. | A 123-block function in overview mode: 14 nodes shown, 109 blocks hidden and counted. |
-
-![Call graph tab with API leaf nodes](docs/assets/screenshots/call-graph-leaf-nodes.png)
-
-*Call graph tab. Only direct calls are drawn. Calls through registers appear as a count on the function. Dashed boxes are Windows APIs the function itself calls.*
+| ![Investigation home, light theme](docs/assets/screenshots/home-light.png) | ![Investigation home, dark theme](docs/assets/screenshots/home-dark.png) |
+| Investigation home in the default light theme. | The same screen in the dark theme. |
+| ![Behavior graph, light theme](docs/assets/screenshots/behavior-graph-light.png) | ![Pseudocode, light theme](docs/assets/screenshots/pseudocode-light.png) |
+| Disassembly listing with the control-flow graph of a 24-block function. | Pseudo-C view. |
+| ![Behavioral analysis, light theme](docs/assets/screenshots/behavioral-analysis-light.png) | ![Evidence explorer, light theme](docs/assets/screenshots/evidence-explorer-light.png) |
+| Behavioral analysis. Evidence chips combine colour, border style and a glyph (proposed: dashed border, hollow diamond), so state does not depend on colour alone. | Evidence explorer. |
 
 There is no timeline screenshot and no dynamic-analysis recording. They need a real run in a VM, which has not been done. The timeline code is covered by unit tests only.
 
@@ -73,6 +74,7 @@ Checked by tests in this repository, on Linux, unless marked otherwise.
 - **Rules**: a small YARA-like and capa-like rule engine with default rules in [`orchestrator/malhound/rules/`](orchestrator/malhound/rules). A match is an indicator.
 - **Decode-stub emulation** with Unicorn (capped, analyst-triggered; see [Safety](#safety)).
 - **ELF and `.deb` inspection** (EXPERIMENTAL, off by default - enable with `MALHOUND_EXPERIMENTAL_ELF=1`): partial, outside the v1.0 Windows-PE scope, excluded from release gates, tested on crafted files and benign system binaries only.
+- **Interface**: brand design tokens (light default, dark alternate, toggle in the title bar, choice kept in the browser's localStorage), IBM Plex Sans and Mono bundled, five evidence states drawn with colour, border style and glyph, and a launch animation of about 2.2 s (skippable with a click, Esc, Space or Enter, not shown when the OS asks for reduced motion). Checked in the web build only.
 - **Investigations, annotations, hypotheses and reports** stored in SQLite.
 - **Dynamic analysis** with Frida in a VM you provide: implemented, untested on a real VM.
 
@@ -147,7 +149,7 @@ python -m malhound.cli call run_recursive_disasm '{"sample_id":1}'
 
 Not verified here: `npm run tauri dev` (needs a Rust toolchain and the Tauri platform libraries) and the Windows installer. Every push to main runs the full Python test suite (with capstone and unicorn installed, so nothing skips) and the C core ctest suite on Linux and Windows, plus a Linux ASan/UBSan ctest build and the serve-mode smoke test, in [ci.yml](.github/workflows/ci.yml). The Windows installer build and packaging live in [windows-build.yml](.github/workflows/windows-build.yml). The `core-c` Debug build enables ASan and UBSan; the default build type is Release.
 
-Installer: a `MALHOUND_0.4.0_x64-setup.exe` is attached to the [v0.4.0 release](https://github.com/LIME1Star/Malhound/releases). It is unsigned (SmartScreen will warn) and has not been launched on a clean Windows machine by the author. Full third-party license notices are bundled inside the install.
+Installer: a `MALHOUND_0.5.0_x64-setup.exe` is attached to the [v0.5.0 release](https://github.com/LIME1Star/Malhound/releases). It is unsigned (SmartScreen will warn) and has not been launched on a clean Windows machine by the author. Full third-party license notices are bundled inside the install.
 
 ## Configuration
 

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.0 (pre-1.0, visual identity)
+
+This release changes how MALHOUND looks. It does not change analysis behaviour, and no analysis feature was added or removed. The new look was checked in the web build of the GUI in headless Chrome only. The Tauri desktop app and the Windows installer were not launched by the author.
+
+New
+- Brand kit v2.0 design tokens (`tokens.css`) drive every surface, text, border and syntax colour. About 60 hardcoded colours in the old stylesheet were moved to tokens. IBM Plex Sans and Mono are bundled.
+- Brand layer: title bar and tab chrome, buttons, chips, home banner, and contour, hatch and grid textures made from SVG and CSS.
+- Five evidence states (observed, inferred, confirmed, proposed, rejected) are drawn with colour, border style and a glyph, so they do not depend on colour alone.
+- Light theme is now the default, with a dark alternate and a toggle in the title bar. The choice is stored in the browser's localStorage. The kit only defines dark, so the light accent colours are the author's own darkened derivation.
+- Launch animation of about 2.2 s: the wolf is drawn in with traced outlines, the wordmark tracks in, an amber line sweeps, then it fades into the app, over dimmed planet artwork from the kit. Skip with a click, Esc, Space or Enter. It is not shown when the OS asks for reduced motion. The wolf outlines were traced from the PNG, so they are slightly angular.
+- The HTML report export uses the brand palette (CSS only, no data or logic change).
+- README: new screenshots and demo recording of the new look.
+
+Known gaps
+- The Runtime Analysis, Control Flow and Call graph tabs were not inspected in the light theme. Control Flow and Call graph use a few fixed colours that are untested on white.
+- The exported report HTML is still dark only.
+- The wolf is the earlier smooth artwork, not the kit's faceted wolf. In light surfaces it is inverted by a CSS filter. The planet artwork is a soft crop of a JPEG.
+- The launch animation delays use of the app by about 2 s unless skipped. Timings were measured on a dev server in headless Chrome, not in the desktop shell.
+- Everything under 0.4.0 "Known gaps" still applies: unsigned and untested Windows installer, dynamic analysis never run on a real VM.
+
 ## 0.4.0 (pre-1.0, static-analysis depth)
 
 Goal of this release: make the static pipeline reproduce what a manual reverse-engineering pass found on one unknown x64 loader. It is a pre-1.0 release. Everything below was checked on that one sample plus synthetic tests (346 Python tests), not on a range of malware.
