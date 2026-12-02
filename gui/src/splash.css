@@ -1,0 +1,59 @@
+/* Launch animation (Splash.tsx). Timeline, ms from start:
+     0        opaque theme backdrop covers the app from first paint
+   150-800    silhouette outline draws
+   500-1050   light-facet outline draws
+   650-1150   mid-tone facet outline draws
+   900-1350   artwork fades in over the strokes, strokes fade out
+  1000-1300   wordmark tracks in letter by letter
+  1350-1650   tagline fades in
+  1500-1900   amber line sweeps across
+  1900-2150   whole overlay fades out into the app
+   Everything animates opacity/transform/stroke-dashoffset only. */
+.splash { position: fixed; inset: 0; z-index: 1000; background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+  animation: sp-out 250ms ease-in 1900ms forwards;
+  cursor: pointer; overflow: hidden; }
+.splash.splash-out { animation: sp-out 160ms ease-in forwards; }
+.splash-stage { display: flex; flex-direction: column; align-items: center;
+  gap: 18px; }
+.splash-mark { position: relative; width: 150px; height: 175px; }
+.splash-strokes, .splash-art { position: absolute; inset: 0; width: 100%;
+  height: 100%; }
+.splash-strokes { overflow: visible; fill: none; animation:
+  sp-fade-out 300ms ease-out 1050ms forwards; }
+.splash-strokes path { stroke-dasharray: 1; stroke-dashoffset: 1;
+  stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sp-sil { stroke: var(--mh-amber); stroke-width: 1.6;
+  animation: sp-draw 650ms cubic-bezier(.5,0,.2,1) 150ms forwards; }
+.sp-white { stroke: var(--text-strong); stroke-width: 1.2;
+  animation: sp-draw 550ms cubic-bezier(.5,0,.2,1) 500ms forwards; }
+.sp-grey { stroke: var(--text-dim); stroke-width: 1;
+  animation: sp-draw 500ms cubic-bezier(.5,0,.2,1) 650ms forwards; }
+.splash-art { opacity: 0; animation: sp-fade-in 450ms ease-out 900ms forwards; }
+[data-theme="light"] .splash-art { filter: invert(1) hue-rotate(180deg) contrast(1.05); }
+.splash-word { display: flex; gap: .3em; font-size: 30px; font-weight: 500;
+  color: var(--text-strong); letter-spacing: .1em; }
+.splash-word span { opacity: 0; transform: translateY(6px);
+  animation: sp-letter 300ms ease-out forwards;
+  animation-delay: calc(1000ms + var(--i) * 38ms); }
+.splash-tag { font-size: 11px; letter-spacing: .2em; text-transform: uppercase;
+  color: var(--text-dim); opacity: 0;
+  animation: sp-fade-in 300ms ease-out 1350ms forwards; }
+.splash-line { position: absolute; left: 0; right: 0; top: 50%; height: 1px;
+  margin-top: 118px; background: linear-gradient(90deg, transparent,
+  var(--mh-amber) 35%, var(--mh-amber) 65%, transparent);
+  transform: scaleX(0); transform-origin: left; opacity: 0;
+  animation: sp-sweep 400ms cubic-bezier(.6,0,.3,1) 1500ms forwards; }
+.splash-skip { position: absolute; bottom: 18px; right: 22px; font-size: 11px;
+  letter-spacing: .1em; color: var(--text-faint); opacity: 0;
+  animation: sp-fade-in 300ms ease-out 500ms forwards; }
+
+
+@keyframes sp-draw { to { stroke-dashoffset: 0; } }
+@keyframes sp-fade-in { to { opacity: 1; } }
+@keyframes sp-fade-out { to { opacity: 0; } }
+@keyframes sp-letter { to { opacity: 1; transform: none; } }
+@keyframes sp-sweep { 0% { transform: scaleX(0); opacity: 1; }
+  70% { opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes sp-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .splash { display: none; } }

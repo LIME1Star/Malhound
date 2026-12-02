@@ -10,6 +10,7 @@ import { RuntimeWorkspace } from "./views/RuntimeWorkspace";
 import { ReportWorkspace } from "./views/ReportWorkspace";
 import { BehavioralView } from "./views/BehavioralView";
 import { EvidenceView } from "./views/EvidenceView";
+import { Splash } from "./views/Splash";
 import { InvestigationHome } from "./views/InvestigationHome";
 import { IconName } from "./icons";
 import { applyTheme, getTheme, Theme } from "./lib/theme";
@@ -91,6 +92,7 @@ export default function App() {
 
   return (
     <div className="shell ida">
+      <Splash />
       <div className="titleline">
         <img src={logoMark} alt="" className="tl-logo" />
         <span className="tl-name">MALHOUND</span>

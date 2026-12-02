@@ -10,6 +10,7 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "./tokens.css";
 import "./app.css";
 import "./brand.css";
+import "./splash.css";
 import { applyTheme, getTheme } from "./lib/theme";
 
 // set before first paint so there is no flash of the other theme
