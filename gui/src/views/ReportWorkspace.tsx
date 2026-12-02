@@ -6,7 +6,13 @@ import { Sample } from "../lib/types";
 // orchestrator, and export HTML/JSON. The HTML is generated server-side
 // from stored findings only.
 
-export function ReportWorkspace({ sample }: { sample: Sample | null }) {
+export function ReportWorkspace({
+  sample,
+  theme = "dark",
+}: {
+  sample: Sample | null;
+  theme?: "light" | "dark";
+}) {
   const [html, setHtml] = useState<string>("");
   const [dest, setDest] = useState("malhound-report");
   const [msg, setMsg] = useState("");
@@ -62,7 +68,13 @@ export function ReportWorkspace({ sample }: { sample: Sample | null }) {
       </div>
       <div className="repframe card">
         {html ? (
-          <iframe title="report" srcDoc={html} sandbox="" />
+          <iframe title="report" srcDoc={
+              // preview only: tag the document so the report's own CSS
+              // switches palette. The exported file is unchanged.
+              theme === "light"
+                ? html.replace("<html>", '<html data-theme="light">')
+                : html
+            } sandbox="" />
         ) : (
           <div className="empty">Rendering report…</div>
         )}

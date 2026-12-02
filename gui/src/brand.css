@@ -55,8 +55,8 @@ h1, h2, h3, .col-h, .ws-section-head h3, .pane-title, th {
   border-color: var(--mh-border); font-weight: 500; letter-spacing: .01em; }
 .tb-btn:hover, button.act:hover { border-color: var(--mh-amber);
   color: var(--mh-paper); background: var(--mh-surface); }
-.tb-btn.primary, button.act.primary { background: var(--mh-amber);
-  border-color: var(--mh-amber); color: #15100a; font-weight: 600; }
+.tb-btn.primary, button.act.primary { background: var(--amber-fill);
+  border-color: var(--amber-fill); color: #15100a; font-weight: 600; }
 .tb-btn.primary:hover, button.act.primary:hover { background: #d19d54;
   color: #15100a; }
 .tb-btn.sel { background: var(--accent-soft); border-color: var(--mh-amber);
@@ -93,7 +93,7 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .fnrow.sel, .fnrow.idarow.sel { background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--mh-amber); }
 .fnrow.idarow.sel .fw-name, .fnrow.idarow.sel .fw-kind { color: var(--mh-paper); }
-.insrow.insel, .blk.sel { background: #2c2517; }
+.insrow.insel, .blk.sel { background: var(--sel-row); }
 .codetab.sel { border-bottom-color: var(--mh-amber); color: var(--mh-paper); }
 .splitter:hover { background: var(--accent-dim); }
 .verdict.ok { background: var(--mh-green-tint); }
@@ -122,7 +122,7 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .ev-confirmed::before { width: 5px; height: 9px; margin: 0 2px 2px 1px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(40deg); }
 .ev-proposed  { color: var(--ev-proposed);  background: var(--ev-proposed-bg);
-  border: 1px dashed #e4e8eb88; }
+  border: 1px dashed var(--text-dim); }
 .ev-proposed::before { border: 1.5px solid currentColor; transform: rotate(45deg);
   width: 7px; height: 7px; }
 .ev-rejected  { color: var(--ev-rejected);  background: var(--ev-rejected-bg);
@@ -144,7 +144,7 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .brand-band { position: relative; display: flex; align-items: center; gap: 18px;
   padding: 16px 24px; min-height: 84px; overflow: hidden;
   background:
-    linear-gradient(90deg, var(--mh-obsidian) 0%, #0d1014cc 38%, #0d101400 100%),
+    linear-gradient(90deg, var(--mh-obsidian) 0%, var(--bg-a80) 38%, var(--bg-a00) 100%),
     var(--tex-contour) right center / 420px auto no-repeat,
     var(--mh-graphite);
   border-bottom: 1px solid var(--mh-border); }
@@ -158,7 +158,7 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .bb-sub { font-size: var(--fs-xs); letter-spacing: .2em; text-transform: uppercase;
   color: var(--mh-text-dim); margin-top: 4px; }
 .bb-tag { margin-left: auto; display: flex; flex-direction: column; gap: 1px;
-  padding: 4px 8px 4px 18px; background: #0d1014d9; border-left: 2px solid var(--mh-amber); font-size: var(--fs-xs);
+  padding: 4px 8px 4px 18px; background: var(--bg-a85); border-left: 2px solid var(--mh-amber); font-size: var(--fs-xs);
   letter-spacing: .22em; text-transform: uppercase; color: var(--mh-text-dim); }
 .bb-tag .amber { color: var(--mh-amber); }
 .empty { background: var(--tex-contour) center 70% / 360px auto no-repeat;
@@ -172,8 +172,8 @@ input:focus, select:focus { border-color: var(--mh-amber);
   background-size: 32px 32px; }
 
 /* ---- workspaces ------------------------------------------------------------------ */
-.gnode .grect { fill: #1a2129; stroke: #3b4855; }
-.gnode.entry .grect { fill: #1b2a3a; stroke: var(--mh-blue); }
+.gnode .grect { fill: var(--node-bg); stroke: var(--border-2); }
+.gnode.entry .grect { fill: var(--blue-tint-2); stroke: var(--mh-blue); }
 .gnode.cond .grect { fill: var(--mh-amber-tint); stroke: var(--mh-amber); }
 .gnode.ret .grect { fill: var(--mh-red-tint); stroke: var(--mh-red); }
 .gnode.sel .grect { stroke: var(--mh-paper); }
@@ -181,7 +181,7 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .hypcard { border-left: 2px solid var(--mh-border); }
 .hypcard:has(.ev-confirmed) { border-left-color: var(--mh-green); }
 .hypcard:has(.ev-rejected) { border-left-color: var(--mh-red); opacity: .8; }
-.hypcard:has(.ev-proposed) { border-left: 2px dashed #e4e8eb66; }
+.hypcard:has(.ev-proposed) { border-left: 2px dashed var(--text-faint); }
 td .mono, td.mono { color: var(--mh-blue); }
 
 /* ---- responsive ------------------------------------------------------------------ */
@@ -220,3 +220,18 @@ td .mono, td.mono { color: var(--mh-blue); }
   .codews { overflow-x: auto; }
   .statusbar .sb-right { display: none; }
 }
+
+/* ---- theme toggle -------------------------------------------------------------- */
+.theme-toggle { margin-left: auto; display: inline-flex; align-items: center;
+  gap: 6px; background: transparent; border: 1px solid var(--line-strong);
+  color: var(--text-dim); border-radius: 999px; padding: 2px 10px 2px 8px;
+  font: inherit; font-size: var(--fs-xs); letter-spacing: .08em;
+  text-transform: uppercase; cursor: pointer; }
+.theme-toggle:hover { border-color: var(--mh-amber); color: var(--text-strong); }
+.theme-toggle:focus-visible { outline: 2px solid var(--mh-amber); outline-offset: 1px; }
+.theme-toggle svg { width: 13px; height: 13px; }
+
+/* the wolf mark is white on transparent: invert it for light surfaces,
+   keeping hue (the blue eye stays blue) */
+[data-theme="light"] .tl-logo, [data-theme="light"] .bb-mark {
+  filter: invert(1) hue-rotate(180deg) contrast(1.05); }

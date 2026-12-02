@@ -231,10 +231,14 @@ _CSS = """
    IBM Plex is used when installed and a system stack otherwise. */
 :root{--obsidian:#0d1014;--graphite:#151a20;--surface:#1c232b;
 --border:#303b46;--paper:#e4e8eb;--amber:#c28d43;--blue:#6397c5;
---green:#579a79;--red:#b45f56}
+--green:#579a79;--red:#b45f56;--text:#c3cbd3;--dim:#8f9ba6}
+/* light variant: the GUI preview sets data-theme="light" on <html> */
+html[data-theme="light"]{--obsidian:#f2f4f5;--graphite:#fbfcfc;--surface:#f0f3f5;
+--border:#b7c1ca;--paper:#0d1014;--amber:#98681b;--blue:#2c628f;--green:#2d7455;
+--red:#a2433b;--text:#2b3640;--dim:#55636f}
 html{min-height:100%;background:var(--obsidian)}
 body{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
-background:var(--obsidian);color:#c3cbd3;max-width:1100px;min-height:100%;
+background:var(--obsidian);color:var(--text);max-width:1100px;min-height:100%;
 margin:0 auto;padding:2rem 1rem}
 h1,h2,h3{color:var(--paper);font-family:"IBM Plex Sans","Segoe UI",Arial,sans-serif}
 h1{letter-spacing:.22em;text-transform:uppercase;font-weight:500;
@@ -244,7 +248,7 @@ border-radius:6px;padding:1rem;margin:1rem 0}
 table{border-collapse:collapse;width:100%;table-layout:fixed}
 td,th{border:1px solid var(--border);padding:.3rem .5rem;text-align:left;
 font-size:.85rem;overflow-wrap:anywhere}
-th{background:var(--surface);color:#8f9ba6}
+th{background:var(--surface);color:var(--dim)}
 td code{word-break:break-all}
 .analyst{border-left:4px solid var(--amber);padding-left:.5rem}
 .warn{color:var(--amber)}.bad{color:var(--red)}.ok{color:var(--green)}

@@ -12,6 +12,7 @@ import { BehavioralView } from "./views/BehavioralView";
 import { EvidenceView } from "./views/EvidenceView";
 import { InvestigationHome } from "./views/InvestigationHome";
 import { IconName } from "./icons";
+import { applyTheme, getTheme, Theme } from "./lib/theme";
 import logoMark from "./assets/logo-mark-t.png";
 
 // The eight PRD workspaces, in investigation order. Each is a thin view
@@ -33,6 +34,12 @@ export default function App() {
   const fx = (typeof window !== "undefined"
     ? FIXTURE
     : null) ?? {};
+  const [theme, setTheme] = useState<Theme>(getTheme);
+  const toggleTheme = () => {
+    const next: Theme = theme === "light" ? "dark" : "light";
+    applyTheme(next);
+    setTheme(next);
+  };
   const [ws, setWs] = useState<string>(
     fx.initialWorkspace ?? "Investigation Home"
   );
@@ -94,6 +101,24 @@ export default function App() {
           sample={sample}
           onRan={refresh}
         />
+        <button
+          className="theme-toggle"
+          onClick={toggleTheme}
+          title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+          aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+        >
+          {theme === "light" ? (
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <path d="M13 9.5A5.5 5.5 0 1 1 6.5 3 4.5 4.5 0 0 0 13 9.5z" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <circle cx="8" cy="8" r="3" />
+              <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" />
+            </svg>
+          )}
+          {theme === "light" ? "Dark" : "Light"}
+        </button>
       </div>
       <ToolBar
         sample={sample}
@@ -146,7 +171,7 @@ export default function App() {
             focusEventId={evFocus?.eventId ?? null}
           />
         )}
-        {ws === "Report Viewer" && <ReportWorkspace sample={sample} />}
+        {ws === "Report Viewer" && <ReportWorkspace sample={sample} theme={theme} />}
       </main>
       <footer className="statusbar">
         <span className="sb-lamp" title="ready" />

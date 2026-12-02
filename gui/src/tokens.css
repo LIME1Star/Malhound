@@ -57,23 +57,61 @@
   --tex-hatch: repeating-linear-gradient(135deg, #ffffff0d 0 2px, transparent 2px 7px);
   --tex-grid: linear-gradient(#ffffff06 1px, transparent 1px),
     linear-gradient(90deg, #ffffff06 1px, transparent 1px);
+  color-scheme: dark;
 
-  /* ---- legacy aliases ------------------------------------------------ */
-  --bg: var(--mh-obsidian);
-  --panel: var(--mh-graphite);
-  --panel-2: var(--mh-surface);
-  --raised: var(--mh-raised);
-  --line: var(--mh-hairline);
-  --line-strong: var(--mh-border);
-  --text: var(--mh-text);
-  --text-strong: var(--mh-paper);
-  --text-dim: var(--mh-text-dim);
-  --text-faint: var(--mh-text-faint);
-  --accent: var(--mh-amber);
-  --accent-soft: #3a2d1a;
-  --accent-dim: #8a6630;
-  --ok: var(--mh-green);
-  --warn: var(--mh-amber);
-  --bad: var(--mh-red);
-  --info: var(--mh-blue);
+  /* ---- semantic theme tokens (dark = default palette of the kit) ----------- */
+  --bg: #0d1014;  --bg-2: #0f1318;
+  --panel: #151a20; --panel-2: #1c232b;
+  --raised: #222b35; --raised-2: #27313b;
+  --line: #232c36; --line-strong: #303b46; --border-2: #3b4855;
+  --text: #c3cbd3; --text-strong: #e4e8eb;
+  --text-dim: #8f9ba6; --text-faint: #62707d;
+  --sunken: #12171d; --node-bg: #1a2129;
+  --accent: #c28d43; --accent-soft: #3a2d1a; --accent-dim: #8a6630;
+  --amber-fill: #c28d43; --amber-text: #d3a763;
+  --blue-text: #8fb4d6; --blue-tint-2: #1d2a38;
+  --sel-row: #2c2517; --amber-tint: #2a2318; --red-tint: #2c1c1d;
+  --ok: var(--mh-green); --warn: var(--mh-amber);
+  --bad: var(--mh-red); --info: var(--mh-blue);
+  --bg-a80: #0d1014cc; --bg-a85: #0d1014d9; --bg-a00: #0d101400;
+  --hover-wash: #ffffff0a; --select-bg: #2f5f8f66;
+  --scroll: #2c3945; --scroll-hover: #3a4854;
+  --syn-mn: #7ee0c2; --syn-comment: #7ba05b; --syn-hdr: #6a9955;
+  --syn-label: #d16bd8; --syn-op-n: #c586c0; --syn-op-k: #4ec9b0;
+  --syn-op-t: #4dc3e6; --syn-sel: #5b2d78; --blksel: #26202e;
+}
+
+/* ---- light theme: same palette logic, light surfaces. Hues are darkened
+   so text and borders keep contrast on white; the evidence states keep
+   their glyph + border style, so they never rely on colour alone. -------- */
+[data-theme="light"] {
+  color-scheme: light;
+  --mh-obsidian: #f2f4f5; --mh-graphite: #fbfcfc; --mh-surface: #f0f3f5;
+  --mh-border: #b7c1ca; --mh-paper: #0d1014;
+  --mh-amber: #98681b; --mh-blue: #2c628f; --mh-green: #2d7455; --mh-red: #a2433b;
+  --mh-raised: #e6eaee; --mh-hairline: #dbe0e5;
+  --mh-text: #2b3640; --mh-text-dim: #55636f; --mh-text-faint: #7a8794;
+  --mh-amber-tint: #f6ead6; --mh-blue-tint: #e3edf6; --mh-green-tint: #e0efe7;
+  --mh-red-tint: #f6e1de; --mh-paper-tint: #eceff1;
+
+  --bg: #f2f4f5;  --bg-2: #e9edf0;
+  --panel: #fbfcfc; --panel-2: #f0f3f5;
+  --raised: #e6eaee; --raised-2: #dde3e8;
+  --line: #dbe0e5; --line-strong: #b7c1ca; --border-2: #a2adb7;
+  --text: #2b3640; --text-strong: #0d1014;
+  --text-dim: #55636f; --text-faint: #7a8794;
+  --sunken: #f7f9fa; --node-bg: #ffffff;
+  --accent: #98681b; --accent-soft: #f1dfbf; --accent-dim: #c9a56a;
+  --amber-fill: #c28d43; --amber-text: #8a5d14;
+  --blue-text: #2c628f; --blue-tint-2: #dfeaf4;
+  --sel-row: #f4e6cb; --amber-tint: #f6ead6; --red-tint: #f6e1de;
+  --bg-a80: #f2f4f5cc; --bg-a85: #f2f4f5d9; --bg-a00: #f2f4f500;
+  --hover-wash: #0d10140a; --select-bg: #6397c540;
+  --scroll: #bcc5cd; --scroll-hover: #9aa6b1;
+  --syn-mn: #0f7a5f; --syn-comment: #5b7f3a; --syn-hdr: #4f7a3a;
+  --syn-label: #9a3fa3; --syn-op-n: #8e4a88; --syn-op-k: #1f7f6c;
+  --syn-op-t: #1f6f94; --syn-sel: #e2d0ec; --blksel: #f1e8f4;
+  --tex-hatch: repeating-linear-gradient(135deg, #0d10140f 0 2px, transparent 2px 7px);
+  --tex-grid: linear-gradient(#0d101409 1px, transparent 1px),
+    linear-gradient(90deg, #0d101409 1px, transparent 1px);
 }
