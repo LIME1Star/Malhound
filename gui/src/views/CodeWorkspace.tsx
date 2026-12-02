@@ -152,13 +152,13 @@ function layout(fn: Fn, blockMap: Map<string, Block>, gv: GView) {
 function edgeColor(t: string): string {
   switch (t) {
     case "cond_true":
-      return "#4ec97b";
+      return "#579a79";
     case "cond_false":
-      return "#e0605f";
+      return "#b45f56";
     case "call":
-      return "#d3a040";
+      return "#c28d43";
     default:
-      return "#6fa8dc";
+      return "#6397c5";
   }
 }
 
@@ -869,10 +869,10 @@ export function CodeWorkspace({
             >
               <defs>
                 {[
-                  ["t", "#4ec97b"],
-                  ["f", "#e0605f"],
-                  ["j", "#6fa8dc"],
-                  ["c", "#d3a040"],
+                  ["t", "#579a79"],
+                  ["f", "#b45f56"],
+                  ["j", "#6397c5"],
+                  ["c", "#c28d43"],
                 ].map(([id, col]) => (
                   <marker
                     key={id}

@@ -16,6 +16,8 @@
     "test:jobs": "tsc src/lib/jobs.ts --outDir .test-build --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck && node --test tests/jobs.test.mjs"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "react": "^18.3.1",

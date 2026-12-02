@@ -66,7 +66,7 @@ export function CallGraph({
       <svg width={r.width + 40} height={r.height + 40} className="cgsvg">
         <defs>
           <marker id="cg-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="#d3a040" />
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#c28d43" />
           </marker>
         </defs>
         <g transform="translate(20,20)">
@@ -80,7 +80,7 @@ export function CallGraph({
               ? `M ${a.x + W} ${a.y + H / 2} C ${r.width + 24} ${a.y + H / 2}, ${r.width + 24} ${b.y + H / 2}, ${b.x + W} ${b.y + H / 2}`
               : edgeSvgPath(edgePoints({ x: a.x + W / 2, y: a.y + hh(e.from) }, { x: b.x + W / 2, y: b.y },
                   r.routes.get(e.from + ">" + e.to) ?? []));
-            return <path key={i} d={d} fill="none" stroke={leaf ? "#7a8fa6" : "#d3a040"}
+            return <path key={i} d={d} fill="none" stroke={leaf ? "#7a8fa6" : "#c28d43"}
               strokeWidth={leaf ? 1 : 1.4} strokeDasharray={leaf ? "4 3" : undefined}
               opacity={0.85} markerEnd="url(#cg-arr)" />;
           })}
