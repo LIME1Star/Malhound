@@ -12,7 +12,7 @@ import { BehavioralView } from "./views/BehavioralView";
 import { EvidenceView } from "./views/EvidenceView";
 import { InvestigationHome } from "./views/InvestigationHome";
 import { IconName } from "./icons";
-import logoMark from "./assets/logo-mark.png";
+import logoMark from "./assets/logo-mark-t.png";
 
 // The eight PRD workspaces, in investigation order. Each is a thin view
 // over the orchestrator bridge; analysis logic lives in the C core and

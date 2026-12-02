@@ -44,9 +44,14 @@ function condToStr(c: any): string {
 }
 
 function StateChip({ state }: { state: string }) {
-  const cls =
-    state === "confirmed" ? "ok" : state === "rejected" ? "bad" : "warn";
-  return <span className={`chip ${cls}`}>{state}</span>;
+  // proposed / confirmed / rejected carry distinct colour, border style
+  // and glyph (see .ev-* in brand.css), never colour alone.
+  const known = ["proposed", "confirmed", "rejected"].includes(state);
+  return (
+    <span className={`ev ${known ? "ev-" + state : "ev-proposed"}`}>
+      {state}
+    </span>
+  );
 }
 
 // One-line summary of an evidence row's recorded detail. The detail is

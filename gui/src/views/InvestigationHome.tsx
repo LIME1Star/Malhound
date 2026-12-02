@@ -1,3 +1,4 @@
+import logoMarkT from "../assets/logo-mark-t.png";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/bridge";
 import { SampleCompare } from "./SampleCompare";
@@ -199,6 +200,20 @@ export function InvestigationHome({
         }
       />
       <div className="ws-body">
+        <div className="brand-band">
+          <img src={logoMarkT} alt="" className="bb-mark" />
+          <div className="bb-text">
+            <div className="bb-word">MALHOUND</div>
+            <div className="bb-sub">
+              Malware reverse engineering &amp; behavioral analysis
+            </div>
+          </div>
+          <div className="bb-tag" aria-hidden="true">
+            <span>Investigate.</span>
+            <span>Analyze.</span>
+            <span className="amber">Understand.</span>
+          </div>
+        </div>
         <div className="home-grid">
           <div className="home-main">
             <div className="col-h">
