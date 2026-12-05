@@ -73,3 +73,17 @@ These rules are indicators, not detections. The three capability rules now carry
 | direct jmp out of the function emitted as a tail call | 53.2% (1445 of 2714) | 1132 | 13813 |
 
 Read this honestly. Most of the gain is raw asm branches replaced by readable lines. The number of explicit gotos did not fall: 13813 branches are still gotos, because the structurer still has no break/continue, multi-exit loop or shared-join handling. The tail-call step relabels 600-odd `jmp` lines; it does not recover new if/loop structure. Strict ratio is a readability measure, not a correctness measure. No decompiler ground truth was compared. PuTTY is a single sample.
+
+## Graph labels on PuTTY 0.85 (0.6.0)
+
+| | v0.5.0 | 0.6.0 |
+|---|---|---|
+| Functions with a concrete behavior summary, observed (a named API call inside) | 288 of 2745 (10.5%) | 293 of 2745 (10.7%) |
+| Functions with an inferred summary ("calls helpers that use X", depth 3) | 0 | 1258 (45.8%) |
+| Functions still unknown | 2457 | 1194 (43.5%) |
+| Register calls resolved to an import (single dominating load of a callee-saved register) | 0 | 38 |
+| Calls still unresolved | 1761 | 1723 |
+
+The 1723 unresolved calls are mostly not resolvable statically: 1194 are calls through object or vtable pointers (`call [rax + 0xb8]`), about 380 are calls through registers that hold function pointers or callbacks, 179 go through slots that are not in the import table. Only 38 register calls met the strict rule, which is why this number barely moved.
+
+"Inferred" is a weaker claim than "observed": the helper function uses the API, and this function calls the helper. In small launcher executables much of that comes from C runtime code, so an inferred label there says little about the program's own purpose. No non-expert has read these labels; nothing here shows they are understandable.

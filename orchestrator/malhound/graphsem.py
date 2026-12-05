@@ -620,6 +620,134 @@ def _plain_title(ins: list[dict[str, Any]]) -> str:
     return f"Moves and combines values ({len(ins)} instructions)"
 
 
+# ---- 0.6.0: register calls resolved through a single import-slot load ----
+_NONVOLATILE = {"b", "si", "di", "r12", "r13", "r14", "r15"}
+_NO_WRITE = {"cmp", "test", "push", "call", "jmp", "nop", "bt", "ret",
+             "retn", "leave", "endbr64"}
+_IMPLICIT = ("movs", "stos", "lods", "scas", "cmps", "rep", "xchg",
+             "cmpxchg", "xadd")
+_REG_TOKEN = re.compile(r"[a-z][a-z0-9]*")
+
+
+def _fam(reg: str) -> str | None:
+    from .pseudoc import _FAMILY
+    return _FAMILY.get(reg.lower())
+
+
+def _slot_load(ins: dict[str, Any]) -> tuple[str, int] | None:
+    """('family', slot_va) for `mov reg, [rip+X]` / `mov reg, [abs]`."""
+    if ins.get("mnemonic") != "mov":
+        return None
+    parts = [x.strip() for x in ins.get("operands", "").split(",", 1)]
+    if len(parts) != 2 or _fam(parts[0]) is None or "[" not in parts[1]:
+        return None
+    t = _call_target({"operands": parts[1], "va": ins["va"],
+                      "bytes": ins.get("bytes", "")})
+    if t and t[0] == "slot":
+        return (_fam(parts[0]), t[1])
+    return None
+
+
+def resolve_register_calls(functions, bmap, edges, iat) -> dict[str, dict]:
+    """call <callee-saved reg> -> import slot, when the function writes
+    that register exactly once, the write loads an import slot, and the
+    write dominates the call. Returns {call_va: {slot, reg, def_va}}.
+
+    Strict on purpose. Any other write to the register family in the
+    function (including a pop outside a returning block, string and
+    exchange instructions) cancels the resolution, so a register that
+    could hold something else at the call is never named."""
+    out_e: dict[str, list[str]] = {}
+    for e in edges:
+        if e["type"] != "call":
+            out_e.setdefault(e["from"], []).append(e["to"])
+    res: dict[str, dict] = {}
+    for fn in functions:
+        blocks = fn["blocks"]
+        if not blocks:
+            continue
+        # cheap pre-check: any call through a non-volatile register?
+        cands = []
+        for b in blocks:
+            for j, ins in enumerate(bmap.get(b, {}).get("instructions", [])):
+                if ins["mnemonic"] == "call":
+                    op = ins["operands"].strip().lower()
+                    f = _fam(op) if _REG_TOKEN.fullmatch(op) else None
+                    if f in _NONVOLATILE:
+                        cands.append((b, j, ins, f))
+        if not cands:
+            continue
+        fams = {c[3] for c in cands}
+        defs: dict[str, list] = {f: [] for f in fams}
+        bad: set[str] = set()
+        for b in blocks:
+            insns = bmap.get(b, {}).get("instructions", [])
+            ret_block = bool(insns) and insns[-1]["mnemonic"].startswith("ret")
+            for j, ins in enumerate(insns):
+                mn = ins["mnemonic"]
+                ops = ins.get("operands", "")
+                toks = _REG_TOKEN.findall(ops.lower())
+                if any(mn.startswith(x) for x in _IMPLICIT):
+                    for f in fams:
+                        if any(_fam(t) == f for t in toks) or mn.startswith(
+                                _IMPLICIT[:6]):
+                            bad.add(f)
+                    continue
+                if mn in _NO_WRITE or mn.startswith("j"):
+                    continue
+                first = ops.split(",")[0].strip().lower()
+                if mn == "pop":
+                    f = _fam(first)
+                    if f in fams and not ret_block:
+                        bad.add(f)
+                    continue
+                f = _fam(first) if _REG_TOKEN.fullmatch(first) else None
+                if f in fams:
+                    sl = _slot_load(ins)
+                    defs[f].append((b, j, sl[1] if sl and sl[1] in iat
+                                    else None, ins["va"]))
+        todo = [c for c in cands
+                if c[3] not in bad and len(defs[c[3]]) == 1
+                and defs[c[3]][0][2] is not None]
+        if not todo:
+            continue
+        # dominators over this function's blocks
+        idx = {b: i for i, b in enumerate(blocks)}
+        n = len(blocks)
+        full = (1 << n) - 1
+        preds: dict[int, list[int]] = {i: [] for i in range(n)}
+        for b in blocks:
+            for t in out_e.get(b, []):
+                if t in idx:
+                    preds[idx[t]].append(idx[b])
+        dom = [full] * n
+        dom[0] = 1
+        changed = True
+        while changed:
+            changed = False
+            for i in range(1, n):
+                if not preds[i]:
+                    new = 1 << i
+                else:
+                    acc = full
+                    for p in preds[i]:
+                        acc &= dom[p]
+                    new = acc | (1 << i)
+                if new != dom[i]:
+                    dom[i] = new
+                    changed = True
+        for b, j, ins, f in todo:
+            db, dj, slot, dva = defs[f][0]
+            if db == b:
+                ok = dj < j
+            else:
+                ok = bool(dom[idx[b]] >> idx[db] & 1)
+            if ok:
+                res[ins["va"]] = {"slot": slot, "reg": ins["operands"].strip(),
+                                  "def_va": dva}
+    return res
+
+
 def annotate(data: bytes, structure: dict[str, Any],
              blocks: list[dict[str, Any]], edges: list[dict[str, Any]],
              functions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -672,6 +800,9 @@ def annotate(data: bytes, structure: dict[str, Any],
                 stack.pop()
     entries = {fn["blocks"][0] for fn in functions if fn["blocks"]}
 
+    reg_calls = resolve_register_calls(functions, bmap, edges, iat)
+    callees: dict[str, set[str]] = {}
+    reg_resolved_n = 0
     sem_blocks: dict[str, Any] = {}
     unresolved_calls = 0
     internal_calls = 0
@@ -685,6 +816,13 @@ def annotate(data: bytes, structure: dict[str, Any],
                 continue
             t = _call_target(ins)
             res = None
+            via = None
+            if t is None and ins["va"] in reg_calls:
+                rc = reg_calls[ins["va"]]
+                t = ("slot", rc["slot"])
+                via = (f"register {rc['reg']} was loaded from this import "
+                       f"at {rc['def_va']} and never rewritten in the "
+                       f"function")
             if t and t[0] == "slot" and t[1] in iat:
                 res = iat[t[1]]
             elif t and t[0] == "direct" and t[1] in thunks:
@@ -693,12 +831,18 @@ def annotate(data: bytes, structure: dict[str, Any],
                 resolved_calls += 1
                 lab = _api_label(*res)
                 lab["call_va"] = ins["va"]
-                lab["confidence"] = "observed"
+                lab["confidence"] = "observed" if via is None else "inferred"
+                if via:
+                    lab["via"] = via
+                    reg_resolved_n += 1
                 if lab["category"]:
                     mapped_calls += 1
                 calls.append(lab)
             elif t and t[0] == "direct":
                 internal_calls += 1
+                fa0 = fn_of.get(b["start"])
+                if fa0:
+                    callees.setdefault(fa0, set()).add(hex(t[1]))
             else:
                 unresolved_calls += 1
         last = b["instructions"][-1]["mnemonic"] if b["instructions"] else ""
@@ -763,16 +907,48 @@ def annotate(data: bytes, structure: dict[str, Any],
                 "apis": {c: sorted(set(v)) for c, v in fb["categories"].items()},
                 "confidence": "observed"}
         else:
-            sem_fns[fn["va"]] = {
-                "summary": "No recognised system behavior (only program logic "
-                           "or unresolved calls)",
-                "categories": [], "confidence": "unknown"}
+            # 0.6.0: no direct behavior. Look through the internal calls
+            # (depth <= 3) for behavior in helper functions.
+            seen = {fn["va"]}
+            frontier = [fn["va"]]
+            reach: dict[str, list[str]] = {}
+            for _depth in range(3):
+                nxt = []
+                for f0 in frontier:
+                    for c0 in callees.get(f0, ()):
+                        if c0 in seen:
+                            continue
+                        seen.add(c0)
+                        nxt.append(c0)
+                        fb2 = fn_behaviors.get(c0)
+                        if fb2:
+                            for cat in fb2["categories"]:
+                                reach.setdefault(cat, []).append(c0)
+                        elif int(c0, 16) in thunks:
+                            inf = api_info(thunks[int(c0, 16)][1])
+                            if inf:
+                                reach.setdefault(inf[0], []).append(c0)
+                frontier = nxt
+            if reach:
+                cats = sorted(reach)
+                sem_fns[fn["va"]] = {
+                    "summary": "Calls helper functions that use: "
+                               + ", ".join(CATEGORIES[c] for c in cats),
+                    "categories": cats, "confidence": "inferred",
+                    "via_helpers": {c: sorted(set(v))[:5]
+                                    for c, v in reach.items()}}
+            else:
+                sem_fns[fn["va"]] = {
+                    "summary": "No recognised system behavior (only program "
+                               "logic or unresolved calls)",
+                    "categories": [], "confidence": "unknown"}
     return {
         "blocks": sem_blocks, "functions": sem_fns,
         "stats": {"iat_slots": len(iat), "calls_resolved": resolved_calls,
                   "calls_mapped_to_behavior": mapped_calls,
                   "calls_internal_direct": internal_calls,
                   "calls_unresolved": unresolved_calls,
+                  "calls_resolved_via_register": reg_resolved_n,
                   "thunks": len(thunks)},
         "note": "Behaviors are what the called API is documented to do; "
                 "they show capability, not proven intent. unresolved = "
