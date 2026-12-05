@@ -79,11 +79,13 @@ Read this honestly. Most of the gain is raw asm branches replaced by readable li
 | | v0.5.0 | 0.6.0 |
 |---|---|---|
 | Functions with a concrete behavior summary, observed (a named API call inside) | 288 of 2745 (10.5%) | 293 of 2745 (10.7%) |
-| Functions with an inferred summary ("calls helpers that use X", depth 3) | 0 | 1258 (45.8%) |
-| Functions still unknown | 2457 | 1194 (43.5%) |
+| Functions with an inferred summary ("calls helpers that use X", depth 3; a jmp into another function counts as a call) | 0 | 1682 (61.3%) |
+| Functions still unknown | 2457 | 770 (28.1%) |
 | Register calls resolved to an import (single dominating load of a callee-saved register) | 0 | 38 |
 | Calls still unresolved | 1761 | 1723 |
 
 The 1723 unresolved calls are mostly not resolvable statically: 1194 are calls through object or vtable pointers (`call [rax + 0xb8]`), about 380 are calls through registers that hold function pointers or callbacks, 179 go through slots that are not in the import table. Only 38 register calls met the strict rule, which is why this number barely moved.
 
 "Inferred" is a weaker claim than "observed": the helper function uses the API, and this function calls the helper. In small launcher executables much of that comes from C runtime code, so an inferred label there says little about the program's own purpose. No non-expert has read these labels; nothing here shows they are understandable.
+
+Entry-point paths (new): on PuTTY the path list finds 72 notable API calls (process, registry, file, network, and similar categories) reachable from the entry point through direct calls and tail jumps, with the shortest chain for each, and counts 73 more that sit in functions the entry does not reach that way (callbacks, window procedures and vtable targets are reached only through indirect calls). The path list does not show that any chain runs.

@@ -131,3 +131,11 @@ Open Disassembly, pick a function, and read the graph pane top to bottom.
 - The "?" button shows the legend. The "Call graph" tab shows who calls the selected function and what it calls (1 to 3 levels, at most 24 functions). Only direct calls are drawn. Calls through registers are counted per function and never drawn.
 
 Known limits: most called functions inside the sample have no name, so most blocks have no behavior label. Labels come from a fixed table of 333 Windows APIs. See docs/PLAN-0.2.5.md for measured numbers.
+
+
+## Added in 0.6.0 (in development)
+
+- Call graph tab: a collapsible list "How does the entry point reach notable API calls?" with the shortest chain of direct calls (and tail jumps) from the entry function. Click a function name to focus it. Calls through registers, objects or unresolved pointers are not followed.
+- Function summaries can now be "inferred": the function has no direct system call but calls helper functions that do. This is weaker than observed.
+- `python scripts/run_baseline.py out.json` runs the benign false-positive baseline (see `docs/ACCURACY-BASELINE.md`).
+- `link_run_evidence` (orchestrator action, CLI only; the GUI does not expose it): links runtime events of a dynamic run to static findings that contain the same artifact. A link means the same value appears in both. It does not prove intent.
