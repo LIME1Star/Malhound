@@ -418,6 +418,7 @@ def structure_function(name: str, fn_blocks: list[str],
     bmap, out_edges, starts_sorted = _cfg_index(blocks, edges)
     order = [_va(b) for b in fn_blocks if _va(b) in bmap]
     order_set = set(order)
+    fn_block_set = set(order)
     done: set[int] = set()
 
     def fallthrough_target(addr: int) -> int | None:
@@ -1027,9 +1028,20 @@ def structure_function(name: str, fn_blocks: list[str],
                 pad = ln[:m.start()]
                 final.append(f"{pad}loc_{int(m.group(1), 16):08X}:")
             continue
-        g = re.search(r"goto loc_([0-9A-F]{8});", ln)
+        g = re.search(r"goto loc_([0-9A-F]{8,16});", ln)
         if g and int(g.group(1), 16) not in labelled:
             ln += "  /* target is inside a structured construct */"
+        # A direct jmp to a block outside this function leaves it: a tail
+        # call (or a jump into shared code). Say so instead of leaving a
+        # raw asm branch; the target address is kept.
+        tj = re.search(r"/\* asm: jmp (0x[0-9a-f]+) \*/", ln)
+        if tj:
+            tgt = int(tj.group(1), 16)
+            if tgt in bmap and tgt not in fn_block_set:
+                ln = ln.replace(
+                    tj.group(0),
+                    f"return sub_{tgt:08X}();  /* jmp leaves this function "
+                    f"(tail call or shared code) */", 1)
         final.append(ln)
     lines = _forify(final)
     header = [f"// {name} - stage-2 lifting: if/else, early returns,"

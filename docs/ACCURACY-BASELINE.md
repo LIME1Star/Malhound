@@ -63,5 +63,13 @@ What still shows on PuTTY: 4 program-private names that look like e-mails (`putt
 
 These rules are indicators, not detections. The three capability rules now carry a `benign_prevalence` note and a `weak_indicator` flag in their output, so a consumer can tell they fire on ordinary software.
 
-## Structuring on the same corpus (before any 0.6.0 pseudo-C work)
-PuTTY 35.0% fully structured (950 of 2714 real functions); the 7 launcher stubs 20% to 50%.
+## Pseudo-C structuring on PuTTY 0.85 (strict: a goto is not structure)
+
+| step | fully structured | raw asm branches | gotos |
+|---|---|---|---|
+| v0.5.0 | 35.0% (950 of 2714) | 3850 | 13368 |
+| r8-r15 sub-registers and base+index*scale operands now liftable in conditions | 36.9% | 1737 | 14430 |
+| self-looping blocks emitted as do-while | 39.9% | 1737 | 13813 |
+| direct jmp out of the function emitted as a tail call | 53.2% (1445 of 2714) | 1132 | 13813 |
+
+Read this honestly. Most of the gain is raw asm branches replaced by readable lines. The number of explicit gotos did not fall: 13813 branches are still gotos, because the structurer still has no break/continue, multi-exit loop or shared-join handling. The tail-call step relabels 600-odd `jmp` lines; it does not recover new if/loop structure. Strict ratio is a readability measure, not a correctness measure. No decompiler ground truth was compared. PuTTY is a single sample.

@@ -674,3 +674,22 @@ def test_extended_registers_and_indexed_memory_in_conditions():
     assert _operand("byte ptr [rsi + rbx*8 + 4]") == "*(rsi + rbx * 8 + 4)"
     # clobber analysis must see r8d as a write to r8
     assert _regs_in("r8d, 1") == _regs_in("r8, 1") != set()
+
+
+def test_jmp_out_of_function_is_a_tail_call_not_a_raw_branch():
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "mov", "ecx, 0x1"),
+                                 ins("0x1004", "jmp", "0x2000")]),
+        blk("0x2000", "0x2000", [ins("0x2000", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x2000", "jump")]
+    out = structure_function("f", ["0x1000"], blocks, edges)
+    assert "return sub_00002000();" in out
+    assert "leaves this function" in out
+    assert "/* asm: jmp" not in out
+
+
+def test_jmp_to_unknown_address_stays_asm():
+    blocks = [blk("0x1000", "0x1006", [ins("0x1000", "jmp", "0x9000")])]
+    out = structure_function("f", ["0x1000"], blocks, [])
+    assert "/* asm: jmp 0x9000" in out

@@ -72,7 +72,7 @@ def structuring_stats(cfg: dict[str, Any]) -> dict[str, Any]:
         asm = len(_ASM_BRANCH.findall(body))
         gts = len(_GOTO.findall(body))
         built = len(_CONSTRUCT.findall(body))
-        if len(fn["blocks"]) == 1 and asm == 1 and not built:
+        if len(fn["blocks"]) == 1 and not built:
             ins = bmap.get(fn["blocks"][0], {}).get("instructions", [])
             if len(ins) == 1 and ins[0]["mnemonic"] == "jmp":
                 res["thunks"] += 1
