@@ -693,3 +693,29 @@ def test_jmp_to_unknown_address_stays_asm():
     blocks = [blk("0x1000", "0x1006", [ins("0x1000", "jmp", "0x9000")])]
     out = structure_function("f", ["0x1000"], blocks, [])
     assert "/* asm: jmp 0x9000" in out
+
+
+def test_branch_to_tiny_return_block_is_written_inline_not_as_goto():
+    # a joined diamond is not what this tests: the branch target is a
+    # shared tiny epilogue reached from a head the structurer leaves as goto
+    blocks = [
+        blk("0x1000", "0x100a", [ins("0x1000", "cmp", "eax, 0x1"),
+                                 ins("0x1004", "je", "0x1030")]),
+        blk("0x1010", "0x1015", [ins("0x1010", "mov", "ebx, 0x1"),
+                                 ins("0x1014", "jmp", "0x1020")]),
+        blk("0x1020", "0x1025", [ins("0x1020", "mov", "ecx, 0x2"),
+                                 ins("0x1024", "jmp", "0x1030")]),
+        blk("0x1030", "0x1033", [ins("0x1030", "xor", "eax, eax"),
+                                 ins("0x1032", "ret")]),
+        blk("0x1040", "0x1045", [ins("0x1040", "jmp", "0x1020")]),
+    ]
+    edges = [edge("0x1000", "0x1030", "cond_true"),
+             edge("0x1000", "0x1010", "cond_false"),
+             edge("0x1010", "0x1020", "jump"),
+             edge("0x1020", "0x1030", "jump"),
+             edge("0x1040", "0x1020", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030", "0x1040"]
+    out = structure_function("f", fn, blocks, edges)
+    # the epilogue lines appear at the branch, with its return
+    assert out.count("eax ^= eax;") >= 2
+    assert "goto loc_00001030" not in out

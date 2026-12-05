@@ -7,7 +7,7 @@ Measured on the benign corpus and PuTTY 0.85 only. Numbers and limits are in `do
 - Accuracy baseline: 8-file benign corpus, false-positive measurement per file (rule hits, IOC counts), `scripts/run_baseline.py`.
 - IOC noise: certificate-table values, XML namespaces, SSH algorithm names, version-number quads and RFC 2606 placeholders are filtered and logged. 140 candidates on the 8 benign files before, 53 after.
 - Rule indicators that fire on benign software (3 of them) now carry a weak-indicator flag with measured prevalence.
-- Pseudo-C: r8-r15 sub-registers and indexed memory in conditions, self-looping blocks as do-while (a self-loop could lose its back edge before), direct jmp out of a function as a tail call. PuTTY strict structuring 35.0% to 53.2%; explicit gotos did not decrease.
+- Pseudo-C: r8-r15 sub-registers and indexed memory in conditions, self-looping blocks as do-while (a self-loop could lose its back edge before), direct jmp out of a function as a tail call. PuTTY strict structuring 35.0% to 53.5%; explicit gotos barely changed (13368 to 13498).
 - Graph: inferred function summaries through helpers, register calls resolved through one dominating import load, tail jumps as call edges, entry-point path list in the Call graph tab.
 
 

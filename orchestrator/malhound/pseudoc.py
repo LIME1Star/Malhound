@@ -605,6 +605,22 @@ def structure_function(name: str, fn_blocks: list[str],
 
     gotos: set[int] = set()
 
+    def small_ret_body(t: int) -> list[str] | None:
+        """Lines of a tiny returning block (<= 4 instructions, ends in
+        ret, no indirect edge). A branch to it is written as the block's
+        own lines plus `return;` instead of a goto: the same epilogue is
+        shown at the branch, nothing is invented."""
+        blk = bmap.get(t)
+        if blk is None or t not in fn_block_set or has_indirect(t):
+            return None
+        insns = blk.get("instructions", [])
+        if not insns or len(insns) > 4 or not insns[-1].get(
+                "mnemonic", "").startswith("ret"):
+            return None
+        if t in tables_by_va:
+            return None
+        return _lift_block_body(blk)
+
     def lift_in_region(addr: int, drop_ok: frozenset) -> list[str]:
         """Stage-1 lines for one block. A final unconditional jmp whose
         only target is the region's own exit (the merge or the loop
@@ -622,11 +638,21 @@ def structure_function(name: str, fn_blocks: list[str],
             # this head; otherwise it gets an explicit goto.
             cond, t, f = ci
             out = list(_head_body(blk))
-            gotos.add(t)
-            out.append(f"if ({cond}) goto loc_{t:08X};")
+            rb = small_ret_body(t)
+            if rb is not None:
+                out.append(f"if ({cond}) {{")
+                out.extend("    " + l for l in rb)
+                out.append("}")
+            else:
+                gotos.add(t)
+                out.append(f"if ({cond}) goto loc_{t:08X};")
             if addr in absorbed_by or f != fallthrough_target(addr):
-                gotos.add(f)
-                out.append(f"goto loc_{f:08X};")
+                rb = small_ret_body(f)
+                if rb is not None:
+                    out.extend(rb)
+                else:
+                    gotos.add(f)
+                    out.append(f"goto loc_{f:08X};")
             out.extend(table_comments(addr))
             return out
         tail_goto = None
@@ -645,8 +671,12 @@ def structure_function(name: str, fn_blocks: list[str],
                 out.append(line)
         out.extend(table_comments(addr))
         if tail_goto is not None:
-            gotos.add(tail_goto)
-            out.append(f"goto loc_{tail_goto:08X};")
+            rb = small_ret_body(tail_goto)
+            if rb is not None:
+                out.extend(rb)
+            else:
+                gotos.add(tail_goto)
+                out.append(f"goto loc_{tail_goto:08X};")
         return out
 
     def terminal_arm(start: int, head: int) -> set[int] | None:
