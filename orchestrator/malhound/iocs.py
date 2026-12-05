@@ -158,6 +158,124 @@ def _drop_toolchain_noise(found: dict[str, set[str]],
                               "text), not sample infrastructure"})
 
 
+# --- 0.6.0 noise filters (measured on benign PuTTY / distlib / setuptools
+# executables; see docs/ACCURACY-BASELINE.md). Each dropped value is
+# logged in `filtered` with its reason, never silently discarded. Every
+# rule is narrow: a value that is not clearly one of these classes stays.
+
+# XML namespace identifiers: strings in app manifests, not network targets.
+_XML_NS_HOSTS = {"schemas.microsoft.com", "www.w3.org", "schemas.xmlsoap.org",
+                 "schemas.openxmlformats.org", "ns.adobe.com"}
+# Namespaces for registered SSH algorithm/extension names, e.g.
+# "aes256-gcm@openssh.com". They look like e-mail addresses but are
+# protocol identifiers (IANA "Secure Shell (SSH) Protocol Parameters").
+_SSH_NAME_DOMAINS = {"openssh.com", "ssh.com", "libssh.org", "lysator.liu.se"}
+_VERSION_KEYS = re.compile(
+    r"^(File|Product|Assembly)\s?Version$|^Comments$|^OriginalFilename$",
+    re.I)
+_MANIFEST_VERSION = re.compile(r"version\s*=\s*[\"']", re.I)
+
+
+def _in_ranges(off: int, ranges) -> bool:
+    return any(a <= off < b for a, b in ranges)
+
+
+def filter_known_noise(found: dict[str, list[str]], strings,
+                       cert_range: tuple[int, int] | None,
+                       filtered: list | None) -> dict[str, list[str]]:
+    """Remove indicator candidates that are clearly structural noise.
+
+    `strings` are objects with .value and .offset. Classes handled:
+      * values seen ONLY inside the Authenticode certificate table
+        (CRL/OCSP/policy URLs, issuer domains): certificate metadata, not
+        sample infrastructure
+      * XML namespace URLs/domains (schemas.microsoft.com ...)
+      * SSH algorithm names that look like e-mail addresses
+      * dotted quads that are version numbers (value of a FileVersion /
+        ProductVersion key, or inside a manifest version="..." attribute)
+    """
+    def drop(cat: str, value: str, reason: str) -> None:
+        if value in found.get(cat, []):
+            found[cat] = [v for v in found[cat] if v != value]
+            if filtered is not None:
+                filtered.append({"category": cat, "value": value,
+                                 "reason": reason})
+
+    ordered = sorted(strings, key=lambda s: s.offset)
+    # 1) certificate-only values
+    if cert_range:
+        inside = [s.value for s in ordered
+                  if cert_range[0] <= s.offset < cert_range[1]]
+        outside = [s.value for s in ordered
+                   if not (cert_range[0] <= s.offset < cert_range[1])]
+        in_found = extract_iocs(inside)
+        out_found = extract_iocs(outside)
+        for cat, vals in in_found.items():
+            seen_out = set(out_found.get(cat, []))
+            for v in vals:
+                if v not in seen_out:
+                    drop(cat, v, "found only inside the Authenticode "
+                                 "certificate table (certificate metadata, "
+                                 "not sample infrastructure)")
+    # 2) XML namespaces
+    for u in list(found.get("urls", [])):
+        host = re.sub(r"^https?://", "", u, flags=re.I).split("/")[0].lower()
+        if host in _XML_NS_HOSTS:
+            drop("urls", u, "XML namespace identifier, not a network target")
+    for d in list(found.get("domains", [])):
+        if d.lower() in _XML_NS_HOSTS:
+            drop("domains", d, "XML namespace host, not a network target")
+    for f in list(found.get("filenames", [])):
+        if f.lower() in _XML_NS_HOSTS:
+            drop("filenames", f, "XML namespace host, not a file name")
+    # 3) SSH algorithm names
+    for e in list(found.get("emails", [])):
+        local, _, dom = e.partition("@")
+        if dom.lower() in _SSH_NAME_DOMAINS:
+            drop("emails", e, "registered SSH algorithm/extension name, "
+                              "not an e-mail address")
+            for f in list(found.get("filenames", [])):
+                if f == e or f.startswith(local + "@"):
+                    drop("filenames", f, "part of an SSH algorithm name")
+    # 4) version numbers
+    def _is_ver(i: int) -> bool:
+        t = ordered[i]
+        prev = ordered[i - 1].value if i else ""
+        return bool(_VERSION_KEYS.match(prev.strip())) or bool(
+            _MANIFEST_VERSION.search(t.value))
+    ver_idx = {i for i, t in enumerate(ordered)
+               if _RE_IPV4.search(t.value) and _is_ver(i)}
+    for i in sorted(ver_idx):
+        for m in _RE_IPV4.finditer(ordered[i].value):
+            v = _valid_ipv4(m)
+            if not v:
+                continue
+            elsewhere = any(j not in ver_idx and v in t.value
+                            for j, t in enumerate(ordered)
+                            if _RE_IPV4.search(t.value))
+            if not elsewhere:
+                drop("ipv4", v, "version number (FileVersion/ProductVersion "
+                                "value or manifest version attribute), not "
+                                "an address")
+    # 5) SSH namespace domains left over from the algorithm names, and
+    # RFC 2606 reserved names (documentation placeholders)
+    all_vals = {t.value for t in ordered}
+    for d in list(found.get("domains", [])):
+        dl = d.lower()
+        if dl in _SSH_NAME_DOMAINS and dl not in all_vals:
+            drop("domains", d, "namespace of SSH algorithm names")
+        elif re.search(r"(^|\.)example\.(com|org|net)$|\.(invalid|test|"
+                       r"localhost)$", dl):
+            drop("domains", d, "reserved documentation name (RFC 2606)")
+    for f in list(found.get("filenames", [])):
+        fl = f.lower()
+        if fl in _SSH_NAME_DOMAINS and fl not in all_vals:
+            drop("filenames", f, "namespace of SSH algorithm names")
+        elif re.search(r"(^|\.)example\.(com|org|net)$", fl):
+            drop("filenames", f, "reserved documentation name (RFC 2606)")
+    return found
+
+
 # Names of tools a sample looks for (debuggers, VM guest services, network
 # and PE tools). They are what the sample searches for, not files it drops.
 ANALYSIS_TOOL_NAMES = re.compile(

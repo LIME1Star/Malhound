@@ -127,6 +127,27 @@ def measure_sample(data: bytes, name: str) -> dict[str, Any]:
         except Exception as exc:
             stages["disasm"] = f"error: {exc.__class__.__name__}"
 
+        # Rule and correlation output. On a known-benign sample every hit
+        # here is a false positive, so the counts are recorded per sample.
+        rules_summary: dict[str, Any] = {}
+        try:
+            from .cli import _job_correlate, _job_rules
+            r = _job_rules(store, ctx, {"sample_id": sid})
+            rules_summary = {
+                "yara_hits": [h["rule"] for h in r.get("yara", [])],
+                "capability_hits": [c["capability"]
+                                    for c in r.get("capabilities", [])],
+            }
+            try:
+                rules_summary["hypotheses"] = len(
+                    store.hypotheses_for(sid)) if hasattr(
+                        store, "hypotheses_for") else None
+            except Exception:
+                rules_summary["hypotheses"] = None
+            stages["rules"] = "ok"
+        except Exception as exc:
+            stages["rules"] = f"error: {exc.__class__.__name__}"
+
         iocs: dict[str, int] = {}
         strings_count = None
         for f in store.findings_for(sid):
@@ -141,6 +162,8 @@ def measure_sample(data: bytes, name: str) -> dict[str, Any]:
         "stages": stages,
         "iocs_found": iocs,
         "strings": strings_count,
+        "rules": rules_summary,
+        "ioc_total": sum(iocs.values()),
         **cfg_summary,
         "seconds": round(time.time() - started, 2),
     }
@@ -166,6 +189,19 @@ def check_expectations(measured: dict[str, Any],
                 "expectation": f"{cat} ioc: {v}",
                 "met": v in found,
             })
+    if expected.get("benign"):
+        # Ground truth: benign. Every rule hit is a false positive.
+        hits = (measured.get("rules", {}).get("yara_hits", [])
+                + measured.get("rules", {}).get("capability_hits", []))
+        verdicts.append({
+            "expectation": "benign: no YARA/capability rule hits",
+            "met": not hits, "measured": hits})
+    cap = expected.get("max_ioc_total")
+    if cap is not None:
+        verdicts.append({
+            "expectation": f"IOC candidates <= {cap}",
+            "met": measured.get("ioc_total", 0) <= cap,
+            "measured": measured.get("ioc_total")})
     ratio_req = expected.get("min_structured_ratio")
     if ratio_req is not None:
         ratio = measured.get("structured_ratio") or 0.0
@@ -186,7 +222,7 @@ def run_baseline(corpus_dir: str, dest: str) -> dict[str, Any]:
                     if exp_path.exists() else {})
     results = []
     for f in sorted(corpus.iterdir()):
-        if f.name == "expectations.json" or not f.is_file():
+        if f.name in ("expectations.json", "manifest.json") or not f.is_file():
             continue
         m = measure_sample(f.read_bytes(), f.name)
         # string/ioc detail for expectation checks (kept out of the report)

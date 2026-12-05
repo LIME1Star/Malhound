@@ -29,3 +29,39 @@ Measured with `run_baseline` machinery (`orchestrator/malhound/baseline.py`), st
 - One benign sample and one unknown-ground-truth sample. Detection accuracy (families, IOC precision/recall) is NOT established.
 - No licensed known-sample corpus is stored in the repo; expectations.json has no entries.
 - for-loop recovery matched 0 loops and switch recovery 0 of 3 tables on this sample.
+
+# 0.6.0 baseline (benign corpus, measured Dec 5, 2026)
+
+Run with `python scripts/run_baseline.py out.json`. Corpus: `corpus/benign/` (7 small launcher executables from the distlib and setuptools Python packages, x86, x64 and ARM64, MIT-style licences) plus the vendored PuTTY 0.85 fixture. See `corpus/benign/manifest.json` for hashes and sources.
+
+**Limits of this corpus.** Every file is benign. It measures false positives and noise only. It cannot measure detection rate, precision against malware, or recall. No malware is stored in the repo. Eight files is a small sample and six of them are near-identical launcher stubs, so the numbers below are indicative, not a rate.
+
+## IOC noise (candidates reported per benign file)
+
+| | before | after |
+|---|---|---|
+| All 8 files, total candidates | 140 | 53 |
+| PuTTY 0.85 | 109 (17 URLs, 1 IPv4, 29 emails, 48 filenames, 14 domains) | 27 (1 URL, 0 IPv4, 4 emails, 18 filenames, 4 domains) |
+
+What changed (each dropped value is listed in the finding's `filtered` list with its reason):
+- Values found only inside the Authenticode certificate table (CRL, OCSP, policy URLs, issuer domains).
+- XML namespace URLs (schemas.microsoft.com and similar).
+- SSH algorithm names that look like e-mail addresses (`aes256-gcm@openssh.com`) and their namespace domains.
+- Dotted quads that are version numbers (value after a FileVersion or ProductVersion key, or a manifest `version="..."`).
+- RFC 2606 placeholder names (example.com and subdomains).
+
+What still shows on PuTTY: 4 program-private names that look like e-mails (`putty@projects.tartarus.org`), system DLL names used for dynamic loading, and the project URL. These are real strings in the binary. They are not malicious, and nothing in the tool can tell that from the string alone.
+
+## Rule hits on benign files (all are false positives here)
+
+8 of 8 files had at least one capability or YARA hit:
+- "contain a high-entropy blob inside a section": 8 of 8
+- "query debugger state (API)": 7 of 8
+- "resolve APIs dynamically": 5 of 8
+- YARA `shellcode_apis_bytes`: 1 of 8 (PuTTY; the rule text already says PEB-access bytes occur in compiler CRT code)
+- Correlation hypotheses: 0 of 8
+
+These rules are indicators, not detections. The three capability rules now carry a `benign_prevalence` note and a `weak_indicator` flag in their output, so a consumer can tell they fire on ordinary software.
+
+## Structuring on the same corpus (before any 0.6.0 pseudo-C work)
+PuTTY 35.0% fully structured (950 of 2714 real functions); the 7 launcher stubs 20% to 50%.

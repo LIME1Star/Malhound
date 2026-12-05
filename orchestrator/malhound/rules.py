@@ -533,6 +533,9 @@ def capa_match(bundle: dict, rules: list[dict]) -> list[dict]:
                 "attck": r.get("attck", []),
                 "description": r.get("description", ""),
                 "evidence": evidence,
+                **({"benign_prevalence": r["benign_prevalence"],
+                    "weak_indicator": True}
+                   if r.get("benign_prevalence") else {}),
             })
     return out
 

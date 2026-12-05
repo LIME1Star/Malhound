@@ -1,0 +1,30 @@
+{
+ "distlib-t32.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ },
+ "distlib-t64-arm.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ },
+ "distlib-t64.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ },
+ "distlib-w32.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ },
+ "distlib-w64.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ },
+ "setuptools-cli-64.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ },
+ "setuptools-gui-32.exe": {
+  "benign": true,
+  "max_ioc_total": 30
+ }
+}

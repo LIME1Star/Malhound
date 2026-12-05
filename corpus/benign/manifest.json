@@ -1,0 +1,69 @@
+{
+ "note": "Ground truth is benign for every file. They measure false positives only; they cannot measure detection rate. Obtained from locally installed Python packages and the vendored PuTTY fixture.",
+ "samples": [
+  {
+   "file": "distlib-t32.exe",
+   "sha256": "6b4195e640a85ac32eb6f9628822a622057df1e459df7c17a12f97aeabc9415b",
+   "size": 97792,
+   "truth": "benign",
+   "source": "pip/_vendor/distlib (distlib 'simple launcher' stubs)",
+   "license": "MIT-style (Python Software Foundation / Vinay Sajip, distlib)"
+  },
+  {
+   "file": "distlib-t64-arm.exe",
+   "sha256": "ebc4c06b7d95e74e315419ee7e88e1d0f71e9e9477538c00a93a9ff8c66a6cfc",
+   "size": 182784,
+   "truth": "benign",
+   "source": "pip/_vendor/distlib (distlib 'simple launcher' stubs)",
+   "license": "MIT-style (Python Software Foundation / Vinay Sajip, distlib)"
+  },
+  {
+   "file": "distlib-t64.exe",
+   "sha256": "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7",
+   "size": 108032,
+   "truth": "benign",
+   "source": "pip/_vendor/distlib (distlib 'simple launcher' stubs)",
+   "license": "MIT-style (Python Software Foundation / Vinay Sajip, distlib)"
+  },
+  {
+   "file": "distlib-w32.exe",
+   "sha256": "47872cc77f8e18cf642f868f23340a468e537e64521d9a3a416c8b84384d064b",
+   "size": 91648,
+   "truth": "benign",
+   "source": "pip/_vendor/distlib (distlib 'simple launcher' stubs)",
+   "license": "MIT-style (Python Software Foundation / Vinay Sajip, distlib)"
+  },
+  {
+   "file": "distlib-w64.exe",
+   "sha256": "7a319ffaba23a017d7b1e18ba726ba6c54c53d6446db55f92af53c279894f8ad",
+   "size": 101888,
+   "truth": "benign",
+   "source": "pip/_vendor/distlib (distlib 'simple launcher' stubs)",
+   "license": "MIT-style (Python Software Foundation / Vinay Sajip, distlib)"
+  },
+  {
+   "file": "setuptools-cli-64.exe",
+   "sha256": "28b001bb9a72ae7a24242bfab248d767a1ac5dec981c672a3944f7a072375e9a",
+   "size": 74752,
+   "truth": "benign",
+   "source": "setuptools launcher stubs",
+   "license": "MIT"
+  },
+  {
+   "file": "setuptools-gui-32.exe",
+   "sha256": "5c1af46c7300e87a73dacf6cf41ce397e3f05df6bd9c7e227b4ac59f85769160",
+   "size": 65536,
+   "truth": "benign",
+   "source": "setuptools launcher stubs",
+   "license": "MIT"
+  },
+  {
+   "file": "../../orchestrator/tests/fixtures/putty-0.85-w64.exe",
+   "sha256": "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87",
+   "size": 1706136,
+   "truth": "benign",
+   "source": "PuTTY 0.85 official 64-bit build (vendored fixture)",
+   "license": "MIT"
+  }
+ ]
+}

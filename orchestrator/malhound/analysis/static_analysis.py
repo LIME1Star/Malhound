@@ -202,6 +202,19 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
     # Import module names (kernel32.dll etc.) sit in the string table of
     # nearly every PE; reporting them as filename indicators is noise.
     # They are still visible as imports and in the string table itself.
+    from ..iocs import filter_known_noise
+    _cert = next((d for d in result.structure.get("data_directories", [])
+                  if d.get("name") == "certificate"), None)
+    _cert_range = None
+    if _cert and _cert.get("size"):
+        try:
+            _o = _cert["rva"]
+            _o = int(_o, 16) if isinstance(_o, str) else int(_o)
+            if _o:
+                _cert_range = (_o, _o + int(_cert["size"]))
+        except (ValueError, TypeError):
+            _cert_range = None
+    filter_known_noise(raw_iocs, strings, _cert_range, filtered)
     exclude_filenames(raw_iocs, {
         str(d.get("dll", ""))
         for d in (result.structure.get("imports", [])

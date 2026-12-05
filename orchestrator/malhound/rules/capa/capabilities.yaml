@@ -14,6 +14,7 @@ features:
       - api: ntdll.NtCreateThreadEx
 ---
 name: resolve APIs dynamically
+benign_prevalence: "5 of 8 known-benign corpus files (0.6.0 baseline)"
 namespace: linking/dynamic
 description: Loads libraries and resolves exports at runtime, common for API hiding.
 attck: [T1027.007]
@@ -119,6 +120,7 @@ features:
     - api: kernel32.WriteProcessMemory
 ---
 name: query debugger state (API)
+benign_prevalence: "7 of 8 known-benign corpus files (0.6.0 baseline)"
 namespace: anti-analysis/anti-debugging
 description: >-
   Calls a documented debugger-detection API, or queries NtQueryInformationProcess
@@ -224,6 +226,7 @@ features:
     - api: kernel32.VirtualProtect
 ---
 name: contain a high-entropy blob inside a section
+benign_prevalence: "8 of 8 known-benign corpus files (0.6.0 baseline)"
 namespace: anti-analysis/embedded-data
 description: >-
   A contiguous region of at least 512 bytes at 7.0+ bits/byte sits inside a
