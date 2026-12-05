@@ -23,6 +23,12 @@ _REGS_32 = {"eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp",
             "ax", "bx", "cx", "dx", "si", "di", "al", "bl", "cl", "dl",
             "ah", "bh", "ch", "dh", "sil", "dil"}
 
+# r8..r15 in their 32/16/8-bit forms plus spl/bpl. Without these an operand
+# like `r15d` was "unliftable", and the clobber check could not see that
+# `mov r8d, ...` rewrites what `cmp r8, ...` read (0.6.0).
+_REGS_32 |= {f"r{n}{sfx}" for n in range(8, 16) for sfx in ("d", "w", "b")}
+_REGS_32 |= {"spl", "bpl"}
+
 _STACK_RE = re.compile(
     r"(?:dword|qword|word|byte)\s+ptr\s+\[([er]?[sb]p)\s*([+-])\s*"
     r"(0x[0-9a-f]+|\d+)\]",
@@ -31,8 +37,14 @@ _STACK_RE = re.compile(
 _SIZE_PREFIX = re.compile(r"^(?:dword|qword|word|byte)\s+ptr\s+",
                           re.IGNORECASE)
 _MEM_ABS = re.compile(r"^\[(0x[0-9a-f]+|\d+)\]$", re.IGNORECASE)
+_REG_NAME = r"(?:e[a-z]{2}|r(?:[a-z]{2}|1?[0-9]))"
 _MEM_REG = re.compile(
-    r"^\[((?:e[a-z]{2})|(?:r(?:[a-z]{2}|1?[0-9])))"
+    r"^\[(" + _REG_NAME + r")"
+    r"(?:\s*([+-])\s*(0x[0-9a-f]+|\d+))?\]$", re.IGNORECASE)
+# base + index*scale (+/- disp), e.g. [rsi + rbx*8 + 4]
+_MEM_SIB = re.compile(
+    r"^\[(" + _REG_NAME + r")\s*\+\s*(" + _REG_NAME + r")"
+    r"(?:\s*\*\s*([1248]))?"
     r"(?:\s*([+-])\s*(0x[0-9a-f]+|\d+))?\]$", re.IGNORECASE)
 
 _PROLOGUE = {("push", "ebp"), ("mov", "ebp, esp"), ("push", "rbp"),
@@ -85,6 +97,15 @@ def _operand(op: str) -> str | None:
             n = int(off, 0)
             arrow = "-" if sign == "-" else "+"
             return f"*({base} {arrow} {n})"
+        m = _MEM_SIB.fullmatch(mem)
+        if m:
+            base, idx, scale, sign, off = m.groups()
+            if (base in _REGS_32 | _REGS_64 or base.startswith("r")
+                    ) and idx != "rip":
+                addr = f"{base} + {idx}" + (f" * {scale}" if scale else "")
+                if off is not None:
+                    addr += f" {'-' if sign == '-' else '+'} {int(off, 0)}"
+                return f"*({addr})"
     return None
 
 
@@ -154,7 +175,9 @@ for _fam, _names in {
         "a": "rax eax ax al ah", "b": "rbx ebx bx bl bh",
         "c": "rcx ecx cx cl ch", "d": "rdx edx dx dl dh",
         "si": "rsi esi si sil", "di": "rdi edi di dil",
-        "bp": "rbp ebp bp", "sp": "rsp esp sp"}.items():
+        "bp": "rbp ebp bp bpl", "sp": "rsp esp sp spl",
+        **{f"r{n}": f"r{n} r{n}d r{n}w r{n}b" for n in range(8, 16)}
+        }.items():
     for _n in _names.split():
         _FAMILY[_n] = _fam
 
@@ -759,6 +782,28 @@ def structure_function(name: str, fn_blocks: list[str],
                 return body, c, cond
         return None
 
+    def self_loop_match(h: int) -> str | None:
+        """A block that conditionally jumps back to its own start and
+        otherwise falls through to the next block is `do { body }
+        while (cond);`. Strict: the exit must be the implicit
+        fallthrough block, the block must not be a function entry that
+        other code re-enters mid-way, and it may hold no indirect edge."""
+        if h in done or h not in order_set:
+            return None
+        ci = cond_tbl.get(h)
+        if not ci or has_indirect(h):
+            return None
+        c, t, f = ci
+        if t == h and f != h:
+            cond, exit_addr = c, f
+        elif f == h and t != h:
+            cond, exit_addr = _not(c), t
+        else:
+            return None
+        if exit_addr != fallthrough_target(h) or exit_addr not in order_set:
+            return None
+        return cond
+
     def structure_region(allowed: set[int], indent: str,
                          drop_ok: frozenset, depth: int = 0) -> list[str]:
         lines: list[str] = []
@@ -794,6 +839,22 @@ def structure_function(name: str, fn_blocks: list[str],
                 lines.append(indent + "}")
                 continue
             ci = cond_tbl.get(cur)
+            if ci and cur in (ci[1], ci[2]):
+                # Self-looping block. Region matching below does not model
+                # a block that jumps to itself (it can emit an early-return
+                # guard and silently lose the back edge), so decide here:
+                # a proper do-while, or explicit gotos. Never a guard.
+                sl = self_loop_match(cur)
+                done.add(cur)
+                if sl is not None:
+                    lines.append(indent + "do {")
+                    lines.extend(indent + "    " + l
+                                 for l in _head_body(bmap[cur]))
+                    lines.append(indent + f"}} while ({sl});")
+                else:
+                    lines.extend(indent + l
+                                 for l in lift_in_region(cur, drop_ok))
+                continue
             structured = False
             if ci:
                 cond, t, f = ci

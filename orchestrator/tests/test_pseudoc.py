@@ -631,3 +631,46 @@ def test_cfg_index_cache_does_not_leak_between_cfgs():
     o1 = structure_function("f", ["0x1000"], b1, e1)
     o2 = structure_function("f", ["0x1000"], b2, e2)
     assert o1 != o2
+
+
+def test_self_loop_block_becomes_do_while():
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "mov", "ecx, 0x4")]),
+        blk("0x1010", "0x101a", [ins("0x1010", "add", "eax, 0x1"),
+                                 ins("0x1014", "sub", "ecx, 0x1"),
+                                 ins("0x1018", "cmp", "ecx, 0x0"),
+                                 ins("0x1019", "jne", "0x1010")]),
+        blk("0x1020", "0x1020", [ins("0x1020", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "jump"),
+             edge("0x1010", "0x1010", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false")]
+    out = structure_function("f", ["0x1000", "0x1010", "0x1020"],
+                             blocks, edges)
+    assert "do {" in out
+    assert "} while (ecx != 0x0);" in out
+    assert "goto loc_" not in out
+
+
+def test_self_loop_exit_not_fallthrough_stays_goto():
+    # the exit is not the next block in address order: refuse
+    blocks = [
+        blk("0x1000", "0x100a", [ins("0x1000", "cmp", "eax, 0x1"),
+                                 ins("0x1004", "jne", "0x1000")]),
+        blk("0x1010", "0x1015", [ins("0x1010", "nop")]),
+        blk("0x1020", "0x1020", [ins("0x1020", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1000", "cond_true"),
+             edge("0x1000", "0x1020", "cond_false")]
+    out = structure_function("f", ["0x1000", "0x1010", "0x1020"],
+                             blocks, edges)
+    assert "do {" not in out
+
+
+def test_extended_registers_and_indexed_memory_in_conditions():
+    from malhound.pseudoc import _operand, _regs_in
+    assert _operand("r15d") == "r15d"
+    assert _operand("bpl") == "bpl"
+    assert _operand("byte ptr [rsi + rbx*8 + 4]") == "*(rsi + rbx * 8 + 4)"
+    # clobber analysis must see r8d as a write to r8
+    assert _regs_in("r8d, 1") == _regs_in("r8, 1") != set()
