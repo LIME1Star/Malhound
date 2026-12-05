@@ -748,6 +748,78 @@ def resolve_register_calls(functions, bmap, edges, iat) -> dict[str, dict]:
     return res
 
 
+_PATH_CATEGORIES = ("process", "network", "crypto", "registry", "file",
+                    "antianalysis", "memory", "library")
+
+
+def _entry_paths(structure, functions, fn_of, sem_blocks, callees,
+                 max_paths: int = 60, max_depth: int = 12) -> dict[str, Any]:
+    """How does the entry point reach each notable API call?
+
+    Shortest chain of DIRECT internal calls from the function holding the
+    PE entry point to the function that contains the call. Every hop is a
+    `call <address>` instruction in the CFG. Calls through registers,
+    objects or unresolved pointers are not followed, so a missing path
+    means "not reachable through direct calls", not "never runs"."""
+    oh = structure.get("optional_header", {})
+    try:
+        entry_va = (int(oh["image_base"], 16) + int(oh["entry_point_rva"], 16))
+    except (KeyError, ValueError, TypeError):
+        return {"entry": None, "paths": [], "unreachable": 0,
+                "note": "entry point not available"}
+    fn_vas = {fn["va"] for fn in functions}
+    entry_fn = hex(entry_va) if hex(entry_va) in fn_vas else fn_of.get(
+        hex(entry_va))
+    if not entry_fn:
+        return {"entry": hex(entry_va), "paths": [], "unreachable": 0,
+                "note": "entry point is not inside a recovered function"}
+    parent: dict[str, str | None] = {entry_fn: None}
+    depth = {entry_fn: 0}
+    queue = [entry_fn]
+    for cur in queue:
+        if depth[cur] >= max_depth:
+            continue
+        for c in sorted(callees.get(cur, ())):
+            if c in fn_vas and c not in parent:
+                parent[c] = cur
+                depth[c] = depth[cur] + 1
+                queue.append(c)
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    unreachable = 0
+    for bstart, sb in sem_blocks.items():
+        fa = fn_of.get(bstart)
+        for beh in sb.get("behaviors", []):
+            if beh.get("category") not in _PATH_CATEGORIES:
+                continue
+            if fa not in parent:
+                unreachable += 1
+                continue
+            key = (fa, beh["api"])
+            if key in found:
+                continue
+            chain = []
+            x: str | None = fa
+            while x is not None:
+                chain.append(x)
+                x = parent[x]
+            chain.reverse()
+            found[key] = {"api": beh["api"], "dll": beh["dll"],
+                          "category": beh["category"],
+                          "call_va": beh["call_va"], "function": fa,
+                          "path": chain, "hops": len(chain) - 1,
+                          "confidence": beh.get("confidence", "observed")}
+    rank = {c: i for i, c in enumerate(_PATH_CATEGORIES)}
+    rows = sorted(found.values(),
+                  key=lambda r: (rank[r["category"]], r["hops"], r["api"]))
+    return {"entry": hex(entry_va), "entry_function": entry_fn,
+            "paths": rows[:max_paths], "total": len(rows),
+            "unreachable": unreachable,
+            "note": "Each hop is a direct call instruction. Calls through "
+                    "registers, objects or unresolved pointers are not "
+                    "followed; 'unreachable' counts notable API calls in "
+                    "functions the entry cannot reach through direct calls."}
+
+
 def annotate(data: bytes, structure: dict[str, Any],
              blocks: list[dict[str, Any]], edges: list[dict[str, Any]],
              functions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -800,6 +872,7 @@ def annotate(data: bytes, structure: dict[str, Any],
                 stack.pop()
     entries = {fn["blocks"][0] for fn in functions if fn["blocks"]}
 
+    fn_va_set = {fn["va"] for fn in functions}
     reg_calls = resolve_register_calls(functions, bmap, edges, iat)
     callees: dict[str, set[str]] = {}
     reg_resolved_n = 0
@@ -846,6 +919,12 @@ def annotate(data: bytes, structure: dict[str, Any],
             else:
                 unresolved_calls += 1
         last = b["instructions"][-1]["mnemonic"] if b["instructions"] else ""
+        if last == "jmp":
+            # tail jump into another function's entry: a call edge
+            tj = _IMM.match(b["instructions"][-1]["operands"].strip())
+            fa1 = fn_of.get(b["start"])
+            if tj and fa1 and tj.group(1) in fn_va_set and tj.group(1) != fa1:
+                callees.setdefault(fa1, set()).add(tj.group(1))
         kinds = {e["type"] for e in out_e.get(b["start"], [])}
         mapped = [c for c in calls if c["category"]]
         if mapped:
@@ -942,8 +1021,10 @@ def annotate(data: bytes, structure: dict[str, Any],
                     "summary": "No recognised system behavior (only program "
                                "logic or unresolved calls)",
                     "categories": [], "confidence": "unknown"}
+    paths = _entry_paths(structure, functions, fn_of, sem_blocks, callees)
     return {
         "blocks": sem_blocks, "functions": sem_fns,
+        "paths": paths,
         "stats": {"iat_slots": len(iat), "calls_resolved": resolved_calls,
                   "calls_mapped_to_behavior": mapped_calls,
                   "calls_internal_direct": internal_calls,

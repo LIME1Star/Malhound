@@ -58,6 +58,30 @@ export function CallGraph({
           ))}
         </span>
       </div>
+      {cfg?.semantics?.paths?.paths?.length > 0 && (
+        <details className="note" style={{ padding: "4px 8px" }}>
+          <summary>
+            How does the entry point reach notable API calls?{" "}
+            ({cfg.semantics.paths.total} found through direct calls
+            {cfg.semantics.paths.unreachable > 0 &&
+              `; ${cfg.semantics.paths.unreachable} more calls sit in functions the entry does not reach this way`})
+          </summary>
+          <div className="note">{cfg.semantics.paths.note}</div>
+          <ul style={{ margin: "4px 0", paddingLeft: 16, maxHeight: 220, overflow: "auto" }}>
+            {cfg.semantics.paths.paths.map((p: any, i: number) => (
+              <li key={i}>
+                <b>{p.api}</b> ({p.category}, {p.hops} hop{p.hops === 1 ? "" : "s"}):{" "}
+                {p.path.map((va: string, k: number) => (
+                  <span key={va}>
+                    {k > 0 && " \u2192 "}
+                    <a href="#" onClick={(e) => { e.preventDefault(); onPick(va); }}>{nameOf(va)}</a>
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="note" style={{ padding: "6px 14px" }}>
         Arrows are direct calls found statically. Calls through registers are
         not drawn; the count is shown on the function. Dashed boxes are Windows

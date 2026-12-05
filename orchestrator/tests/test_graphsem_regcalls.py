@@ -70,3 +70,27 @@ def test_slot_not_in_iat_or_volatile_register_not_resolved():
     v = [blk(0x1000, [I(0x1000, "mov", "eax, dword ptr [0x403000]"),
                       I(0x1006, "call", "eax")])]
     assert run(v, []) == {}
+
+
+def test_entry_paths_follow_direct_calls_and_tail_jumps_only():
+    from malhound.graphsem import _entry_paths
+    structure = {"optional_header": {"image_base": "0x400000",
+                                     "entry_point_rva": "0x1000"}}
+    fns = [{"va": "0x401000", "blocks": ["0x401000"]},
+           {"va": "0x402000", "blocks": ["0x402000"]},
+           {"va": "0x403000", "blocks": ["0x403000"]},
+           {"va": "0x404000", "blocks": ["0x404000"]}]
+    fn_of = {f["va"]: f["va"] for f in fns}
+    sem = {"0x403000": {"behaviors": [{"api": "CreateRemoteThread",
+           "dll": "kernel32.dll", "category": "process",
+           "call_va": "0x403005", "confidence": "observed"}]},
+           "0x404000": {"behaviors": [{"api": "connect", "dll": "ws2_32.dll",
+           "category": "network", "call_va": "0x404005",
+           "confidence": "observed"}]}}
+    # entry -> 0x402000 -> 0x403000; 0x404000 is called by nobody
+    callees = {"0x401000": {"0x402000"}, "0x402000": {"0x403000"}}
+    r = _entry_paths(structure, fns, fn_of, sem, callees)
+    assert r["total"] == 1 and r["unreachable"] == 1
+    assert r["paths"][0]["path"] == ["0x401000", "0x402000", "0x403000"]
+    assert r["paths"][0]["hops"] == 2
+    assert "not followed" in r["note"]
