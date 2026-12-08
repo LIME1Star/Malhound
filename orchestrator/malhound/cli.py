@@ -629,6 +629,15 @@ def dispatch(action: str, payload: dict[str, Any], *,
                         "note": "run run_disassembly first to produce the "
                                 "instruction listing artifact"}
             insns = json.loads(art.read_text(encoding="utf-8"))
+            imports = None
+            try:
+                raw = sample_bytes(store, sid)
+                if raw[:2] == b"MZ":
+                    from .core import parse_pe
+                    from .graphsem import iat_map
+                    imports = iat_map(raw, parse_pe(raw).structure)
+            except Exception:
+                imports = None  # optional: IAT calls stay honest comments
             cfg_art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
             cfg = None
             if cfg_art.exists():
@@ -647,7 +656,8 @@ def dispatch(action: str, payload: dict[str, Any], *,
                         continue
                     out[name] = structure_function(
                         name, f["blocks"], cfg["blocks"], cfg["edges"],
-                        jump_tables=cfg.get("jump_tables"))
+                        jump_tables=cfg.get("jump_tables"),
+                        imports=imports)
                 stage = 2
                 limitations = [
                     "control-flow structuring covers if/else diamonds "
@@ -678,7 +688,8 @@ def dispatch(action: str, payload: dict[str, Any], *,
                                                      chunk[0]["va"].lower()
                                                      if chunk else ""):
                         continue
-                    out[name] = lift_function(name, chunk)
+                    out[name] = lift_function(name, chunk,
+                                              imports=imports)
                 stage = 1
                 limitations = [
                     "straight-line + calls only; no control-flow "

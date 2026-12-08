@@ -856,3 +856,87 @@ def test_forify_skipped_when_body_has_continue():
     assert "for (" not in out
     assert "while (eax < 0x5) {" in out
     assert "if (ebx == 0x9) continue;" in out
+
+
+def _insb(va, mn, ops, bhex):
+    return {"va": va, "mnemonic": mn, "operands": ops, "bytes": bhex}
+
+
+def test_lea_without_size_prefix_stack():
+    assert lift_instruction(
+        _insb("0x1000", "lea", "rcx, [rsp + 0x20]", "488d642420")) == \
+        "rcx = &var_20;"
+    assert lift_instruction(
+        _insb("0x1000", "lea", "rcx, [rbp - 0x10]", "488d4df0")) == \
+        "rcx = &var_10;"
+
+
+def test_lea_rip_relative_names_global():
+    # 7-byte lea at 0x1000, disp 0x100 -> target 0x1107
+    assert lift_instruction(
+        _insb("0x1000", "lea", "rbx, [rip + 0x100]", "488d1d00010000")) == \
+        "rbx = &g_00001107;  /* rip-relative lea */"
+
+
+def test_lea_address_arithmetic():
+    assert lift_instruction(
+        _insb("0x1000", "lea", "rax, [rdx + rcx*8 + 8]", "488d44ca08")) == \
+        "rax = rdx + rcx * 8 + 8;"
+
+
+def test_iat_call_named_from_imports():
+    line = lift_instruction(
+        _insb("0x2000", "call", "qword ptr [rip + 0x10]", "ff1510000000"),
+        imports={0x2016: ("KERNEL32.dll", "CreateFileA")})
+    assert line == "CreateFileA();  /* KERNEL32.dll */"
+    # without the map the call stays an honest indirect-call comment
+    line = lift_instruction(
+        _insb("0x2000", "call", "qword ptr [rip + 0x10]", "ff1510000000"))
+    assert "indirect call" in line
+
+
+def test_setcc_lifted_from_preceding_cmp():
+    from malhound.pseudoc import _lift_seq
+    out = _lift_seq([
+        _insb("0x1", "cmp", "eax, 1", "83f801"),
+        _insb("0x4", "setne", "cl", "0f95c1"),
+    ])
+    assert "cl = (eax != 1) ? 1 : 0;" in out
+    # a mov rewriting the compared register keeps setcc as asm
+    out = _lift_seq([
+        _insb("0x1", "cmp", "eax, 1", "83f801"),
+        _insb("0x4", "mov", "eax, 2", "b802000000"),
+        _insb("0x9", "setne", "cl", "0f95c1"),
+    ])
+    assert any("/* asm: setne cl */" in l for l in out)
+
+
+def test_not_flips_relational_operator():
+    from malhound.pseudoc import _not
+    assert _not("eax == 0x5") == "eax != 0x5"
+    assert _not("eax < 0x5") == "eax >= 0x5"
+    assert _not("(a == 0) && (b != 1)") == "!((a == 0) && (b != 1))"
+
+
+def test_prettify_collapses_canary_and_push_pop():
+    from malhound.pseudoc import _prettify
+    lines = ["    /* asm: push r15 */  /* 0x1 */",
+             "    /* asm: push r14 */  /* 0x2 */",
+             "    rax = *(rip + 1205326);",
+             "    rax ^= rsp;",
+             "    var_40 = rax;",
+             "    eax += 1;",
+             "    rcx = var_40;",
+             "    rcx ^= rsp;",
+             "    sub_140001000();",
+             "    /* asm: pop r14 */  /* 0x9 */",
+             "    /* asm: pop r15 */  /* 0xa */",
+             "    return;"]
+    out = _prettify(lines)
+    assert "    /* prologue saves: r15, r14 */" in out
+    assert any("stack canary: var_40" in l for l in out)
+    assert any("stack canary check (var_40)" in l
+               and "sub_140001000();" in l for l in out)
+    assert "    /* epilogue restores: r14, r15 */" in out
+    # no instruction vanished: counts balance
+    assert sum("asm: push" in l for l in out) == 0

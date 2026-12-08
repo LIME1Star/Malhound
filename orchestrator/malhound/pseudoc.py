@@ -34,6 +34,16 @@ _STACK_RE = re.compile(
     r"(0x[0-9a-f]+|\d+)\]",
     re.IGNORECASE)
 
+# stack reference without a size prefix, as lea prints it: [rsp + 0x20]
+_STACK_NOPFX = re.compile(
+    r"^\[([er]?[sb]p)\s*([+-])\s*(0x[0-9a-f]+|\d+)\]$", re.IGNORECASE)
+
+# rip-relative reference: [rip + 0x12b133], optionally with a size prefix
+_RIP_MEM = re.compile(
+    r"^(?:(?:dword|qword|word|byte)\s+ptr\s+)?\[rip\s*([+-])\s*"
+    r"(0x[0-9a-f]+|\d+)\]$",
+    re.IGNORECASE)
+
 _SIZE_PREFIX = re.compile(r"^(?:dword|qword|word|byte)\s+ptr\s+",
                           re.IGNORECASE)
 _MEM_ABS = re.compile(r"^\[(0x[0-9a-f]+|\d+)\]$", re.IGNORECASE)
@@ -113,8 +123,52 @@ def _split_operands(operands: str) -> list[str]:
     return [o.strip() for o in operands.split(",")] if operands else []
 
 
-def lift_instruction(ins: dict[str, Any]) -> str:
-    """One instruction -> one pseudocode line (statement or asm comment)."""
+def _rip_target(ins: dict[str, Any], op: str) -> int | None:
+    """Absolute address of a rip-relative operand, from the instruction's
+    own VA and byte length (disp is relative to the next instruction).
+    None when the VA or bytes are missing."""
+    m = _RIP_MEM.match(op.strip())
+    if not m:
+        return None
+    va_s, bhex = ins.get("va", ""), ins.get("bytes", "")
+    if not va_s or not bhex:
+        return None
+    try:
+        disp = int(m.group(2), 0)
+        if m.group(1) == "-":
+            disp = -disp
+        return int(va_s, 16) + len(bhex) // 2 + disp
+    except ValueError:
+        return None
+
+
+def _lea_expr(op: str) -> str | None:
+    """Address arithmetic of a plain [base + index*scale +/- disp] lea
+    source, without a size prefix, as a C expression (no deref)."""
+    s = op.strip().lower()
+    m = _MEM_SIB.fullmatch(s)
+    if m:
+        base, idx, scale, sign, off = m.groups()
+        if idx != "rip":
+            e = f"{base} + {idx}" + (f" * {scale}" if scale else "")
+            if off is not None:
+                e += f" {'-' if sign == '-' else '+'} {int(off, 0)}"
+            return e
+    m = _MEM_REG.fullmatch(s)
+    if m and m.group(1) != "rip":
+        base, sign, off = m.group(1), m.group(2), m.group(3)
+        if off is None:
+            return base
+        return f"{base} {'-' if sign == '-' else '+'} {int(off, 0)}"
+    return None
+
+
+def lift_instruction(ins: dict[str, Any],
+                     imports: dict[int, tuple[str, str]] | None = None
+                     ) -> str:
+    """One instruction -> one pseudocode line (statement or asm comment).
+    imports maps IAT slot VAs to (dll, name) so a call through the import
+    table names the imported function."""
     mn = ins.get("mnemonic", "")
     ops = ins.get("operands", "")
     va = ins.get("va", "")
@@ -136,9 +190,28 @@ def lift_instruction(ins: dict[str, Any]) -> str:
             return f"{dst} = {src};"
     if mn == "lea" and len(parts) == 2:
         dst = _operand(parts[0])
-        v = _stack_var(parts[1])
-        if dst and v:
-            return f"{dst} = &{v};"
+        if dst:
+            v = _stack_var(parts[1])
+            if v:
+                return f"{dst} = &{v};"
+            m = _STACK_NOPFX.match(parts[1].strip())
+            if m:
+                off = int(m.group(3), 0)
+                if m.group(2) == "-":
+                    off = -off
+                base = m.group(1).lower()
+                if base.endswith("bp"):
+                    v = f"var_{-off:02X}" if off < 0 else f"arg_{off:02X}"
+                else:
+                    v = (f"var_{off:02X}" if off >= 0
+                         else f"var_m{-off:02X}")
+                return f"{dst} = &{v};"
+            ea = _rip_target(ins, parts[1])
+            if ea is not None:
+                return f"{dst} = &g_{ea:08X};  /* rip-relative lea */"
+            src = _lea_expr(parts[1])
+            if src:
+                return f"{dst} = {src};"
     if mn in ("add", "sub", "xor", "and", "or") and len(parts) == 2:
         dst, src = _operand(parts[0]), _operand(parts[1])
         if dst and src:
@@ -153,6 +226,10 @@ def lift_instruction(ins: dict[str, Any]) -> str:
         target = ops.strip()
         if target.startswith("0x"):
             return f"sub_{int(target, 16):08X}();"
+        ea = _rip_target(ins, target)
+        if ea is not None and imports and ea in imports:
+            dll, name = imports[ea]
+            return f"{name}();  /* {dll} */"
         return f"/* asm: {asm} */  // indirect call: target not resolvable statically"
     return f"/* asm: {asm} */  /* {va} */"
 
@@ -260,8 +337,90 @@ def _forify(lines: list[str]) -> list[str]:
     return out
 
 
+_NOT_FLIP = {"==": "!=", "!=": "==", "<": ">=", ">=": "<",
+             ">": "<=", "<=": ">"}
+_NOT_REL = re.compile(r"^(.+?)\s*(==|!=|<=|>=|<|>)\s*(.+)$")
+
+
+_PUSH_RE = re.compile(r"^(\s*)/\* asm: push (\w+) \*/")
+_POP_RE = re.compile(r"^(\s*)/\* asm: pop (\w+) \*/")
+_CANARY_LOAD = re.compile(
+    r"^(\s*)(\w+) = \*\(rip \+ (\d+)\);$")
+_CANARY_XOR = re.compile(r"^(\s*)(\w+) \^= (?:r|e)sp;$")
+_CANARY_STORE = re.compile(r"^(\s*)var_(\w+) = (\w+);$")
+_CANARY_LOADV = re.compile(r"^(\s*)(\w+) = var_(\w+);$")
+_CANARY_CALL = re.compile(r"^(\s*)(sub_[0-9A-F]+\(\);)$")
+
+
+def _prettify(lines: list[str]) -> list[str]:
+    """Text-level cleanup of finished pseudo-C lines. Two rewrites, both
+    conservative: a run of >= 2 pushes at the very top of the body (or
+    pops right before a return) becomes one summary comment, and the
+    stack-canary store/check triples collapse to annotated comments.
+    Nothing is dropped: the comment names every register involved."""
+    out = list(lines)
+    # prologue push run at body start
+    run = 0
+    while run < len(out) and _PUSH_RE.match(out[run]):
+        run += 1
+    if run >= 2:
+        regs = [_PUSH_RE.match(out[k]).group(2) for k in range(run)]
+        pad = _PUSH_RE.match(out[0]).group(1)
+        out[:run] = [f"{pad}/* prologue saves: {', '.join(regs)} */"]
+    # pop runs immediately before a return;
+    i = 0
+    while i < len(out):
+        if out[i].strip() == "return;":
+            j = i - 1
+            while j >= 0 and _POP_RE.match(out[j]):
+                j -= 1
+            if i - 1 - j >= 2:
+                regs = [_POP_RE.match(out[k]).group(2)
+                        for k in range(j + 1, i)]
+                pad = _POP_RE.match(out[j + 1]).group(1)
+                out[j + 1:i] = [
+                    f"{pad}/* epilogue restores: {', '.join(regs)} */"]
+                i = j + 2
+                continue
+        i += 1
+    # stack canary: reg = *(rip + N); reg ^= rsp; var_XX = reg;
+    canary_var = None
+    i = 0
+    while i + 2 < len(out):
+        m1 = _CANARY_LOAD.match(out[i])
+        m2 = _CANARY_XOR.match(out[i + 1]) if m1 else None
+        m3 = _CANARY_STORE.match(out[i + 2]) if m2 else None
+        if m1 and m2 and m3 and m1.group(2) == m2.group(2) == m3.group(3):
+            canary_var = f"var_{m3.group(2)}"
+            pad = m1.group(1)
+            out[i:i + 3] = [
+                f"{pad}/* stack canary: {canary_var} = "
+                f"*(rip + {m1.group(3)}) ^ rsp */"]
+            break
+        i += 1
+    # epilogue check: reg = var_XX; reg ^= rsp; sub_YYYY();
+    if canary_var:
+        i = 0
+        while i + 2 < len(out):
+            m1 = _CANARY_LOADV.match(out[i])
+            m2 = _CANARY_XOR.match(out[i + 1]) if m1 else None
+            m3 = _CANARY_CALL.match(out[i + 2]) if m2 else None
+            if (m1 and m2 and m3
+                    and f"var_{m1.group(3)}" == canary_var
+                    and m1.group(2) == m2.group(2)):
+                pad = m1.group(1)
+                out[i:i + 3] = [
+                    f"{pad}{m3.group(2)}"
+                    f"  /* stack canary check ({canary_var}) */"]
+                continue
+            i += 1
+    return out
+
+
 def _not(c: str) -> str:
-    """Logical negation without stacking '!(!(' pairs."""
+    """Logical negation without stacking '!(!(' pairs. A plain relational
+    condition is negated by flipping its operator: !(a == b) is a != b.
+    Compound (&& / ||) conditions keep the explicit !(...) form."""
     if c.startswith("!(") and c.endswith(")"):
         inner, depth = c[2:-1], 0
         ok = True
@@ -272,6 +431,14 @@ def _not(c: str) -> str:
                 break
         if ok and depth == 0:
             return inner
+    if "&&" not in c and "||" not in c:
+        m = _NOT_REL.match(c)
+        if m:
+            a, op, b = m.groups()
+            # No parens on either side: otherwise the operator found may
+            # sit inside a nested expression, not at the top level.
+            if not any(p in a or p in b for p in "()"):
+                return f"{a} {_NOT_FLIP[op]} {b}"
     return f"!({c})"
 
 
@@ -348,29 +515,130 @@ def _block_condition(block: dict[str, Any]) -> str | None:
     return r[0] if r else None
 
 
-def _head_body(block: dict[str, Any]) -> list[str]:
+# setcc -> the jcc that tests the same flag combination
+_SETCC = {"sete": "je", "setz": "jz", "setne": "jne", "setnz": "jnz",
+          "setl": "jl", "setle": "jle", "setg": "jg", "setge": "jge",
+          "setb": "jb", "setbe": "jbe", "seta": "ja", "setae": "jae"}
+
+
+def _flag_condition(flag_ins: dict[str, Any], jcc: str) -> str | None:
+    """Condition string for a flag setter + a jcc-style relation.
+    Same rules as the block-tail path in _cond_split."""
+    mn = flag_ins.get("mnemonic")
+    parts = _split_operands(flag_ins.get("operands", ""))
+    if mn in ("cmp", "test"):
+        if len(parts) != 2:
+            return None
+        a, b = _operand(parts[0]), _operand(parts[1])
+        if a is None or b is None:
+            return None
+        if mn == "cmp":
+            return f"{a} {_JCC[jcc]} {b}"
+        if parts[0].strip().lower() == parts[1].strip().lower():
+            rel = {"je": "==", "jz": "==", "jne": "!=", "jnz": "!=",
+                   "jl": "<", "jle": "<=", "jg": ">", "jge": ">="}.get(jcc)
+            if rel is not None:
+                return f"{a} {rel} 0"
+            if jcc == "ja":
+                return f"{a} != 0"
+            if jcc == "jbe":
+                return f"{a} == 0"
+            return None
+        if jcc in ("je", "jz"):
+            return f"({a} & {b}) == 0"
+        if jcc in ("jne", "jnz"):
+            return f"({a} & {b}) != 0"
+        return None
+    if mn in ("inc", "dec", "add", "sub", "and", "or", "xor"):
+        if jcc not in ("je", "jz", "jne", "jnz"):
+            return None
+        if mn in ("inc", "dec"):
+            if len(parts) != 1:
+                return None
+            dst = _operand(parts[0])
+        else:
+            if len(parts) != 2 or _operand(parts[1]) is None:
+                return None
+            dst = _operand(parts[0])
+        if dst is None:
+            return None
+        return f"{dst} {_JCC[jcc]} 0"
+    return None
+
+
+def _setcc_line(insns: list[dict[str, Any]], idx: int) -> str | None:
+    """`setcc dst` at insns[idx] -> `dst = (<cond>) ? 1 : 0;`, using the
+    nearest preceding flag setter with only flag-preserving instructions
+    in between (and none that rewrite what the condition reads)."""
+    mn = insns[idx].get("mnemonic", "")
+    jcc = _SETCC.get(mn)
+    if jcc is None:
+        return None
+    parts = _split_operands(insns[idx].get("operands", ""))
+    if len(parts) != 1:
+        return None
+    dst = _operand(parts[0])
+    if dst is None:
+        return None
+    i = idx - 1
+    while i >= 0 and insns[i].get("mnemonic") in _FLAG_SAFE:
+        i -= 1
+    if i < 0:
+        return None
+    flag_ins = insns[i]
+    if flag_ins.get("mnemonic") not in (
+            "cmp", "test", "inc", "dec", "add", "sub", "and", "or", "xor"):
+        return None
+    if _clobbers_between(flag_ins, insns[i + 1:idx]):
+        return None
+    cond = _flag_condition(flag_ins, jcc)
+    if cond is None:
+        return None
+    return f"{dst} = ({cond}) ? 1 : 0;"
+
+
+def _lift_seq(insns: list[dict[str, Any]],
+              imports: dict[int, tuple[str, str]] | None = None
+              ) -> list[str]:
+    """Lift an instruction sequence; setcc uses the flag setter that
+    precedes it in the same sequence."""
+    out = []
+    for k, ins in enumerate(insns):
+        line = None
+        if ins.get("mnemonic", "") in _SETCC:
+            line = _setcc_line(insns, k)
+        if line is None:
+            line = lift_instruction(ins, imports)
+        if line:
+            out.append(line)
+    return out
+
+
+def _head_body(block: dict[str, Any],
+               imports: dict[int, tuple[str, str]] | None = None
+               ) -> list[str]:
     """Lift a conditional head's instructions except its cmp/test + jcc."""
     r = _cond_split(block)
     insns = block.get("instructions", [])
     keep = [i for k, i in enumerate(insns[:-1]) if r is None or k != r[1]]
-    out = []
-    for ins in keep:
-        line = lift_instruction(ins)
-        if line:
-            out.append(line)
-    return out
+    if r is not None and any(
+            ins.get("mnemonic", "") in _SETCC
+            and _setcc_line(insns, k) is not None
+            for k, ins in enumerate(insns[:-1])
+            if k > r[1]):
+        # a setcc after the consumed cmp/test reads the same flags:
+        # keep the flag setter visible as an asm comment
+        keep = list(insns[:-1])
+    return _lift_seq(keep, imports)
 
 
-def _lift_block_body(block: dict[str, Any], drop_tail: int = 0) -> list[str]:
+def _lift_block_body(block: dict[str, Any], drop_tail: int = 0,
+                     imports: dict[int, tuple[str, str]] | None = None
+                     ) -> list[str]:
     insns = block.get("instructions", [])
     if drop_tail:
         insns = insns[:-drop_tail]
-    out = []
-    for ins in insns:
-        line = lift_instruction(ins)
-        if line:
-            out.append(line)
-    return out
+    return _lift_seq(insns, imports)
 
 
 def _va(x: str) -> int:
@@ -408,6 +676,7 @@ def structure_function(name: str, fn_blocks: list[str],
                        blocks: list[dict[str, Any]],
                        edges: list[dict[str, Any]],
                        jump_tables: list[dict[str, Any]] | None = None,
+                       imports: dict[int, tuple[str, str]] | None = None,
                        _diag: dict[str, int] | None = None
                        ) -> str:
     """Stage-2 structured pseudocode for one function. Region
@@ -419,6 +688,14 @@ def structure_function(name: str, fn_blocks: list[str],
     indirect exits, a shape that does not match exactly is left
     unstructured, never guessed."""
     bmap, out_edges, starts_sorted = _cfg_index(blocks, edges)
+    _mod_head_body = globals()["_head_body"]
+    _mod_block_body = globals()["_lift_block_body"]
+
+    def _head_body(blk):  # shadow module helpers with imports bound
+        return _mod_head_body(blk, imports)
+
+    def _lift_block_body(blk, drop_tail=0):
+        return _mod_block_body(blk, drop_tail, imports)
     order = [_va(b) for b in fn_blocks if _va(b) in bmap]
     order_set = set(order)
     fn_block_set = set(order)
@@ -517,12 +794,12 @@ def structure_function(name: str, fn_blocks: list[str],
                     if nf == f and nt != side:
                         new = (f"({c1}) && ({c2})", nt, f)
                     elif nt == f and nf != side:
-                        new = (f"({c1}) && !({c2})", nf, f)
+                        new = (f"({c1}) && ({_not(c2)})", nf, f)
                 else:
                     if nt == t and nf != side:
                         new = (f"({c1}) || ({c2})", t, nf)
                     elif nf == t and nt != side:
-                        new = (f"({c1}) || !({c2})", t, nt)
+                        new = (f"({c1}) || ({_not(c2)})", t, nt)
                 if new:
                     n = side
                     cond_tbl[a] = new
@@ -695,11 +972,7 @@ def structure_function(name: str, fn_blocks: list[str],
               and ss[0] in order_set):
             ins = ins[:-1]
             tail_goto = ss[0]
-        out = []
-        for i in ins:
-            line = lift_instruction(i)
-            if line:
-                out.append(line)
+        out = list(_lift_seq(ins, imports))
         out.extend(table_comments(addr))
         if tail_goto is not None:
             if loop_ctx is not None and tail_goto == lx:
@@ -894,7 +1167,7 @@ def structure_function(name: str, fn_blocks: list[str],
                 sel, cases, m = sw
                 done.add(cur)
                 for i in blk.get("instructions", [])[:-1]:
-                    line = lift_instruction(i)
+                    line = lift_instruction(i, imports)
                     if line:
                         lines.append(indent + line)
                 lines.append(indent + f"switch ({sel}) {{")
@@ -1128,7 +1401,7 @@ def structure_function(name: str, fn_blocks: list[str],
                     f"return sub_{tgt:08X}();  /* jmp leaves this function "
                     f"(tail call or shared code) */", 1)
         final.append(ln)
-    lines = _forify(final)
+    lines = _prettify(_forify(final))
     header = [f"// {name} - stage-2 lifting: if/else, early returns,"
               " while/do-while/for loops, switch, && / || structured;",
               "// branches that fit none of these shapes are explicit"
@@ -1140,7 +1413,9 @@ def structure_function(name: str, fn_blocks: list[str],
     return (f"void {name}(void) {{\n" + "\n".join(header)
             + f"\n{body}\n}}")
 
-def lift_function(name: str, instructions: list[dict[str, Any]]) -> str:
+def lift_function(name: str, instructions: list[dict[str, Any]],
+                  imports: dict[int, tuple[str, str]] | None = None
+                  ) -> str:
     """A whole function -> a pseudocode block with an honest header."""
     lines = [f"// {name} - stage-1 lifting: straight-line + calls only;",
              "// no type recovery (all values unknown-width ints), no"
@@ -1148,14 +1423,15 @@ def lift_function(name: str, instructions: list[dict[str, Any]]) -> str:
              "// unrecognized instructions are preserved as asm comments."]
     lifted = 0
     for ins in instructions:
-        line = lift_instruction(ins)
+        line = lift_instruction(ins, imports)
         if line:
             if not line.startswith("/* asm:"):
                 lifted += 1
             lines.append("    " + line if not line.startswith("//")
                          else line)
     lines.insert(3, f"// lifted {lifted}/{len(instructions)} instructions.")
+    body_lines = _prettify(lines[4:])
     body = "\n".join("    " + ln if not ln.startswith(("//", "    "))
-                     else ln for ln in lines[4:])
+                     else ln for ln in body_lines)
     header = "\n".join(lines[:4])
     return f"void {name}(void) {{\n{header}\n{body}\n}}"
