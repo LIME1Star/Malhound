@@ -243,7 +243,10 @@ def _forify(lines: list[str]) -> list[str]:
             continue
         step = re.match(rf"^\s*{re.escape(var)} ([+-]=) (.+);$", out[end - 1])
         body = out[i + 1:end - 1]
+        # `continue` blocks the rewrite: in a while loop it skips the
+        # tail step, in a for loop it runs it - the flow would change.
         if (step and re.search(rf"\b{re.escape(var)}\b", cond)
+                and not any("continue" in b for b in body)
                 and not any(re.match(r"^\s*loc_[0-9A-F]{8}:$", b)
                             for b in body)
                 and not any(re.search(rf"\b{re.escape(var)}\b", b)
@@ -621,11 +624,21 @@ def structure_function(name: str, fn_blocks: list[str],
             return None
         return _lift_block_body(blk)
 
-    def lift_in_region(addr: int, drop_ok: frozenset) -> list[str]:
+    def lift_in_region(addr: int, drop_ok: frozenset,
+                       loop_ctx: tuple[int, int] | None = None
+                       ) -> list[str]:
         """Stage-1 lines for one block. A final unconditional jmp whose
         only target is the region's own exit (the merge or the loop
         header) is dropped - structured flow carries it. Any other jmp
-        stays as an asm comment so no edge is ever hidden."""
+        stays as an asm comment so no edge is ever hidden.
+
+        loop_ctx is (header, exit) of the innermost enclosing structured
+        while loop: a branch to the exit is a break, a branch to the
+        header a continue. Rewritten only when the other arm is the
+        implicit fallthrough, so no edge is ever hidden."""
+        lh = lx = None
+        if loop_ctx is not None:
+            lh, lx = loop_ctx
         blk = bmap[addr]
         ins = blk.get("instructions", [])
         ss = succ_map.get(addr, [])
@@ -638,6 +651,24 @@ def structure_function(name: str, fn_blocks: list[str],
             # this head; otherwise it gets an explicit goto.
             cond, t, f = ci
             out = list(_head_body(blk))
+            ft = fallthrough_target(addr)
+            if loop_ctx is not None and addr not in absorbed_by:
+                if t == lx and f == ft:
+                    out.append(f"if ({cond}) break;")
+                    out.extend(table_comments(addr))
+                    return out
+                if f == lx and t == ft:
+                    out.append(f"if ({_not(cond)}) break;")
+                    out.extend(table_comments(addr))
+                    return out
+                if t == lh and f == ft:
+                    out.append(f"if ({cond}) continue;")
+                    out.extend(table_comments(addr))
+                    return out
+                if f == lh and t == ft:
+                    out.append(f"if ({_not(cond)}) continue;")
+                    out.extend(table_comments(addr))
+                    return out
             rb = small_ret_body(t)
             if rb is not None:
                 out.append(f"if ({cond}) {{")
@@ -671,12 +702,17 @@ def structure_function(name: str, fn_blocks: list[str],
                 out.append(line)
         out.extend(table_comments(addr))
         if tail_goto is not None:
-            rb = small_ret_body(tail_goto)
-            if rb is not None:
-                out.extend(rb)
+            if loop_ctx is not None and tail_goto == lx:
+                out.append("break;")
+            elif loop_ctx is not None and tail_goto == lh:
+                out.append("continue;")
             else:
-                gotos.add(tail_goto)
-                out.append(f"goto loc_{tail_goto:08X};")
+                rb = small_ret_body(tail_goto)
+                if rb is not None:
+                    out.extend(rb)
+                else:
+                    gotos.add(tail_goto)
+                    out.append(f"goto loc_{tail_goto:08X};")
         return out
 
     def terminal_arm(start: int, head: int) -> set[int] | None:
@@ -836,14 +872,17 @@ def structure_function(name: str, fn_blocks: list[str],
         return cond
 
     def structure_region(allowed: set[int], indent: str,
-                         drop_ok: frozenset, depth: int = 0) -> list[str]:
+                         drop_ok: frozenset, depth: int = 0,
+                         loop_ctx: tuple[int, int] | None = None
+                         ) -> list[str]:
         lines: list[str] = []
         if depth > 12:  # pathological nesting: keep stage-1 lines
             for a in sorted(allowed):
                 if a not in done:
                     done.add(a)
                     lines.extend(indent + l
-                                 for l in lift_in_region(a, drop_ok))
+                                 for l in lift_in_region(
+                                     a, drop_ok, loop_ctx))
             return lines
         for cur in sorted(allowed):
             if cur in done or cur not in allowed:
@@ -863,6 +902,8 @@ def structure_function(name: str, fn_blocks: list[str],
                     for k in idxs:
                         lines.append(indent + f"    case {k}:")
                     if region:
+                        # No loop_ctx into case regions: a `break;`
+                        # there would exit the switch, not the loop.
                         lines.extend(structure_region(
                             region, indent + "        ",
                             frozenset({m}), depth + 1))
@@ -884,7 +925,8 @@ def structure_function(name: str, fn_blocks: list[str],
                     lines.append(indent + f"}} while ({sl});")
                 else:
                     lines.extend(indent + l
-                                 for l in lift_in_region(cur, drop_ok))
+                                 for l in lift_in_region(
+                                     cur, drop_ok, loop_ctx))
                 continue
             structured = False
             if ci:
@@ -899,14 +941,21 @@ def structure_function(name: str, fn_blocks: list[str],
                     if loop_arm:
                         body_addr, arm = loop_arm
                         exit_addr = f if body_addr == t else t
-                        body = (fwd(body_addr) & bwd(cur)) - {cur}
-                        # natural loop only: every body block flows to
-                        # another body block or back to the header. A
-                        # block that leaves the loop any other way (a
-                        # break or a second exit) is not a plain while.
-                        closed = all(x in body or x == cur
-                                     for b in body for x in succ_map[b])
-                        if (body and exit_addr not in body and closed
+                        # Body: everything the loop arm reaches without
+                        # passing through the header or the exit. Edges
+                        # out of the body may only go back to the header
+                        # (continue / the back edge) or to the single
+                        # exit (break); any other out-edge means the
+                        # shape is not a plain while and is refused. A
+                        # body block that only returns is fine: ret has
+                        # no successors.
+                        body = fwd(body_addr,
+                                   frozenset({cur, exit_addr}))
+                        outs = {x for b in body for x in succ_map[b]
+                                if x not in body}
+                        if (body and exit_addr not in body
+                                and outs <= {cur, exit_addr}
+                                and cur in outs
                                 and not (body & done)
                                 and not any(has_indirect(b) for b in body)
                                 and single_entry(body, cur)):
@@ -924,7 +973,8 @@ def structure_function(name: str, fn_blocks: list[str],
                                 lines.append(indent + f"while ({c}) {{")
                             lines.extend(structure_region(
                                 body, indent + "    ",
-                                frozenset({cur}), depth + 1))
+                                frozenset({cur}), depth + 1,
+                                (cur, exit_addr)))
                             lines.append(indent + "}")
                             structured = True
                     if not structured:
@@ -949,7 +999,7 @@ def structure_function(name: str, fn_blocks: list[str],
                             lines.append(indent + f"if ({c}) {{")
                             lines.extend(structure_region(
                                 region, indent + "    ",
-                                frozenset(), depth + 1))
+                                frozenset(), depth + 1, loop_ctx))
                             lines.append(indent + "}")
                             structured = True
                     if not structured:
@@ -1005,24 +1055,28 @@ def structure_function(name: str, fn_blocks: list[str],
                                     lines.append(indent + f"if ({cond}) {{")
                                     lines.extend(structure_region(
                                         then_set, indent + "    ",
-                                        frozenset({m}), depth + 1))
+                                        frozenset({m}), depth + 1,
+                                        loop_ctx))
                                     lines.append(indent + "} else {")
                                     lines.extend(structure_region(
                                         else_set, indent + "    ",
-                                        frozenset({m}), depth + 1))
+                                        frozenset({m}), depth + 1,
+                                        loop_ctx))
                                     lines.append(indent + "}")
                                 elif then_set:
                                     lines.append(indent + f"if ({cond}) {{")
                                     lines.extend(structure_region(
                                         then_set, indent + "    ",
-                                        frozenset({m}), depth + 1))
+                                        frozenset({m}), depth + 1,
+                                        loop_ctx))
                                     lines.append(indent + "}")
                                 else:
                                     lines.append(
                                         indent + f"if ({_not(cond)}) {{")
                                     lines.extend(structure_region(
                                         else_set, indent + "    ",
-                                        frozenset({m}), depth + 1))
+                                        frozenset({m}), depth + 1,
+                                        loop_ctx))
                                     lines.append(indent + "}")
                                 structured = True
             if not structured:
@@ -1033,7 +1087,7 @@ def structure_function(name: str, fn_blocks: list[str],
                     lines.append(indent + "do {")
                     lines.extend(structure_region(
                         body, indent + "    ",
-                        frozenset({cur}), depth + 1))
+                        frozenset({cur}), depth + 1, loop_ctx))
                     # the foot's own non-condition instructions (increments
                     # etc.) belong to each iteration's tail
                     lines.extend(indent + "    " + l
@@ -1042,7 +1096,8 @@ def structure_function(name: str, fn_blocks: list[str],
                 else:
                     done.add(cur)
                     lines.extend(indent + l
-                                 for l in lift_in_region(cur, drop_ok))
+                                 for l in lift_in_region(
+                                     cur, drop_ok, loop_ctx))
         return lines
 
     lines = structure_region(order_set, "", frozenset())

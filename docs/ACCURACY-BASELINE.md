@@ -72,8 +72,9 @@ These rules are indicators, not detections. The three capability rules now carry
 | self-looping blocks emitted as do-while | 39.9% | 1737 | 13813 |
 | direct jmp out of the function emitted as a tail call | 53.2% (1445 of 2714) | 1132 | 13813 |
 | branch to a tiny returning block (<= 4 instructions) written inline | 53.5% (1453 of 2714) | 1132 | 13498 |
+| while loops with break/continue edges (single exit) structured | 54.3% (1473 of 2714) | 1132 | 13249 |
 
-Read this honestly. Most of the gain is raw asm branches replaced by readable lines. The number of explicit gotos barely fell (13368 before, 13498 now): about 13500 branches are still gotos, because the structurer still has no break/continue, multi-exit loop or shared-join handling. The tail-call step relabels 600-odd `jmp` lines; it does not recover new if/loop structure. Strict ratio is a readability measure, not a correctness measure. No decompiler ground truth was compared. PuTTY is a single sample.
+Read this honestly. Most of the gain is raw asm branches replaced by readable lines. The number of explicit gotos barely fell (13368 before, 13249 now): about 13000 branches are still gotos, because the structurer still has no general break/continue region handling (only while loops with a single exit), no multi-exit loop or shared-join handling. The break/continue step rewrote 176 breaks and 95 continues; the tail-call step relabels 600-odd `jmp` lines; neither recovers much new if/loop structure. Strict ratio is a readability measure, not a correctness measure. No decompiler ground truth was compared. PuTTY is a single sample.
 
 ## Graph labels on PuTTY 0.85 (0.6.0)
 

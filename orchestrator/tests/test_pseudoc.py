@@ -719,3 +719,140 @@ def test_branch_to_tiny_return_block_is_written_inline_not_as_goto():
     # the epilogue lines appear at the branch, with its return
     assert out.count("eax ^= eax;") >= 2
     assert "goto loc_00001030" not in out
+
+
+def test_while_with_break_structured():
+    # loop body with a conditional exit to the loop's single exit: a break
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                                 ins("0x1004", "jl", "0x1010")]),
+        blk("0x1010", "0x101b", [ins("0x1010", "mov", "ecx, 0x1"),
+                                 ins("0x1015", "cmp", "ebx, 0x9"),
+                                 ins("0x1019", "je", "0x1030")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "add", "eax, 0x1"),
+                                 ins("0x1024", "jmp", "0x1000")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1030", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false"),
+             edge("0x1020", "0x1000", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "while (eax < 0x5) {" in out
+    assert "if (ebx == 0x9) break;" in out
+    assert "goto loc_00001030" not in out
+    assert "eax += 0x1;" in out
+    assert "return;" in out
+
+
+def test_while_with_unconditional_break_structured():
+    # an unconditional jmp to the loop exit from inside the body: break
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                                 ins("0x1004", "jl", "0x1010")]),
+        blk("0x1010", "0x1016", [ins("0x1010", "cmp", "ebx, 0x9"),
+                                 ins("0x1014", "je", "0x1040")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "add", "eax, 0x1"),
+                                 ins("0x1024", "jmp", "0x1000")]),
+        blk("0x1040", "0x1046", [ins("0x1040", "mov", "edx, 0x2"),
+                                 ins("0x1044", "jmp", "0x1030")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1040", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false"),
+             edge("0x1020", "0x1000", "jump"),
+             edge("0x1040", "0x1030", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1040", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "while (eax < 0x5) {" in out
+    assert "break;" in out
+    assert "edx = 0x2;" in out
+    # the forward branch to the break block stays an explicit goto
+    # inside the loop; the loop-exit edge itself is the break
+    assert "if (ebx == 0x9) goto loc_00001040;" in out
+
+def test_while_with_continue_structured():
+    # conditional edge from inside the body back to the header: continue
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                                 ins("0x1004", "jl", "0x1010")]),
+        blk("0x1010", "0x1016", [ins("0x1010", "cmp", "ebx, 0x9"),
+                                 ins("0x1014", "je", "0x1000")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "add", "eax, 0x1"),
+                                 ins("0x1024", "jmp", "0x1000")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1000", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false"),
+             edge("0x1020", "0x1000", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "while (eax < 0x5) {" in out
+    assert "if (ebx == 0x9) continue;" in out
+    assert "goto loc_00001000" not in out
+
+
+def test_while_with_side_entry_exit_path_refused():
+    # the body jumps into post-loop code that also has a predecessor
+    # from outside the loop: not a plain while, the gotos stay
+    blocks = [
+        blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                                 ins("0x1004", "jl", "0x1010")]),
+        blk("0x1010", "0x101b", [ins("0x1010", "mov", "ecx, 0x1"),
+                                 ins("0x1015", "cmp", "ebx, 0x9"),
+                                 ins("0x1019", "je", "0x1040")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "add", "eax, 0x1"),
+                                 ins("0x1024", "jmp", "0x1000")]),
+        blk("0x1030", "0x1036", [ins("0x1030", "cmp", "edx, 0x7"),
+                                 ins("0x1034", "je", "0x1050")]),
+        blk("0x1040", "0x1046", [ins("0x1040", "mov", "edx, 0x3"),
+                                 ins("0x1044", "jmp", "0x1050")]),
+        blk("0x1050", "0x1056", [ins("0x1050", "mov", "esi, 0x4"),
+                                 ins("0x1054", "jmp", "0x1060")]),
+        blk("0x1060", "0x1060", [ins("0x1060", "ret")]),
+    ]
+    edges = [edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1040", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false"),
+             edge("0x1020", "0x1000", "jump"),
+             edge("0x1030", "0x1050", "cond_true"),
+             edge("0x1030", "0x1060", "cond_false"),
+             edge("0x1040", "0x1050", "jump"),
+             edge("0x1050", "0x1060", "jump")]
+    fn = ["0x1000", "0x1010", "0x1020", "0x1030", "0x1040", "0x1050",
+          "0x1060"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "break;" not in out
+    assert "goto loc_00001040" in out
+
+def test_forify_skipped_when_body_has_continue():
+    # forify would change continue semantics: the loop must stay a while
+    blocks = [
+        blk("0x0F00", "0x0f06", [ins("0x0F00", "mov", "eax, 0x0"),
+                                 ins("0x0F04", "jmp", "0x1000")]),
+        blk("0x1000", "0x1006", [ins("0x1000", "cmp", "eax, 0x5"),
+                                 ins("0x1004", "jl", "0x1010")]),
+        blk("0x1010", "0x1016", [ins("0x1010", "cmp", "ebx, 0x9"),
+                                 ins("0x1014", "je", "0x1000")]),
+        blk("0x1020", "0x1026", [ins("0x1020", "add", "eax, 0x1"),
+                                 ins("0x1024", "jmp", "0x1000")]),
+        blk("0x1030", "0x1030", [ins("0x1030", "ret")]),
+    ]
+    edges = [edge("0x0F00", "0x1000", "jump"),
+             edge("0x1000", "0x1010", "cond_true"),
+             edge("0x1000", "0x1030", "cond_false"),
+             edge("0x1010", "0x1000", "cond_true"),
+             edge("0x1010", "0x1020", "cond_false"),
+             edge("0x1020", "0x1000", "jump")]
+    fn = ["0x0F00", "0x1000", "0x1010", "0x1020", "0x1030"]
+    out = structure_function("f", fn, blocks, edges)
+    assert "for (" not in out
+    assert "while (eax < 0x5) {" in out
+    assert "if (ebx == 0x9) continue;" in out
