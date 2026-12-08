@@ -30,12 +30,19 @@ export function CallGraph({
     return { r: layoutCfg(nodes, edges, focus, W, 36, 56), edges };
   }, [nb, focus, lf]);
   const box = useRef<HTMLDivElement>(null);
+  const svgBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const p = lay.r.pos.get(focus);
     const el = box.current?.parentElement;
     if (p && el) {
-      el.scrollLeft = Math.max(0, p.x + 20 + W / 2 - el.clientWidth / 2);
+      // Only the graph's own scroller moves horizontally: centering the
+      // focus node on the outer pane would scroll the header text, the
+      // entry-path list and the legend out of view.
       el.scrollTop = 0;
+    }
+    const sx = svgBox.current;
+    if (p && sx) {
+      sx.scrollLeft = Math.max(0, p.x + 20 + W / 2 - sx.clientWidth / 2);
     }
   }, [lay, focus]);
   if (!sems)
@@ -87,6 +94,7 @@ export function CallGraph({
         not drawn; the count is shown on the function. Dashed boxes are Windows
         APIs the function itself calls. Dots are the same behaviors; "via" lines come from a function it calls.
       </div>
+      <div ref={svgBox} style={{ overflowX: "auto", overflowY: "hidden" }}>
       <svg width={r.width + 40} height={r.height + 40} className="cgsvg">
         <defs>
           <marker id="cg-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -156,6 +164,7 @@ export function CallGraph({
           })}
         </g>
       </svg>
+      </div>
     </div>
   );
 }

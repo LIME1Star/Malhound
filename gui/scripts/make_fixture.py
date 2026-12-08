@@ -216,6 +216,15 @@ def main() -> None:
                 default=str) + ";")
     with open(os.path.join(DIST, "fx-pseudoc.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-pseudoc.js"))
+    # Call-graph-tab preview page (entry paths + neighborhood graph).
+    with open(os.path.join(DIST, "fd-callgraph.js"), "w") as fh:
+        fh.write(pfx + json.dumps(
+            {**f, "initialWorkspace": "Disassembly",
+             "initialMidTab": "callgraph",
+             "initialFn": os.environ.get("MH_FIXTURE_FN")
+                          or cfg["functions"][0]["va"]}, default=str) + ";")
+    with open(os.path.join(DIST, "fx-callgraph.html"), "w") as fh:
+        fh.write(fx.replace("/fixture-data.js", "/fd-callgraph.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "
           f"{len(o['runs'])} runs, {len(cfg['functions'])} functions")
 
