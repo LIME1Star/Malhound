@@ -11,6 +11,16 @@ Drop rules into the data directory and they are picked up by the
   against the feature bundle built from imports, strings, sections
   and disassembly.
 
+The matchers are Malhound's own `yaralite` and `capalite` engines,
+not the real YARA or capa. yaralite supports text strings with
+`nocase` `wide` `ascii` `fullword`, hex strings with `??` wildcards
+and `[n]`/`[n-m]` gaps, regex strings, and conditions with
+`all/any/N of them`, `and`/`or`/`not`, parentheses, `filesize`,
+`uint8/16/32(offset)`, and `at` / `in` offsets. Anything outside
+that subset fails loudly at parse time; a rule is never silently
+misread. Real capa rules do not load: capalite has its own YAML
+shape (see the rules that ship with Malhound).
+
 Additional locations can be passed per run as `extra_rule_paths`
 (payload field of `run_rules`).
 
