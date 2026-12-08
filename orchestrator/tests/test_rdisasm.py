@@ -332,7 +332,8 @@ def test_pdata_entries_become_function_roots(monkeypatch):
     pd += _struct.pack("<III", 0x1040, 0x1044, 0x3000)   # duplicate entry
     pd += _struct.pack("<III", 0x9000, 0x9004, 0x3000)   # not executable
     data = bytes(code) + pd
-    st = {"pe32plus": True,
+    st = {"pe32plus": True, "machine": "x86-64 (AMD64)",
+             "machine_raw": "0x8664",
           "optional_header": {"image_base": "0x140000000",
                               "entry_point_rva": "0x1000"},
           "data_directories": [{"name": "exception", "rva": "0x2000",

@@ -39,6 +39,13 @@ def disassemble_sample(data: bytes, max_instructions: int = 200_000) -> dict[str
         return out
 
     st = result.structure
+    machine = st.get("machine")
+    if str(st.get("machine_raw")).lower() not in ("0x14c", "0x8664"):
+        out["limitations"].append(
+            f"PE machine type is {machine}; only x86 and x64 are "
+            "disassembled. No disassembly attempted rather than "
+            "decoding it as the wrong architecture.")
+        return out
     is64 = st.get("pe32plus")
     mode = capstone.CS_MODE_64 if is64 else capstone.CS_MODE_32
     md = capstone.Cs(capstone.CS_ARCH_X86, mode)

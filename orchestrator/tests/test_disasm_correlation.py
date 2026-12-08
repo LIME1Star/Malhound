@@ -186,3 +186,33 @@ def test_pe_sweep_truncation_is_disclosed(tmp_path):
     assert any("instruction limit" in x for x in r["limitations"])
     full = disassemble_sample(pe.read_bytes())
     assert not any("instruction limit" in x for x in full["limitations"])
+
+
+def test_arm64_pe_declined_not_misdecoded():
+    # an ARM64 PE must be declined, never decoded as x86-64 garbage
+    from pathlib import Path
+    from malhound.disasm import disassemble_sample
+    from malhound.rdisasm import recursive_disassemble
+    arm = Path(__file__).parent.parent.parent / "corpus" / "benign" / "distlib-t64-arm.exe"
+    if not arm.exists():
+        import pytest
+        pytest.skip("benign corpus not present")
+    data = arm.read_bytes()
+    lin = disassemble_sample(data)
+    rec = recursive_disassemble(data)
+    assert lin["functions"] == [] and rec["functions"] == []
+    assert any("ARM64" in l and "wrong architecture" in l
+               for l in lin["limitations"])
+    assert any("ARM64" in l and "wrong architecture" in l
+               for l in rec["limitations"])
+
+
+def test_x86_pe_still_disassembles():
+    from pathlib import Path
+    from malhound.disasm import disassemble_sample
+    x86 = Path(__file__).parent.parent.parent / "corpus" / "benign" / "distlib-w32.exe"
+    if not x86.exists():
+        import pytest
+        pytest.skip("benign corpus not present")
+    out = disassemble_sample(x86.read_bytes())
+    assert out["functions"]

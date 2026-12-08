@@ -522,6 +522,13 @@ def recursive_disassemble(data: bytes,
         return out
 
     st = result.structure
+    machine = st.get("machine")
+    if str(st.get("machine_raw")).lower() not in ("0x14c", "0x8664"):
+        out["limitations"].append(
+            f"PE machine type is {machine}; only x86 and x64 are "
+            "disassembled. No disassembly attempted rather than "
+            "decoding it as the wrong architecture.")
+        return out
     image = _Image(data, st)
     is64 = bool(st.get("pe32plus"))
     builder = CFGBuilder(image, is64)
