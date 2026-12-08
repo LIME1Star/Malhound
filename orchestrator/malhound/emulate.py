@@ -79,6 +79,11 @@ def emulate_range(data: bytes, start_rva: int, *,
         return out
 
     st = result.structure
+    if str(st.get("machine_raw")).lower() not in ("0x14c", "0x8664"):
+        out["stop_reason"] = (
+            f"PE machine type is {st.get('machine')}; emulation is "
+            "x86/x64 only")
+        return out
     is64 = bool(st.get("pe32plus"))
     image = _Image(data, st)
     start_va = image.base + start_rva
@@ -257,6 +262,8 @@ def find_decode_stub_candidates(data: bytes) -> list[dict[str, Any]]:
     if not result.is_pe:
         return []
     st = result.structure
+    if str(st.get("machine_raw")).lower() not in ("0x14c", "0x8664"):
+        return []
     is64 = bool(st.get("pe32plus"))
     md = capstone.Cs(capstone.CS_ARCH_X86,
                      capstone.CS_MODE_64 if is64 else capstone.CS_MODE_32)
