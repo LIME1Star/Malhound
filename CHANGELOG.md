@@ -1,13 +1,14 @@
 # Changelog
 
-## Unreleased (0.6.0 in development, not released)
+## 0.6.0 (release candidate, pre-release)
 
-Measured on the benign corpus and PuTTY 0.85 only. Numbers and limits are in `docs/ACCURACY-BASELINE.md`. Nothing here was run on a real Windows machine. GUI changes were checked in the web build in headless Chrome (light theme), not in the Tauri desktop app.
+Release candidate. Measured on the benign corpus and PuTTY 0.85 only. Numbers and limits are in `docs/ACCURACY-BASELINE.md`. Nothing here was run on a real Windows machine. GUI changes were checked in the web build in headless Chrome (light theme), not in the Tauri desktop app.
 
 - Accuracy baseline: 8-file benign corpus, false-positive measurement per file (rule hits, IOC counts), `scripts/run_baseline.py`.
 - IOC noise: certificate-table values, XML namespaces, SSH algorithm names, version-number quads and RFC 2606 placeholders are filtered and logged. 140 candidates on the 8 benign files before, 53 after.
 - Rule indicators that fire on benign software (3 of them) now carry a weak-indicator flag with measured prevalence.
 - Pseudo-C: r8-r15 sub-registers and indexed memory in conditions, self-looping blocks as do-while (a self-loop could lose its back edge before), direct jmp out of a function as a tail call, while loops with break/continue edges (single exit only) structured as break/continue. PuTTY strict structuring 35.0% to 54.3%; explicit gotos 13368 to 13249 (176 breaks, 95 continues).
+- Pseudo-C readability package: calls through the import table are named (`CoUninitialize();  /* ole32.dll */`), `lea` without a size prefix lifts (stack refs to `&var_NN`, rip-relative to a named global, address arithmetic to a C expression), `setcc` lifts to `dst = (<cond>) ? 1 : 0` from the preceding flag setter, negated relational conditions flip (`!(a == b)` becomes `a != b`), and stack-canary plus prologue/epilogue push-pop runs collapse to summary comments that name every register involved. Measured on PuTTY 0.85 w64: asm comments 55,443 to 29,325; unresolved indirect-call comments 2,732 to 1,761 (971 calls named through the IAT); negated conditions 4,525 to 1,348. Gotos unchanged (15,994 before and after); structuring logic untouched.
 - Graph: inferred function summaries through helpers, register calls resolved through one dominating import load, tail jumps as call edges, entry-point path list in the Call graph tab.
 - GUI: the Call graph pane no longer scrolls its header text, entry-path list and legend out of view when it centers the focused function; the graph has its own horizontal scroller.
 - ARM64 (and any non-x86) PEs are now declined with an explicit limitation in both disassemblers and the emulator; before, they were silently decoded as x86/x64 garbage.
