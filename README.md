@@ -37,7 +37,7 @@ MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws contr
 Early software with one author. The current release is [v0.6.0](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.6.0), a pre-1.0 release candidate (marked pre-release). What is and is not established:
 
 - **Static analysis only on the host.** MALHOUND does not run a sample on your CPU. One feature emulates decode stubs in a sandboxed CPU emulator. See [Safety](#safety).
-- **Accuracy is not established.** Detection quality (families, IOC precision and recall) has not been measured. The only measurements are two samples: a benign one (PuTTY 64-bit) and an unknown PE with no ground truth. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). On benign PuTTY the IOC extractor reports 17 URLs, 29 emails and 14 domains, which shows how noisy indicators are.
+- **Accuracy is not established.** Detection rate and IOC precision/recall have not been measured against a known-malware corpus. The v0.6.0 baseline covers eight benign files (seven small launcher executables and PuTTY) and measures false positives and indicator noise only; it cannot establish malware detection. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). After filtering, benign PuTTY still produces 1 URL, 4 email-like strings, 4 domains and 18 filenames. These are indicators from a benign program, not evidence of malware.
 - **Pseudo-C is weak.** Strict structuring (a `goto` does not count as structure) fully structures 36.1% of PuTTY functions (867 of 2399) and 40% of the unknown PE's (44 of 110). No type recovery. Code that does not fit a known shape stays as `goto` or assembly comments.
 - **Graph labels are partial.** Labels come from a fixed table of 333 Windows API names, matched exactly (A/W/Ex suffix normalisation widens matching, not the table). 87% of API calls in the unknown PE (166 of 190) and 76% in PuTTY (704 of 931) map to a behavior. Calls through registers are counted but never named (96 in the unknown PE, 1457 in PuTTY), and most calls between functions inside a sample are unnamed. In a self-check on 5 functions per sample, only 2 of 5 got a concrete purpose. No non-expert has tested whether the graph is understandable on its own.
 - **A behavior label shows capability, not intent.** A benign program that calls a debugger-check API gets the same label as malware.
@@ -130,7 +130,7 @@ ctest --test-dir core-c/build
 # Orchestrator (use a virtualenv)
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e "orchestrator[dev]"
-pytest orchestrator/tests          # 269 tests
+pytest orchestrator/tests
 
 # GUI: build and unit tests
 cd gui && npm ci && npm run build
