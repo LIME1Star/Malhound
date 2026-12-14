@@ -418,8 +418,10 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 cfg,
                 focus=payload.get("function_va"),
                 depth=int(payload.get("depth") or 2),
-                node_cap=int(payload.get("node_cap") or 24),
-                direction=payload.get("direction") or "both")
+                node_cap=int(payload.get("node_cap") or 12),
+                direction=payload.get("direction") or "both",
+                caller_cap=int(payload.get("caller_cap") or 3),
+                callee_cap=int(payload.get("callee_cap") or 6))
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":

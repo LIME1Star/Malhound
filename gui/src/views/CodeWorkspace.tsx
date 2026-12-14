@@ -231,6 +231,9 @@ export function CodeWorkspace({
   // call graph: a bounded view that states what it left out.
   const [cgView, setCgView] = useState<any>(null);
   const [cgDepth, setCgDepth] = useState(2);
+  const [cgCap, setCgCap] = useState<number>(
+    (FIXTURE as any)?.initialCgCap ?? 12
+  );
   const [noteKind, setNoteKind] = useState("comment");
   const [noteText, setNoteText] = useState("");
   const [view, setView] = useState({ x: 20, y: 20, k: 1 });
@@ -291,11 +294,18 @@ export function CodeWorkspace({
     if (!sample || !fnSel || midTab !== "callgraph") return;
     let live = true;
     api
-      .getCallGraph(sample.id, fnSel, cgDepth, 12)
+      .getCallGraph(
+        sample.id,
+        fnSel,
+        cgDepth,
+        cgCap,
+        Math.min(4, Math.max(2, Math.round(cgCap * 0.25))),
+        Math.max(1, cgCap - 1 - Math.min(4, Math.max(2, Math.round(cgCap * 0.25))))
+      )
       .then((v: any) => { if (live) setCgView(v?.available ? v : null); })
       .catch(() => { if (live) setCgView(null); });
     return () => { live = false; };
-  }, [sample?.id, fnSel, midTab, cgDepth]);
+  }, [sample?.id, fnSel, midTab, cgDepth, cgCap]);
 
   const blockMap = useMemo(
     () => new Map((cfg?.blocks ?? []).map((b) => [b.start, b])),
@@ -622,6 +632,7 @@ export function CodeWorkspace({
             <div style={{ overflow: "auto", flex: 1 }}>
               <CallGraph cfg={cfg} focus={fn.va} nameOf={nameOf}
                 view={cgView} depth={cgDepth} onDepth={setCgDepth}
+                nodeCap={cgCap} onNodeCap={setCgCap}
                 onPick={(va) => setFnSel(va)} />
             </div>
           )}
@@ -788,12 +799,18 @@ export function CodeWorkspace({
           )}
         </div>
 
-        <Splitter
-          onDrag={(dx) => setRightW((w) => Math.min(1100, Math.max(320, w - dx)))}
-        />
+        {midTab !== "callgraph" && (
+          <Splitter
+            onDrag={(dx) => setRightW((w) => Math.min(1100, Math.max(320, w - dx)))}
+          />
+        )}
 
         {/* control-flow graph */}
-        <div className="code-right" style={{ width: rightW }} ref={graphRef}>
+        <div
+          className="code-right"
+          style={{ width: rightW, display: midTab === "callgraph" ? "none" : undefined }}
+          ref={graphRef}
+        >
           <div className="graphbar">
             <span className="pane-title" style={{ border: 0, padding: 0 }}>
               Graph view — {fn ? `${fn.blocks.length} blocks` : ""}

@@ -716,3 +716,11 @@ td .mono, td.mono { color: var(--info); }
 .evlink:hover .evop { text-decoration: underline; }
 .finding.focus { outline: 1px solid var(--warn, #c28d43); border-radius: 4px; }
 .tlrow.focus { background: rgba(194, 141, 67, 0.15); }
+
+/* Warning beside the function-count control: the choice costs load time. */
+.capwarn {
+  color: #d9a441;
+  font-size: 11.5px;
+  margin: 0 6px 0 2px;
+  white-space: nowrap;
+}

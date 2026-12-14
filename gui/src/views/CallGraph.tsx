@@ -41,6 +41,7 @@ export interface GraphView {
 
 export function CallGraph({
   cfg, focus, onPick, nameOf, view, depth: depthProp, onDepth,
+  nodeCap, onNodeCap,
 }: {
   cfg: any; focus: string; onPick: (va: string) => void; nameOf: (va: string) => string;
   // Server-selected view (get_call_graph): a bounded neighbourhood with its
@@ -49,6 +50,9 @@ export function CallGraph({
   view?: GraphView | null;
   depth?: number;
   onDepth?: (d: number) => void;
+  // How many functions to draw. The user picks; the counts follow.
+  nodeCap?: number;
+  onNodeCap?: (n: number) => void;
 }) {
   const [localDepth, setLocalDepth] = useState(2);
   const depth = depthProp ?? localDepth;
@@ -86,7 +90,7 @@ export function CallGraph({
       }
     : neighbourhood(g, focus, depth, 24)), [g, focus, depth, view]);
   const lf = useMemo(
-    () => (sems ? apiLeaves(nb.nodes, sems, 3, 12) : { leaves: [], hidden: 0 }),
+    () => (sems ? apiLeaves(nb.nodes, sems, 2, 4) : { leaves: [], hidden: 0 }),
     [nb, sems]);
   const lay = useMemo(() => {
     const nodes = [...nb.nodes.map((id) => ({ id, h: H })),
@@ -97,6 +101,24 @@ export function CallGraph({
   }, [nb, focus, lf]);
   const box = useRef<HTMLDivElement>(null);
   const svgBox = useRef<HTMLDivElement>(null);
+  // Fit the initial view: the whole selection is scaled to the pane so no
+  // node starts clipped. Nothing is hidden by the fit; it only shrinks.
+  const [avail, setAvail] = useState(0);
+  useEffect(() => {
+    const el = svgBox.current;
+    if (!el) return;
+    const measure = () => setAvail(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fit = useMemo(() => {
+    const w = lay.r.width + 40;
+    const h = lay.r.height + 40;
+    const s = avail > 0 ? Math.min(1, (avail - 6) / w) : 1;
+    return { s, w: Math.max(1, w * s), h: Math.max(1, h * s) };
+  }, [lay, avail]);
   useEffect(() => {
     const p = lay.r.pos.get(focus);
     const el = box.current?.parentElement;
@@ -107,9 +129,7 @@ export function CallGraph({
       el.scrollTop = 0;
     }
     const sx = svgBox.current;
-    if (p && sx) {
-      sx.scrollLeft = Math.max(0, p.x + 20 + W / 2 - sx.clientWidth / 2);
-    }
+    if (p && sx) sx.scrollLeft = 0;
   }, [lay, focus]);
   if (!sems)
     return <div className="empty">No behavior labels for this sample (re-run recursive disasm).</div>;
@@ -130,6 +150,23 @@ export function CallGraph({
           {lf.hidden > 0 && `; ${lf.hidden} API names hidden (cap)`}
         </span>
         <span className="graphctl">
+          {onNodeCap && (
+            <label className="note" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+              functions
+              <select
+                value={nodeCap ?? 12}
+                onChange={(e) => onNodeCap(Number(e.target.value))}
+                title="How many functions this view draws. Fewer is more readable; more shows wider context. The omission counts follow the choice."
+              >
+                {[4, 6, 12, 24, 48, 100].map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+              <span className="capwarn" title="Larger selections take longer to build and to draw.">
+                More functions can take much longer to load.
+              </span>
+            </label>
+          )}
           {[1, 2, 3].map((d) => (
             <button key={d} className={"tb-btn" + (depth === d ? " sel" : "")}
               onClick={() => setDepth(d)}>{d} deep</button>
@@ -166,13 +203,13 @@ export function CallGraph({
         APIs the function itself calls. Dots are the same behaviors; "via" lines come from a function it calls.
       </div>
       <div ref={svgBox} style={{ overflowX: "auto", overflowY: "hidden" }}>
-      <svg width={r.width + 40} height={r.height + 40} className="cgsvg">
+      <svg width={fit.w} height={fit.h} className="cgsvg">
         <defs>
           <marker id="cg-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" fill="#c28d43" />
           </marker>
         </defs>
-        <g transform="translate(20,20)">
+        <g transform={`scale(${fit.s}) translate(20,20)`}>
           {lay.edges.map((e, i) => {
             const a = r.pos.get(e.from), b = r.pos.get(e.to);
             if (!a || !b) return null;

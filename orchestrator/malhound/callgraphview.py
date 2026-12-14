@@ -105,52 +105,78 @@ def _derive(node_blocks: list[str], labels: dict[str, Any]) -> dict[str, Any]:
             "apis": apis, "confidence": confidence}
 
 
+def _behaviour_score(blocks: list[str], labels: dict[str, Any]) -> tuple[int, int]:
+    """How worth drawing a function is: behaviors first, then its own calls."""
+    d = _derive(blocks, labels)
+    return (1 if d["categories"] else 0, len(d["apis"]))
+
+
 def select_view(cfg: dict[str, Any], focus: str | None = None,
                 depth: int = 2, node_cap: int = NODE_CAP,
-                direction: str = "both") -> dict[str, Any]:
-    """A bounded, self-describing view of the call graph around `focus`."""
+                direction: str = "both",
+                caller_cap: int = 3,
+                callee_cap: int = 6) -> dict[str, Any]:
+    """A readable path anchored on `focus`, with its gaps stated in counts.
+
+    The shape is deliberate: callers above the function, the function, the
+    callees it makes sense to look at below. Callees that carry a recorded
+    behavior are drawn before plain ones, because a graph of functions that
+    do nothing identifiable is not a picture worth opening. Everything not
+    drawn is counted, and the count says how many of the undrawn callees had
+    no recorded behavior at all.
+    """
     functions = cfg.get("functions") or []
     if not functions:
         return {"available": False,
                 "note": "no functions in this artifact; run recursive disasm"}
-    entries = [f["va"] for f in functions]
     by_va = {f["va"]: f for f in functions}
+    entries = [f["va"] for f in functions]
     focus = focus or entries[0]
     if focus not in by_va:
         return {"available": False,
                 "note": f"{focus} is not a function entry in this artifact"}
     depth = max(0, min(int(depth), MAX_DEPTH))
     node_cap = max(1, min(int(node_cap), 200))
+    caller_cap = max(0, min(int(caller_cap), 40))
+    callee_cap = max(0, min(int(callee_cap), 200))
 
     callees, callers, unresolved = _calls(cfg)
     semantics = cfg.get("semantics") or {}
     sem = semantics.get("functions") or {}
     block_labels = semantics.get("blocks") or {}
 
-    # Breadth-first over the chosen direction, nearest first, so the cap
-    # keeps the closest functions rather than an arbitrary slice.
-    order: list[str] = [focus]
-    seen = {focus}
-    frontier = [focus]
+    def rank(va: str) -> tuple[int, int, str]:
+        score = _behaviour_score(by_va[va].get("blocks") or [], block_labels)
+        return (-score[0], -score[1], va)
+
+    shown_callers: list[str] = []
+    if direction in ("both", "in"):
+        shown_callers = sorted(callers.get(focus, []), key=rank)[:caller_cap]
+
+    shown_callees: list[str] = []
+    discovered: list[str] = []
+    seen = {focus, *shown_callers}
+    frontier = [focus] if direction in ("both", "out") else []
     for _ in range(depth):
         nxt: list[str] = []
         for va in frontier:
-            hood: list[str] = []
-            if direction in ("both", "out"):
-                hood.extend(callees.get(va, []))
-            if direction in ("both", "in"):
-                hood.extend(callers.get(va, []))
-            for other in hood:
-                if other in seen:
+            for c in sorted(callees.get(va, []), key=rank):
+                if c in seen:
                     continue
-                seen.add(other)
-                nxt.append(other)
-        order.extend(nxt)
+                seen.add(c)
+                discovered.append(c)
+                if len(shown_callees) < callee_cap:
+                    shown_callees.append(c)
+                    nxt.append(c)
         frontier = nxt
-        if len(order) >= node_cap:
+        if len(shown_callees) >= callee_cap:
             break
-    shown = order[:node_cap]
+
+    shown = [focus, *shown_callers, *shown_callees][:node_cap]
     shown_set = set(shown)
+    # anything reachable through calls that the node cap or the budgets kept
+    # out of the picture is counted, never silently missing
+    undrawn = [v for v in discovered if v not in shown_set]
 
     nodes = []
     for va in shown:
@@ -160,6 +186,8 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
         s = sem.get(va) or {}
         nodes.append({
             "va": va,
+            "role": ("focus" if va == focus else
+                     "caller" if va in shown_callers else "callee"),
             "blocks": len(own_blocks),
             "summary": s.get("summary") or derived["summary"],
             "categories": s.get("categories") or derived["categories"],
@@ -167,19 +195,42 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
             "confidence": s.get("confidence") or derived["confidence"],
             "unresolved_calls": unresolved.get(va, 0),
         })
-    edges = []
-    for va in shown:
-        for dst in callees.get(va, []):
-            if dst in shown_set:
-                edges.append({"from": va, "to": dst, "type": "call"})
 
-    # What the selection left out, counted rather than implied.
-    hidden_callees = sum(1 for va in shown
-                         for dst in callees.get(va, []) if dst not in shown_set)
-    hidden_callers = sum(1 for va in shown
-                         for src in callers.get(va, []) if src not in shown_set)
-    reachable = len(seen)
+    edges = []
+    for src in shown:
+        for dst in callees.get(src, []):
+            if dst in shown_set:
+                edges.append({"from": src, "to": dst, "type": "call"})
+    for src in shown_callers:
+        if focus in shown_set and src in shown_set:
+            edges.append({"from": src, "to": focus, "type": "call"})
+    # de-duplicate: a caller that is also a callee appears twice
+    uniq, seen_edges = [], set()
+    for e in edges:
+        k = e["from"] + ">" + e["to"]
+        if k in seen_edges:
+            continue
+        seen_edges.add(k)
+        uniq.append(e)
+    edges = uniq
+
+    plain_undrawn = sum(1 for v in undrawn
+                        if not _behaviour_score(by_va[v].get("blocks") or [],
+                                                block_labels)[0])
+    hidden_callers = max(0, len(callers.get(focus, [])) - len(shown_callers))
     total = len(functions)
+    reachable = len(seen)
+    note = (
+        f"{len(nodes)} of {total} functions drawn: the selected function, "
+        f"{len(shown_callers)} of its {len(callers.get(focus, []))} callers and "
+        f"{len(shown_callees)} of the {len(callees.get(focus, []))} it calls "
+        f"directly; {len(undrawn)} further callee"
+        f"{'s' if len(undrawn) != 1 else ''} not drawn "
+        f"({plain_undrawn} of them with no recorded behavior), "
+        f"{hidden_callers} callers not drawn; "
+        f"{total - reachable} functions are not reachable from it within "
+        f"{depth} hop{'s' if depth != 1 else ''}"
+    )
     return {
         "available": True,
         "focus": focus,
@@ -192,20 +243,23 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
             "functions_in_view": len(nodes),
             "functions_reachable_within_depth": reachable,
             "not_reachable_within_depth": total - reachable,
-            "callees_outside_view": hidden_callees,
-            "callers_outside_view": hidden_callers,
+            "callees_total": len(callees.get(focus, [])),
+            "callees_drawn": len([v for v in shown if v in set(shown_callees)]),
+            "callees_undrawn": len(undrawn),
+            "callees_undrawn_without_behavior": plain_undrawn,
+            "callers_total": len(callers.get(focus, [])),
+            "callers_drawn": len(shown_callers),
+            "callers_undrawn": hidden_callers,
+            "edges_outside_view": len(undrawn) + hidden_callers,
             "node_cap": node_cap,
+            "caller_cap": caller_cap,
+            "callee_cap": callee_cap,
         },
         "criteria": (
-            f"selected: {focus} plus functions {'and callers/calees' if direction == 'both' else ('called by it' if direction == 'out' else 'that call it')} "
-            f"within {depth} hop{'s' if depth != 1 else ''}, nearest first, "
-            f"capped at {node_cap} nodes"
+            f"selected: {focus}, up to {caller_cap} callers and {callee_cap} "
+            f"callees within {depth} hop{'s' if depth != 1 else ''}, "
+            "behaviour-bearing callees first"
         ),
-        "complete": (len(nodes) == total and hidden_callees == 0
-                     and hidden_callers == 0),
-        "note": ("this is a selection, not the whole call graph: "
-                 f"{len(nodes)} of {total} functions shown, "
-                 f"{total - reachable} not reachable within {depth} hops, "
-                 f"{hidden_callees + hidden_callers} edges lead outside the "
-                 "selection"),
+        "complete": len(nodes) == total and not undrawn and not hidden_callers,
+        "note": note,
     }

@@ -83,13 +83,17 @@ export const api = {
     sample_id: number,
     function_va?: string,
     depth?: number,
-    node_cap?: number
+    node_cap?: number,
+    caller_cap?: number,
+    callee_cap?: number
   ) =>
     call<any>("get_call_graph", {
       sample_id,
       ...(function_va ? { function_va } : {}),
       ...(depth ? { depth } : {}),
       ...(node_cap ? { node_cap } : {}),
+      ...(caller_cap != null ? { caller_cap } : {}),
+      ...(callee_cap != null ? { callee_cap } : {}),
     }),
   runPseudoc: (sample_id: number, function_va?: string) =>
     call<any>("run_pseudoc", { sample_id, ...(function_va ? { function_va } : {}) }),

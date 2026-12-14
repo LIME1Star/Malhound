@@ -94,8 +94,12 @@ import sys, json
 sys.path.insert(0, '.')
 from malhound import cli
 focus = %r
+cap = %d
+callers = min(4, max(2, round(cap * 0.25)))
 cg = cli.dispatch('get_call_graph', {'sample_id': 1, 'function_va': focus,
-                                     'depth': 2, 'node_cap': 12})
+                                     'depth': 2, 'node_cap': cap,
+                                     'caller_cap': callers,
+                                     'callee_cap': max(1, cap - 1 - callers)})
 full = json.load(open(%r))
 focus_fn = next((f for f in full.get('functions', []) if f['va'] == focus), None)
 focus_blocks = set((focus_fn or {}).get('blocks') or [])
@@ -108,7 +112,12 @@ light = {
                if b['start'] in focus_blocks],
     'edges': [e for e in full.get('edges', [])
               if e['from'] in focus_blocks],
-    'semantics': {'functions': {}, 'blocks': {}},
+    'semantics': {
+        'functions': {},
+        'blocks': {k: v for k, v in
+                   (full.get('semantics') or {}).get('blocks', {}).items()
+                   if k in focus_blocks},
+    },
     'coverage': full.get('coverage', {}),
     'ownership': full.get('ownership', {}),
     'limitations': full.get('limitations', []),
@@ -149,8 +158,9 @@ def main() -> None:
     # subprocess: a large binary's inline artifact is ~180 MB and the harness
     # itself should not hold it.
     focus = os.environ.get("MH_FIXTURE_FN") or "0x140001000"
+    cap = int(os.environ.get("MH_FIXTURE_CAP", "12"))
     light = json.loads(orch(CFG_LIGHT % (
-        focus, os.path.join(DATA, "artifacts/sample-1-cfg.json"))))
+        focus, cap, os.path.join(DATA, "artifacts/sample-1-cfg.json"))))
     cfg, cg = light["cfg"], light["cg"]
     # The preview carries the *selection*, not the whole graph: a large
     # binary's full CFG is ~182 MB and drawing it is not a picture anyone
@@ -167,6 +177,7 @@ def main() -> None:
         "initialWorkspace": "Investigation Home",
         "initialInvId": o["inv"]["id"],
         "initialSample": sample,
+        "initialCgCap": cap,
         "list_investigations": [o["inv"]],
         "investigation_overview": overview,
         "list_samples": [sample],

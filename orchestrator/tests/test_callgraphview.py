@@ -61,10 +61,11 @@ def test_omissions_are_counted_not_implied():
     assert t["functions_in_artifact"] == 30
     assert t["functions_in_view"] == 5
     assert t["not_reachable_within_depth"] == 30 - t["functions_reachable_within_depth"]
-    assert t["callees_outside_view"] > 0
+    assert t["callees_undrawn"] == 25
     assert out["complete"] is False
-    assert "selection" in out["note"]
-    assert str(t["functions_in_artifact"]) in out["note"]
+    assert "of 30 functions drawn" in out["note"]
+    assert "further callees not drawn" in out["note"]
+    assert "not reachable" in out["note"]
 
 
 def test_depth_is_clamped_and_a_small_graph_can_be_complete():
@@ -116,7 +117,9 @@ def test_view_payload_stays_small_on_a_large_graph():
     size = len(json.dumps(out, separators=(",", ":")).encode())
     assert size < 100_000, size
     assert out["totals"]["functions_in_artifact"] == 5_000
-    assert out["totals"]["functions_in_view"] == 24
+    assert out["totals"]["functions_in_view"] == 7
+    assert out["totals"]["callees_undrawn"] == 4_993
+    assert out["totals"]["callees_drawn"] == 6
 
 
 def test_dispatch_serves_the_view(tmp_path):
@@ -165,3 +168,36 @@ def test_a_function_with_no_recorded_behavior_says_only_what_is_known():
     assert out["nodes"][0]["summary"] == "2 blocks"
     assert out["nodes"][0]["categories"] == []
     assert out["nodes"][0]["confidence"] == "inferred"
+
+
+def test_the_chosen_function_count_changes_the_selection_and_the_counts():
+    """The control the user asked for: more functions, fewer omissions."""
+    cfg = _star(60)
+    small = select_view(cfg, focus="0x1000", depth=1, node_cap=4,
+                        caller_cap=2, callee_cap=1)
+    big = select_view(cfg, focus="0x1000", depth=1, node_cap=24,
+                      caller_cap=4, callee_cap=19)
+    assert len(small["nodes"]) < len(big["nodes"])
+    assert small["totals"]["callees_drawn"] == 1
+    assert big["totals"]["callees_drawn"] == 19
+    assert small["totals"]["callees_undrawn"] > big["totals"]["callees_undrawn"]
+    assert "58 further callees not drawn" in small["note"]
+    assert "40 further callees not drawn" in big["note"]
+
+
+def test_even_the_largest_choice_stays_far_under_the_handover_cap():
+    cfg = _star(5_000)
+    big = select_view(cfg, focus="0x1000", depth=3, node_cap=100,
+                      caller_cap=4, callee_cap=95)
+    size = len(json.dumps(big, separators=(",", ":")).encode())
+    assert size < 1_000_000, size
+    assert big["totals"]["functions_in_view"] == 96  # 95 callees + the focus
+
+
+def test_behaviour_bearing_callees_are_drawn_before_plain_ones():
+    cfg = _star(10)
+    cfg["semantics"] = {"blocks": {"0x1240": {"behaviors": [
+        {"api": "CreateFileW", "category": "file", "confidence": "observed"}]}}}
+    out = select_view(cfg, focus="0x1000", depth=1, node_cap=4,
+                      caller_cap=0, callee_cap=1)
+    assert [n["va"] for n in out["nodes"]] == ["0x1000", "0x1240"]
