@@ -15,6 +15,10 @@ export async function call<T>(action: string, payload: object): Promise<T> {
   // (tree-shaken out of production bundles; see lib/fixture.ts).
   const fx = FIXTURE;
   if (fx) {
+    // Preview harnesses record which actions the page actually asked for, so
+    // a screenshot can show that the graph path never requested the artifact.
+    const trace = (window as any).__MALHOUND_CALLS__;
+    if (Array.isArray(trace)) trace.push(action);
     const v = typeof fx[action] === "function" ? fx[action](payload) : fx[action];
     if (v === undefined) throw new Error(`fixture missing action ${action}`);
     return v as T;
@@ -79,6 +83,13 @@ export const api = {
   // A selection of the call graph: one function plus its callers and
   // callees within `depth` hops, capped. The viewer draws this, never the
   // whole call graph of a large binary.
+  // Function list and counts without the blocks: the graph path uses this so
+  // it never pulls the whole artifact.
+  getCfgSummary: (sample_id: number) =>
+    call<any>("get_cfg_summary", { sample_id }),
+  // One block's instructions, fetched when the reader opens it.
+  getBlockDetail: (sample_id: number, block_start: string) =>
+    call<any>("get_block_detail", { sample_id, block_start }),
   getCallGraph: (
     sample_id: number,
     function_va?: string,

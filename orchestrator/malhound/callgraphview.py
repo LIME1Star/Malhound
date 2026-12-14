@@ -13,6 +13,7 @@ counts travel with the nodes.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 MAX_DEPTH = 4
@@ -263,3 +264,88 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
         "complete": len(nodes) == total and not undrawn and not hidden_callers,
         "note": note,
     }
+
+
+# ---------------------------------------------------------------------------
+# A light summary of the same artifact. The call-graph tab needs the function
+# list, the counts and the coverage; it does not need 186,369 blocks and a
+# million instructions. This is not a second artifact format: it is the same
+# single artifact, read and summarised, so the graph path never carries the
+# whole thing.
+# ---------------------------------------------------------------------------
+
+def summarize(cfg: dict[str, Any]) -> dict[str, Any]:
+    functions = cfg.get("functions") or []
+    blocks = cfg.get("blocks") or []
+    edges = cfg.get("edges") or []
+    semantics = cfg.get("semantics") or {}
+    return {
+        "available": True,
+        "summary": True,
+        "schema": cfg.get("schema", 1),
+        "functions": [
+            {"va": f["va"], "name": f.get("name"),
+             "block_count": len(f.get("blocks") or [])}
+            for f in functions
+        ],
+        "counts": {
+            "functions": len(functions),
+            "blocks": len(blocks),
+            "edges": len(edges),
+            "instructions": sum(int(b.get("instruction_count") or 0)
+                                for b in blocks),
+        },
+        "coverage": cfg.get("coverage") or {},
+        "ownership": cfg.get("ownership") or {},
+        "limitations": cfg.get("limitations") or [],
+        "jump_tables": cfg.get("jump_tables") or [],
+        "semantics": {"stats": semantics.get("stats") or {}},
+        "note": ("summary only: the blocks and edges are not part of this "
+                 "answer. Open the Listing or the graph view for the "
+                 "instructions themselves."),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Instruction detail, fetched only when a reader asks for one block. This is
+# the payload the graph deliberately does not carry: the blocks are where the
+# megabytes live, so they arrive one block at a time and never with the graph.
+# ---------------------------------------------------------------------------
+
+DETAIL_CAP = 40_000_000
+
+
+def block_detail(cfg: dict[str, Any], start: str,
+                 cap: int = DETAIL_CAP) -> dict[str, Any]:
+    """The instructions of one block, with the cap enforced on this answer."""
+    blocks = cfg.get("blocks") or []
+    labels = (cfg.get("semantics") or {}).get("blocks") or {}
+    block = next((b for b in blocks if b.get("start") == start), None)
+    if block is None:
+        return {"available": False,
+                "note": f"no block at {start} in this artifact"}
+    insns = block.get("instructions") or []
+    out = {
+        "available": True,
+        "block": {
+            "start": block.get("start"),
+            "end": block.get("end"),
+            "instruction_count": block.get("instruction_count") or len(insns),
+            "instructions": insns,
+        },
+        "label": labels.get(start),
+        "detail_cap": cap,
+        "note": ("instructions for this block only; the graph view carries "
+                 "none of them"),
+    }
+    size = len(json.dumps(out, separators=(",", ":")).encode())
+    if size > cap:
+        return {"available": False,
+                "oversize": True,
+                "payload_bytes": size,
+                "detail_cap": cap,
+                "note": (f"this block's instructions serialise to {size} "
+                         f"bytes, over the {cap}-byte viewer cap. Nothing was "
+                         "truncated; narrow the request to fewer instructions.")}
+    out["payload_bytes"] = size
+    return out

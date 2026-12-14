@@ -126,7 +126,24 @@ light = {
                'blocks': len(full.get('blocks', [])),
                'edges': len(full.get('edges', []))},
 }
-print(json.dumps({'cfg': light, 'cg': cg}, default=str))
+summary = {
+    'available': True,
+    'summary': True,
+    'schema': full.get('schema', 1),
+    'functions': [{'va': f['va'], 'name': f.get('name'),
+                   'block_count': len(f.get('blocks') or [])}
+                  for f in full.get('functions', [])],
+    'counts': light['counts'],
+    'coverage': full.get('coverage', {}),
+    'ownership': full.get('ownership', {}),
+    'limitations': full.get('limitations', []),
+    'jump_tables': full.get('jump_tables', []),
+    'semantics': {'stats': (full.get('semantics') or {}).get('stats') or {}},
+}
+from malhound.callgraphview import block_detail as _bd
+detail = _bd(full, focus)
+print(json.dumps({'cfg': light, 'cg': cg, 'summary': summary,
+                  'detail': detail}, default=str))
 """
 
 OVERVIEW = """
@@ -161,7 +178,8 @@ def main() -> None:
     cap = int(os.environ.get("MH_FIXTURE_CAP", "12"))
     light = json.loads(orch(CFG_LIGHT % (
         focus, cap, os.path.join(DATA, "artifacts/sample-1-cfg.json"))))
-    cfg, cg = light["cfg"], light["cg"]
+    cfg, cg, summary = light["cfg"], light["cg"], light["summary"]
+    detail = light["detail"]
     # The preview carries the *selection*, not the whole graph: a large
     # binary's full CFG is ~182 MB and drawing it is not a picture anyone
     # reads. The function list, counts and coverage stay whole; the blocks
@@ -194,7 +212,13 @@ def main() -> None:
              "created_at": 1},
         ] if (cfg["functions"] and cfg["blocks"]
                  and sample["sha256"].startswith("eceb2f25")) else []),
-        "get_cfg": {"available": True, **cfg},
+        "get_cfg": ({"available": False,
+                     "note": "LISTING PAYLOAD WAS REQUESTED"}
+                    if os.environ.get("MH_FIXTURE_NO_CFG")
+                    else {"available": True, **cfg}),
+        "get_cfg_summary": summary,
+        "get_block_detail": detail,
+        "initialCgDetail": bool(os.environ.get("MH_FIXTURE_DETAIL")),
         "get_call_graph": cg,
         "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
@@ -230,6 +254,19 @@ def main() -> None:
     with open(os.path.join(DIST, "fixture-data.js"), "w") as fh:
         fh.write(pfx + json.dumps(f, default=str) + ";")
     index = open(os.path.join(DIST, "index.html")).read()
+    # Preview-only badge: the actions this page actually asked for.
+    badge = """<script>
+      window.__MALHOUND_CALLS__ = [];
+      setTimeout(function () {
+        var d = document.createElement('div');
+        d.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:9999;'
+          + 'background:#111;color:#8fd;padding:3px 6px;font:11px monospace;'
+          + 'border:1px solid #2a4';
+        d.textContent = 'requests: ' + window.__MALHOUND_CALLS__.join(', ');
+        document.body.appendChild(d);
+      }, 2500);
+    </script>"""
+    index = index.replace("</head>", badge + "</head>")
     fx = index.replace("</head>",
                        '<script src="/fixture-data.js"></script></head>')
     with open(os.path.join(DIST, "fixture.html"), "w") as fh:

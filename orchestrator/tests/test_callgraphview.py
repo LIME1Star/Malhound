@@ -201,3 +201,67 @@ def test_behaviour_bearing_callees_are_drawn_before_plain_ones():
     out = select_view(cfg, focus="0x1000", depth=1, node_cap=4,
                       caller_cap=0, callee_cap=1)
     assert [n["va"] for n in out["nodes"]] == ["0x1000", "0x1240"]
+
+
+# --- instruction detail is fetched, not carried ---------------------------
+
+def _cfg_with_instructions():
+    cfg = _cfg()
+    cfg["blocks"] = [
+        {"start": "0x1000", "end": "0x1010", "instruction_count": 2,
+         "instructions": [
+             {"va": "0x1000", "bytes": "4889e5", "mnemonic": "mov",
+              "operands": "rbp, rsp"},
+             {"va": "0x1003", "bytes": "90", "mnemonic": "nop",
+              "operands": ""}]},
+        {"start": "0x1010", "end": "0x1010", "instruction_count": 1,
+         "instructions": [{"va": "0x1010", "bytes": "c3",
+                           "mnemonic": "ret", "operands": ""}]},
+    ]
+    cfg["semantics"] = {"blocks": {"0x1000": {"title": "Function start",
+                                              "kind": "entry",
+                                              "confidence": "inferred"}}}
+    return cfg
+
+
+def test_the_graph_view_carries_no_instructions():
+    out = select_view(_cfg_with_instructions(), focus="0x1000", depth=1)
+    blob = json.dumps(out)
+    assert "mov" not in blob and "4889e5" not in blob
+    assert "instructions" not in blob
+
+
+def test_detail_returns_one_blocks_instructions():
+    from malhound.callgraphview import block_detail
+    out = block_detail(_cfg_with_instructions(), "0x1000")
+    assert out["available"] is True
+    assert [i["mnemonic"] for i in out["block"]["instructions"]] == ["mov", "nop"]
+    assert out["label"]["title"] == "Function start"
+    assert out["payload_bytes"] < 5_000
+
+
+def test_detail_is_capped_and_refuses_rather_than_truncating():
+    from malhound.callgraphview import block_detail
+    cfg = _cfg_with_instructions()
+    cfg["blocks"][0]["instructions"] = [
+        {"va": f"0x{0x1000 + i:x}", "bytes": "90" * 2000,
+         "mnemonic": "nop", "operands": ""} for i in range(200)]
+    out = block_detail(cfg, "0x1000", cap=50_000)
+    assert out["available"] is False and out["oversize"] is True
+    assert out["payload_bytes"] > 50_000
+    assert "instructions" not in out
+
+
+def test_detail_for_an_unknown_block_says_so():
+    from malhound.callgraphview import block_detail
+    out = block_detail(_cfg_with_instructions(), "0xdead")
+    assert out["available"] is False and "0xdead" in out["note"]
+
+
+def test_summary_carries_no_instructions_either():
+    from malhound.callgraphview import summarize
+    out = summarize(_cfg_with_instructions())
+    blob = json.dumps(out)
+    assert "4889e5" not in blob
+    assert out["counts"]["blocks"] == 2
+    assert out["counts"]["functions"] == 12

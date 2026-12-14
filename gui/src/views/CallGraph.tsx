@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../lib/bridge";
+import { FIXTURE } from "../lib/fixture";
 import { layoutCfg, edgePoints, edgeSvgPath } from "../lib/cfglayout";
 import { apiLeaves, buildCallGraph, neighbourhood, rollup, FnSemIn, Neighbourhood } from "../lib/callgraph";
 import { CAT_COLOR } from "../lib/graphlabel";
@@ -41,7 +43,7 @@ export interface GraphView {
 
 export function CallGraph({
   cfg, focus, onPick, nameOf, view, depth: depthProp, onDepth,
-  nodeCap, onNodeCap,
+  nodeCap, onNodeCap, sampleId,
 }: {
   cfg: any; focus: string; onPick: (va: string) => void; nameOf: (va: string) => string;
   // Server-selected view (get_call_graph): a bounded neighbourhood with its
@@ -53,7 +55,29 @@ export function CallGraph({
   // How many functions to draw. The user picks; the counts follow.
   nodeCap?: number;
   onNodeCap?: (n: number) => void;
+  sampleId?: number;
 }) {
+  // Instructions are not part of the graph payload. They arrive for one block
+  // only when the reader opens it.
+  const [detail, setDetail] = useState<any>(null);
+  const [detailFor, setDetailFor] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const openDetail = (blockStart: string) => {
+    if (!sampleId) return;
+    if (detailFor === blockStart && detail) { setDetailFor(null); return; }
+    setDetailLoading(true);
+    api
+      .getBlockDetail(sampleId, blockStart)
+      .then((d: any) => { setDetail(d); setDetailFor(blockStart); })
+      .catch((e: any) => { setDetail({ available: false, note: String(e) }); setDetailFor(blockStart); })
+      .finally(() => setDetailLoading(false));
+  };
+  // Preview harnesses can open the detail immediately so a screenshot can
+  // show what a reader sees after pressing it.
+  useEffect(() => {
+    if (FIXTURE?.initialCgDetail && sampleId && focus) openDetail(focus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sampleId, focus]);
   const [localDepth, setLocalDepth] = useState(2);
   const depth = depthProp ?? localDepth;
   const setDepth = (d: number) => { if (onDepth) onDepth(d); else setLocalDepth(d); };
@@ -66,7 +90,13 @@ export function CallGraph({
       }]))
     : cfg?.semantics?.functions;
   const g = useMemo(() => {
-    if (!view) return buildCallGraph(cfg.functions, cfg.edges);
+    if (!view) {
+      // No selection yet, or no artifact: an empty graph, not a crash.
+      if (!cfg?.functions) {
+        return { callees: new Map<string, string[]>(), callers: new Map<string, string[]>(), unresolved: new Map<string, number>() };
+      }
+      return buildCallGraph(cfg.functions, cfg.edges ?? []);
+    }
     const callees = new Map<string, string[]>();
     const callers = new Map<string, string[]>();
     const unresolved = new Map<string, number>();
@@ -113,12 +143,16 @@ export function CallGraph({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // Readable floor: never shrink text below 0.85 to make a big selection fit.
+  // Past that the graph pans instead, and the zoom buttons go in and out.
+  const [zoom, setZoom] = useState(1);
   const fit = useMemo(() => {
     const w = lay.r.width + 40;
     const h = lay.r.height + 40;
-    const s = avail > 0 ? Math.min(1, (avail - 6) / w) : 1;
+    const base = avail > 0 ? Math.min(1, (avail - 6) / w) : 1;
+    const s = Math.max(0.85, base) * zoom;
     return { s, w: Math.max(1, w * s), h: Math.max(1, h * s) };
-  }, [lay, avail]);
+  }, [lay, avail, zoom]);
   useEffect(() => {
     const p = lay.r.pos.get(focus);
     const el = box.current?.parentElement;
@@ -171,6 +205,19 @@ export function CallGraph({
             <button key={d} className={"tb-btn" + (depth === d ? " sel" : "")}
               onClick={() => setDepth(d)}>{d} deep</button>
           ))}
+          <button className="tb-btn" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}>−</button>
+          <span className="note mono">{Math.round(fit.s * 100)}%</span>
+          <button className="tb-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}>+</button>
+          <button className="tb-btn" title="Fit the whole selection to the pane" onClick={() => setZoom(1)}>Fit</button>
+          {sampleId && (
+            <button
+              className={"tb-btn" + (detailFor === focus ? " sel" : "")}
+              title="Fetch this block's instructions (not part of the graph payload)"
+              onClick={() => openDetail(focus)}
+            >
+              {detailLoading && detailFor === focus ? "Loading…" : "Instructions"}
+            </button>
+          )}
         </span>
       </div>
       {cfg?.semantics?.paths?.paths?.length > 0 && (
@@ -273,6 +320,25 @@ export function CallGraph({
         </g>
       </svg>
       </div>
+      {detailFor && (
+        <div className="blockdetail" style={{ padding: "6px 14px", maxHeight: 260, overflow: "auto" }}>
+          <div className="note">
+            Instructions for {nameOf(detailFor)}
+            {detail?.block?.instruction_count != null &&
+              ` — ${detail.block.instruction_count} instruction(s)`}
+            {detail?.payload_bytes != null &&
+              `, ${detail.payload_bytes.toLocaleString()} bytes fetched on demand`}
+            {detail?.available === false && ` — ${detail.note}`}
+          </div>
+          <pre className="mono" style={{ margin: 0, fontSize: 11.5 }}>
+            {(detail?.block?.instructions ?? []).map((i: any) => (
+              <div key={i.va}>
+                {i.va}  {String(i.bytes ?? "").padEnd(20)}  {i.mnemonic} {i.operands}
+              </div>
+            ))}
+          </pre>
+        </div>
+      )}
     </div>
   );
 }

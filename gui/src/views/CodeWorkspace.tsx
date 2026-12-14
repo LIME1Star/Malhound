@@ -216,6 +216,10 @@ export function CodeWorkspace({
   onRan?: () => void;
 }) {
   const [cfg, setCfg] = useState<Cfg | null>(null);
+  // The function list and counts arrive as a summary; the full artifact is
+  // fetched only by the panes that need instructions. Entering the call
+  // graph therefore never pulls the whole 182 MB artifact.
+  const [sum, setSum] = useState<any>(null);
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("");
   const [fnSel, setFnSel] = useState<string>("");
@@ -269,6 +273,22 @@ export function CodeWorkspace({
 
   useEffect(() => {
     if (!sample) return;
+    api
+      .getCfgSummary(sample.id)
+      .then((c: any) => {
+        if (!c?.available) return;
+        setSum(c);
+        // the function list arrives with the summary, so the selection can be
+        // made before any instruction payload is fetched
+        setFnSel((cur) => cur || FIXTURE?.initialFn || c.functions?.[0]?.va || "");
+      })
+      .catch(() => {});
+  }, [sample?.id]);
+
+  // The full artifact is fetched only by the panes that read instructions.
+  // The call-graph tab never asks for it.
+  useEffect(() => {
+    if (!sample || midTab === "callgraph" || cfg) return;
     setErr("");
     api
       .getCfg(sample.id)
@@ -288,7 +308,7 @@ export function CodeWorkspace({
         );
       })
       .catch((e) => setErr(String(e)));
-  }, [sample?.id]);
+  }, [sample?.id, midTab, cfg]);
 
   useEffect(() => {
     if (!sample || !fnSel || midTab !== "callgraph") return;
@@ -311,7 +331,8 @@ export function CodeWorkspace({
     () => new Map((cfg?.blocks ?? []).map((b) => [b.start, b])),
     [cfg]
   );
-  const fn = cfg?.functions.find(
+  const meta = (cfg ?? sum) as Cfg | null;
+  const fn = meta?.functions?.find(
     (f) => f.va.toLowerCase() === fnSel.toLowerCase()
   );
   const [showAll, setShowAll] = useState(false);
@@ -354,7 +375,7 @@ export function CodeWorkspace({
   // relocation table: "socket@plt"). Analyst labels still win.
   const fnNames = useMemo(() => {
     const m = new Map<string, string>();
-    for (const f of cfg?.functions ?? [])
+    for (const f of meta?.functions ?? [])
       if (f.name) m.set(f.va.toLowerCase(), f.name);
     return m;
   }, [cfg]);
@@ -368,7 +389,7 @@ export function CodeWorkspace({
     const mine = new Set(fn.blocks);
     const owner = new Map<string, string>();
     for (const f of cfg.functions)
-      for (const b of f.blocks) owner.set(b, f.va);
+      for (const b of f.blocks ?? []) owner.set(b, f.va);
     const callees = new Set<string>();
     const callers = new Set<string>();
     for (const e of cfg.edges) {
@@ -382,7 +403,7 @@ export function CodeWorkspace({
   }, [cfg, fn]);
 
   const fns = useMemo(() => {
-    const all = cfg?.functions ?? [];
+    const all = meta?.functions ?? [];
     const f = filter.trim().toLowerCase();
     const list = f
       ? all.filter(
@@ -414,7 +435,7 @@ export function CodeWorkspace({
         text: `; calls: ${xrefs.callees.map(nameOf).join(", ")}`,
       });
     rows.push({ type: "label", va: fn.va });
-    const sorted = fn.blocks
+    const sorted = (fn.blocks ?? [])
       .slice()
       .sort((a, b) => parseInt(a, 16) - parseInt(b, 16));
     for (const start of sorted) {
@@ -551,9 +572,13 @@ export function CodeWorkspace({
         </span>
       </div>
     );
-  if (!cfg) return <div className="empty">Loading CFG…</div>;
+  if (!meta) return <div className="empty">Loading CFG…</div>;
+  // The panes that read instructions still need the full artifact; the call
+  // graph does not, and says so instead of pretending to be empty.
+  if (!cfg && midTab !== "callgraph")
+    return <div className="empty">Loading the instruction listing…</div>;
 
-  const cov = cfg.coverage ?? {};
+  const cov = cfg?.coverage ?? meta?.coverage ?? {};
 
   return (
     <div className="codews-wrap">
@@ -632,11 +657,11 @@ export function CodeWorkspace({
             <div style={{ overflow: "auto", flex: 1 }}>
               <CallGraph cfg={cfg} focus={fn.va} nameOf={nameOf}
                 view={cgView} depth={cgDepth} onDepth={setCgDepth}
-                nodeCap={cgCap} onNodeCap={setCgCap}
+                nodeCap={cgCap} onNodeCap={setCgCap} sampleId={sample.id}
                 onPick={(va) => setFnSel(va)} />
             </div>
           )}
-          {midTab === "pseudoc" && (
+          {midTab === "pseudoc" && cfg && (
             <div className="pseudocview mono">
               {!pseudoc ? (
                 <div className="empty">Lifting…</div>
@@ -667,7 +692,7 @@ export function CodeWorkspace({
               )}
             </div>
           )}
-          {midTab === "listing" && (
+          {midTab === "listing" && cfg && (
           <div className="inslist ida-list" ref={listRef}>
             <svg
               className="gutter"
@@ -813,8 +838,8 @@ export function CodeWorkspace({
         >
           <div className="graphbar">
             <span className="pane-title" style={{ border: 0, padding: 0 }}>
-              Graph view — {fn ? `${fn.blocks.length} blocks` : ""}
-              {gview && gview.nodes.length !== fn!.blocks.length
+              Graph view — {fn ? `${fn.blocks?.length ?? (fn as any).block_count ?? 0} blocks` : ""}
+              {gview && fn?.blocks && gview.nodes.length !== fn.blocks.length
                 ? ` (${gview.nodes.length} nodes)` : ""}
             </span>
             <div className="graphctl">
@@ -827,7 +852,7 @@ export function CodeWorkspace({
               <button className="tb-btn" onClick={() => zoom(1.25)} title="Zoom in">
                 +
               </button>
-              {gview && cfg?.semantics && fn && fn.blocks.length > 25 && (
+              {gview && cfg?.semantics && fn && (fn.blocks?.length ?? 0) > 25 && (
                 <button className="tb-btn" onClick={() => setShowAll((v) => !v)}
                   title="Overview shows only entry, exits, behaviors, API calls and loops">
                   {gview.mode === "overview" ? "Show all" : "Overview"}
@@ -850,15 +875,15 @@ export function CodeWorkspace({
                 ` ${gview.omittedInteresting} more interesting nodes are hidden by the ${gview.nodes.length}-node cap. Use Show all.`}
             </div>
           )}
-          {fn && cfg.semantics?.functions?.[fn.va] && (
+          {fn && cfg?.semantics?.functions?.[fn.va] && (
             <div className="gsum">
-              <b>{cfg.semantics.functions[fn.va].summary}</b>
-              <span className={"gconf ev ev-" + cfg.semantics.functions[fn.va].confidence}>
-                {cfg.semantics.functions[fn.va].confidence}
+              <b>{cfg!.semantics.functions[fn.va].summary}</b>
+              <span className={"gconf ev ev-" + cfg!.semantics.functions[fn.va].confidence}>
+                {cfg!.semantics.functions[fn.va].confidence}
               </span>
             </div>
           )}
-          {fn && cfg?.semantics && (
+          {fn && cfg?.semantics && fn.blocks && (
             <div className="gsum gguide">
               {readingGuide(fn.blocks, cfg.semantics.blocks, fn.va,
                 buildCallGraph(cfg.functions, cfg.edges).unresolved.get(fn.va) ?? 0)
@@ -975,8 +1000,8 @@ export function CodeWorkspace({
                   if (!b || !p) return null;
                   const grouped = gn.members.length > 1;
                   const kind = blockKind(fn, b, lay.out.get(start));
-                  const sem = cfg.semantics?.blocks?.[gn.repId];
-                  const title = cfg.semantics ? gn.title : "";
+                  const sem = cfg?.semantics?.blocks?.[gn.repId];
+                  const title = cfg?.semantics ? gn.title : "";
                   const tlines = title ? wrapTitle(title, TITLE_CH, 2).length : 0;
                   const slines = sem?.status ? 1 : 0;
                   return (
@@ -1070,13 +1095,13 @@ export function CodeWorkspace({
               </svg>
             );
           })()}
-          {blkSel && cfg.semantics?.blocks?.[blkSel] && (
+          {blkSel && cfg?.semantics?.blocks?.[blkSel] && (
             <div className="gwhy">
-              <div><b>{cfg.semantics.blocks[blkSel].title}</b>
-                <span className={"gconf ev ev-" + cfg.semantics.blocks[blkSel].confidence}>
-                  {cfg.semantics.blocks[blkSel].confidence}
+              <div><b>{cfg!.semantics.blocks[blkSel].title}</b>
+                <span className={"gconf ev ev-" + cfg!.semantics.blocks[blkSel].confidence}>
+                  {cfg!.semantics.blocks[blkSel].confidence}
                 </span></div>
-              {evidenceLines(cfg.semantics.blocks[blkSel]).map((l, i) => (
+              {evidenceLines(cfg!.semantics.blocks[blkSel]).map((l, i) => (
                 <div key={i} className="gwhyl">{l}</div>
               ))}
               <div className="gwhyl faint">

@@ -404,6 +404,26 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
             return {"available": True, **json.loads(art.read_text(encoding="utf-8"))}
+        if action == "get_cfg_summary":
+            # The function list and the counts, without the 186k blocks: the
+            # graph path uses this so it never pulls the whole artifact.
+            from .callgraphview import summarize
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            return summarize(json.loads(art.read_text(encoding="utf-8")))
+        if action == "get_block_detail":
+            # The instructions of one block, fetched when a reader opens it.
+            from .callgraphview import block_detail
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            return block_detail(json.loads(art.read_text(encoding="utf-8")),
+                                payload["block_start"])
         if action == "get_call_graph":
             # A selection of the call graph, not the whole thing: the viewer
             # draws a readable neighbourhood and is told what it left out.
