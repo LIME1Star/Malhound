@@ -141,3 +141,20 @@ def test_id_in_range():
     rules = yar('rule r { strings: $a = "ab" condition: $a in (5..10) }')
     assert not yara_match(b"ab........", rules)
     assert yara_match(b".....ab...", rules)
+
+
+def test_ordinal_only_import_does_not_crash_the_feature_bundle():
+    """Notepad++ 8.9.9.1 imports by ordinal; an ordinal entry has no name
+    and used to raise KeyError('name') inside the rules stage."""
+    from malhound.rules import build_feature_bundle
+    pe_info = {"imports": [
+        {"dll": "KERNEL32.dll", "functions": [
+            {"name": "CreateFileW", "ordinal": None},
+            {"name": None, "ordinal": 17},
+        ]},
+        {"dll": "WS2_32.dll", "ordinal": 3},
+    ], "sections": []}
+    b = build_feature_bundle(pe_info, {}, {"strings": []}, [])
+    assert "createfilew" in b["imports"]
+    assert "kernel32.dll!#17" in b["imports"]      # ordinal kept, not dropped
+    assert "ws2_32.dll!#3" in b["imports"]

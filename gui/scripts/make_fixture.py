@@ -47,10 +47,16 @@ render_html(Store(%r), 1, %r)
 
 
 PSEUDOC = """
-import sys, json
+import sys, json, os
 sys.path.insert(0, '.')
 from malhound import cli
-out = cli.dispatch('run_pseudoc', {'sample_id': 1})
+# Lift one function when MH_FIXTURE_FN is set: the page shows at most eight
+# anyway, and a large binary has thousands.
+payload = {'sample_id': 1}
+fn = os.environ.get('MH_FIXTURE_FN')
+if fn:
+    payload['function_va'] = fn
+out = cli.dispatch('run_pseudoc', payload)
 if out.get('available'):
     pc = out['pseudocode']
     out['pseudocode'] = dict(list(pc.items())[:8])

@@ -405,11 +405,18 @@ def build_feature_bundle(pe_info: dict, pe_deep: dict,
             dll = i["dll"].lower()
             imports.add(dll + "!")
             for f in i["functions"]:
-                imports.add(f["name"].lower())
-                imports.add(f"{dll}!{f['name'].lower()}")
+                # An import can be by ordinal with no name at all; real
+                # binaries do this (Notepad++ 8.9.9.1 imports by ordinal).
+                # The ordinal is carried as #<n> rather than dropped.
+                nm = f.get("name")
+                nm = nm.lower() if nm else f"#{f.get('ordinal')}"
+                imports.add(nm)
+                imports.add(f"{dll}!{nm}")
         else:  # flat shape: {name, dll}
-            imports.add(i["name"].lower())
-            imports.add(f"{i['dll'].lower()}!{i['name'].lower()}")
+            nm = i.get("name")
+            nm = nm.lower() if nm else f"#{i.get('ordinal')}"
+            imports.add(nm)
+            imports.add(f"{i['dll'].lower()}!{nm}")
     text_strings = {s["text"] for s in strings_result.get("strings", [])}
     recovered_methods = {r.get("method") for r in emulation_recoveries}
     sections = {s["name"].lower() for s in pe_info.get("sections", [])}
