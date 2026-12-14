@@ -81,9 +81,9 @@ def main() -> int:
                 self.wfile.write(body)
                 return
             block = (payload.get("detail_block") or "").lower()
+            t0 = time.time()
             if block in delays:
                 time.sleep(delays[block])
-            t0 = time.time()
             try:
                 out = dispatch(action, payload, _serve=ctx)
                 note = "ok"
@@ -91,10 +91,13 @@ def main() -> int:
                 out = {"error": f"{type(exc).__name__}: {exc}"}
                 note = "error"
             body = json.dumps(out, default=str).encode()
+            held = delays.get(block)
             print(f"{action} mode={payload.get('mode')} "
                   f"cap={payload.get('node_cap')} "
                   f"detail={payload.get('detail_block')} -> {len(body)} bytes "
-                  f"{note} {time.time() - t0:.2f}s", flush=True)
+                  f"{note} {time.time() - t0:.2f}s"
+                  + (f" (held {held:.0f}s on purpose)" if held else ""),
+                  flush=True)
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
