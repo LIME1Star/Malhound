@@ -3,6 +3,8 @@ import { api } from "../lib/bridge";
 import { Finding, Sample } from "../lib/types";
 import { Icon } from "../icons";
 import { AnalysisActions } from "../ui";
+import { EvidenceBadge } from "../badges";
+import { hypothesisBadge } from "../lib/evidence";
 
 // Behavioral Analysis: what the evidence suggests, not a dump of findings.
 // Hypotheses (tool-proposed until an analyst confirms or rejects) are
@@ -44,13 +46,21 @@ function condToStr(c: any): string {
 }
 
 function StateChip({ state }: { state: string }) {
-  // proposed / confirmed / rejected carry distinct colour, border style
-  // and glyph (see .ev-* in brand.css), never colour alone.
-  const known = ["proposed", "confirmed", "rejected"].includes(state);
+  // The pack's badge: colour, border pattern and glyph together, plus the
+  // state's own label. needs_investigation has no badge of its own and is
+  // mapped onto the unknown channel rather than being shown as proposed.
+  const b = hypothesisBadge(state);
   return (
-    <span className={`ev ${known ? "ev-" + state : "ev-proposed"}`}>
-      {state}
-    </span>
+    <EvidenceBadge
+      state={b.badge}
+      label={b.label}
+      size={20}
+      title={
+        b.mapped
+          ? `${b.label} (no badge for this state in the pack; shown as ${b.badge})`
+          : b.label
+      }
+    />
   );
 }
 

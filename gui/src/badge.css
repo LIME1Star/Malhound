@@ -1,0 +1,47 @@
+/* ==========================================================================
+   MALHOUND evidence badges (visual asset pack, badges/).
+   One badge = colour + border pattern + glyph, all three at once, so the
+   state still reads in greyscale or at 16px. The glyph geometry comes from
+   the pack (generated into src/generated/visual-assets.ts); the colour comes
+   from the theme's evidence tokens, which are the pack's own hues in dark
+   and the contrast-safe darkened versions in light.
+
+   Use <EvidenceBadge> from badges.tsx, or the same modifier classes on a
+   plain span. The label is never dropped: the pack keeps the word visible
+   in analysis surfaces rather than relying on colour alone.
+   ========================================================================== */
+.mh-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 18px;
+  padding: 1px 7px 1px 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--mh-badge-color);
+  font: 500 var(--fs-xs)/1.35 var(--font-ui);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.mh-badge__glyph { display: block; flex: none; }
+.mh-badge__label { color: inherit; }
+
+/* state channels: hue, border pattern, and the glyph inside the box */
+.mh-badge--observed,
+.mh-badge-svg--observed { --mh-badge-color: var(--ev-observed); border-style: solid; }
+.mh-badge--inferred,
+.mh-badge-svg--inferred { --mh-badge-color: var(--ev-inferred); border-style: dashed; }
+.mh-badge--unknown,
+.mh-badge-svg--unknown { --mh-badge-color: var(--ev-unknown); border-style: dotted; }
+.mh-badge--proposed,
+.mh-badge-svg--proposed { --mh-badge-color: var(--ev-proposed); border-style: dashed; }
+.mh-badge--confirmed,
+.mh-badge-svg--confirmed { --mh-badge-color: var(--ev-confirmed); border-style: solid; }
+.mh-badge--rejected,
+.mh-badge-svg--rejected { --mh-badge-color: var(--ev-rejected); border-style: solid; }
+
+/* in-graph variant: a <g> inside a node SVG, no pill */
+.mh-badge-svg { color: var(--mh-badge-color); }

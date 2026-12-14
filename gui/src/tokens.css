@@ -35,6 +35,8 @@
   /* evidence states: colour + border style + glyph, never colour alone */
   --ev-observed:  var(--mh-blue);   --ev-observed-bg:  var(--mh-blue-tint);
   --ev-inferred:  var(--mh-amber);  --ev-inferred-bg:  var(--mh-amber-tint);
+  /* the visual pack's "faint" for an unestablished state */
+  --ev-unknown:   var(--mh-text-faint);
   --ev-confirmed: var(--mh-green);  --ev-confirmed-bg: var(--mh-green-tint);
   --ev-proposed:  var(--mh-paper);  --ev-proposed-bg:  var(--mh-paper-tint);
   --ev-rejected:  var(--mh-red);    --ev-rejected-bg:  var(--mh-red-tint);
@@ -93,6 +95,9 @@
   --mh-text: #2b3640; --mh-text-dim: #55636f; --mh-text-faint: #7a8794;
   --mh-amber-tint: #f6ead6; --mh-blue-tint: #e3edf6; --mh-green-tint: #e0efe7;
   --mh-red-tint: #f6e1de; --mh-paper-tint: #eceff1;
+  /* faint #7a8794 is 3.1:1 on paper: the unknown badge label uses the dim
+     neutral instead so the word stays readable at 11px */
+  --ev-unknown: var(--mh-text-dim);
 
   --bg: #f2f4f5;  --bg-2: #e9edf0;
   --panel: #fbfcfc; --panel-2: #f0f3f5;
