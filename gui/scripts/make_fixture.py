@@ -115,6 +115,17 @@ def main() -> None:
     report_path = "/tmp/mh-fixture-report.html"
     orch(REPORT_RENDER % (DATA, report_path))
     cfg = json.load(open(os.path.join(DATA, "artifacts/sample-1-cfg.json")))
+    # A sharded artifact (schema 2) is an index; the preview embeds the one
+    # function it shows rather than every block of the sample.
+    cfg_one = None
+    if cfg.get("schema") == 2:
+        sys.path.insert(0, ORCH)
+        from malhound.cfgstore import read_function
+        fn = os.environ.get("MH_FIXTURE_FN") or (cfg["functions"][0]["va"]
+                                                 if cfg.get("functions") else None)
+        if fn:
+            cfg_one = read_function(cfg, os.path.join(DATA, "artifacts"), fn)
+            cfg_one = {"available": True, **cfg_one} if cfg_one else {"available": False}
     overview = json.loads(orch(OVERVIEW))
     pseudoc = json.loads(orch(PSEUDOC))
     diff_runs = json.loads(orch(DIFF_RUNS % DATA))
@@ -122,6 +133,12 @@ def main() -> None:
     rep_html = open(report_path).read()
 
     sample = o["sample"]
+    # first instruction of the sample, from the index or the embedded slice
+    first_insn = None
+    for src in (cfg.get("blocks"), (cfg_one or {}).get("blocks")):
+        if src and src[0].get("instructions"):
+            first_insn = src[0]["instructions"][0]["va"]
+            break
     f = {
         "initialWorkspace": "Investigation Home",
         "initialInvId": o["inv"]["id"],
@@ -137,12 +154,16 @@ def main() -> None:
              "kind": "label", "body": "main_payload_loop",
              "created_at": 1},
             {"sample_id": sample["id"],
-             "address": cfg["blocks"][0]["instructions"][0]["va"],
+             "address": first_insn,
              "kind": "comment", "body": "entry: unpacks stage 2",
              "created_at": 1},
-        ] if (cfg["functions"] and cfg["blocks"]
-                 and sample["sha256"].startswith("eceb2f25")) else []),
+        ] if (first_insn and sample["sha256"].startswith("eceb2f25"))
+            else []),
         "get_cfg": {"available": True, **cfg},
+        # only the selected function is embedded; the harness answers
+        # get_cfg_function from it and says so for anything else
+        "cfg_functions": ({cfg_one["va"]: cfg_one}
+                          if cfg_one and cfg_one.get("available") else {}),
         "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
         "verify_vm": {
@@ -173,9 +194,14 @@ def main() -> None:
     if diff_runs:
         f["initialDiffA"] = diff_runs["run_a"]
         f["initialDiffB"] = diff_runs["run_b"]
-    pfx = "window.__MALHOUND_FIXTURE__ = "
+    pfx = ("window.__MALHOUND_FIXTURE__ = ")
+    # get_cfg_function needs a function, not data: answer from cfg_functions
+    # and report honestly when the preview does not embed that function.
+    post = (";(function(){var f=window.__MALHOUND_FIXTURE__;"
+            "f.get_cfg_function=function(p){var r=f.cfg_functions[p.function_va];"
+            "return r||{available:false,note:'this preview embeds one function'};};})();")
     with open(os.path.join(DIST, "fixture-data.js"), "w") as fh:
-        fh.write(pfx + json.dumps(f, default=str) + ";")
+        fh.write(pfx + json.dumps(f, default=str) + ";" + post)
     index = open(os.path.join(DIST, "index.html")).read()
     fx = index.replace("</head>",
                        '<script src="/fixture-data.js"></script></head>')
@@ -192,7 +218,7 @@ def main() -> None:
                     ("Report Viewer", "report")]:
         with open(os.path.join(DIST, f"fd-{out}.js"), "w") as fh:
             fh.write(pfx + json.dumps({**f, "initialWorkspace": ws},
-                                      default=str) + ";")
+                                      default=str) + ";" + post)
         with open(os.path.join(DIST, f"fx-{out}.html"), "w") as fh:
             fh.write(fx.replace("/fixture-data.js", f"/fd-{out}.js"))
     # Run-diff preview (Runtime workspace with the diff auto-run) and
@@ -200,26 +226,26 @@ def main() -> None:
     with open(os.path.join(DIST, "fd-rundiff.js"), "w") as fh:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Runtime Analysis"},
-            default=str) + ";")
+            default=str) + ";" + post)
     with open(os.path.join(DIST, "fx-rundiff.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-rundiff.js"))
     with open(os.path.join(DIST, "fd-compare.js"), "w") as fh:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Investigation Home",
-             "initialCompare": True}, default=str) + ";")
+             "initialCompare": True}, default=str) + ";" + post)
     with open(os.path.join(DIST, "fx-compare.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-compare.js"))
     # Pseudocode-tab preview page.
     with open(os.path.join(DIST, "fd-pseudoc.js"), "w") as fh:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Disassembly",
-             "initialMidTab": "pseudoc"}, default=str) + ";")
+             "initialMidTab": "pseudoc"}, default=str) + ";" + post)
     if os.environ.get("MH_FIXTURE_FN"):
         with open(os.path.join(DIST, "fd-disasm.js"), "w") as fh:
             fh.write(pfx + json.dumps(
                 {**f, "initialWorkspace": "Disassembly",
                  "initialFn": os.environ["MH_FIXTURE_FN"]},
-                default=str) + ";")
+                default=str) + ";" + post)
     with open(os.path.join(DIST, "fx-pseudoc.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-pseudoc.js"))
     # Call-graph-tab preview page (entry paths + neighborhood graph).
@@ -228,7 +254,7 @@ def main() -> None:
             {**f, "initialWorkspace": "Disassembly",
              "initialMidTab": "callgraph",
              "initialFn": os.environ.get("MH_FIXTURE_FN")
-                          or cfg["functions"][0]["va"]}, default=str) + ";")
+                          or cfg["functions"][0]["va"]}, default=str) + ";" + post)
     with open(os.path.join(DIST, "fx-callgraph.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-callgraph.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "

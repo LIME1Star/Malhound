@@ -76,6 +76,10 @@ export const api = {
     call<any>("run_recursive_disasm", { sample_id }),
   getCfg: (sample_id: number) =>
     call<any>("get_cfg", { sample_id }),
+  // One function of a sharded CFG artifact: the index carries the structure
+  // and counts, the blocks themselves arrive per function.
+  getCfgFunction: (sample_id: number, function_va: string) =>
+    call<any>("get_cfg_function", { sample_id, function_va }),
   runPseudoc: (sample_id: number, function_va?: string) =>
     call<any>("run_pseudoc", { sample_id, ...(function_va ? { function_va } : {}) }),
   runStringDecoding: (sample_id: number) =>

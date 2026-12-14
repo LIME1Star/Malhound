@@ -71,7 +71,19 @@ def test_get_cfg_absent_then_present(data_env):
     cli.dispatch("run_recursive_disasm", {"sample_id": sid})
     out = cli.dispatch("get_cfg", {"sample_id": sid})
     assert out["available"] is True
-    assert "blocks" in out and "edges" in out
+    # The viewer receives an index, not the whole graph: blocks, edges and
+    # labels for one function come from get_cfg_function.
+    assert out["schema"] == 2
+    assert "shard" in out
+    assert out["counts"]["blocks"] > 0
+    assert "blocks" not in out  # no instruction payload in the index
+    fn = out["functions"][0]["va"]
+    one = cli.dispatch("get_cfg_function",
+                       {"sample_id": sid, "function_va": fn})
+    assert one["available"] is True
+    assert one["va"] == fn
+    assert one["blocks"] and "instructions" in one["blocks"][0]
+    assert fn in one["labels"]
 
 
 def test_verify_vm_honest_without_provider(data_env):

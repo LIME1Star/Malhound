@@ -149,23 +149,29 @@ def _job_recursive_disasm(store, ctx, payload):
             "available": True,
             "blocks_labelled": len(semantics.get("blocks") or {}),
             "functions_labelled": len(semantics.get("functions") or {})})
-    art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
-    store.add_finding(sid, "disasm", "cfg_summary",
-                      {**out, "artifact": art.name})
     limitations = list(out.get("limitations") or [])
     if label_error:
         limitations.append(label_error)
-    art.write_text(json.dumps({
+    # Sharded artifact: the viewer gets an index plus one function at a time.
+    # A single self-contained artifact is ~101 MB of instruction records on
+    # an 8.6 MB binary before labels, which no handover cap survives.
+    from .cfgstore import index_path, write as write_cfg
+    index = write_cfg(store.root / "artifacts", sid, {
         "blocks": blocks, "edges": edges, "functions": functions,
         "semantics": semantics,
         "jump_tables": out.get("jump_tables", []),
         "coverage": out.get("coverage", {}),
         "ownership": out.get("ownership", {}),
         "limitations": limitations,
-        "seeding": out.get("seeding", {})}), encoding="utf-8")
+        "seeding": out.get("seeding", {})})
+    art = index_path(store.root / "artifacts", sid)
+    store.add_finding(sid, "disasm", "cfg_summary", {
+        **out, "artifact": art.name, "index_bytes": art.stat().st_size,
+        "counts": index["counts"]})
     return {"functions": len(functions),
             "blocks": len(blocks), "edges": len(edges),
             "coverage": out["coverage"],
+            "index_bytes": art.stat().st_size,
             "jump_tables": len(out["jump_tables"])}
 
 
@@ -403,7 +409,25 @@ def dispatch(action: str, payload: dict[str, Any], *,
             if not art.exists():
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
-            return {"available": True, **json.loads(art.read_text(encoding="utf-8"))}
+            return {"available": True,
+                    **json.loads(art.read_text(encoding="utf-8"))}
+        if action == "get_cfg_function":
+            # One function of a sharded CFG artifact: the viewer never
+            # receives the whole graph for a large binary.
+            from .cfgstore import read_function
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            index = json.loads(art.read_text(encoding="utf-8"))
+            row = read_function(index, store.root / "artifacts",
+                                payload["function_va"])
+            if row is None:
+                return {"available": False,
+                        "note": "no such function in this artifact, or the "
+                                "artifact predates sharding (schema 1)"}
+            return {"available": True, **row}
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":
@@ -658,7 +682,10 @@ def dispatch(action: str, payload: dict[str, Any], *,
             cfg_art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
             cfg = None
             if cfg_art.exists():
-                cfg = json.loads(cfg_art.read_text(encoding="utf-8"))
+                from .cfgstore import load_full
+                cfg = load_full(
+                    json.loads(cfg_art.read_text(encoding="utf-8")),
+                    store.root / "artifacts")
             functions = (cfg or {}).get("functions", [])
             block_fns = [f for f in functions
                          if isinstance(f, dict) and f.get("blocks")]
