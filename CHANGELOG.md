@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (0.6.1, in development)
+
+Graph evidence and ownership repairs from the decision report, on a branch, not released. Measured on the benign corpus and PuTTY 0.85; internal consistency checks, not accuracy or detection measurements.
+
+- Graph labels carry their basis. Each call records how its target was established (`iat`, `thunk`, `register-inferred`), and a block or function label is never stronger than the calls it rests on. A block whose only call is unresolved now reads "Calls something not resolved statically" with confidence `unknown` instead of "Calls another function in this program" with `observed`. On the corpus and PuTTY, 817 blocks were labelled `observed` while holding an unresolved call; that count is now 0, and 30 PuTTY blocks that mix a resolved API call with an unresolved one keep their true title and are marked `completeness: partial` with the unresolved call sites listed.
+- Function summaries say how far a helper is: "Calls helper functions that use: ... (nearest helper 2 hops away)", with `hops` recorded. A function with no recovered blocks reads "Not analysed: no basic blocks were recovered for this function" instead of "No recognised system behavior".
+- Function ownership is computed from reachability instead of address proximity. Blocks are assigned to the function whose entry reaches them without crossing another function's entry; 491 of 57,808 blocks moved, and a block no entry reaches keeps the nearest-start owner and is counted in a limitation. Structural facts (`is_entry`, `is_loop_head`, `is_decision`, `ends_with_return`) are recorded on every block, so label precedence never loses information.
+- `scripts/label_invariants.py` checks five invariants over a CFG artifact and the committed `docs/baseline/label-invariants.json` records the result: 0 violations of all five on the 7 analysable corpus files and PuTTY.
+- Schema migrations run in an explicit `BEGIN IMMEDIATE` transaction, so an interrupted migration rolls back completely instead of leaving ALTERs applied under an old `user_version`.
+- A failed graph-label stage is recorded as a `graph_labels` finding and listed in the artifact's limitations, and the audit reports `disasm` as `ran_declined` when the CFG produced no coverage instead of counting an empty CFG as a finished stage.
+
 ## 0.6.0 (release candidate, pre-release)
 
 Release candidate. Measured on the benign corpus and PuTTY 0.85 only. Numbers and limits are in `docs/ACCURACY-BASELINE.md`. Nothing here was run on a real Windows machine. GUI changes were checked in the web build in headless Chrome (light theme), not in the Tauri desktop app.

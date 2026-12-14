@@ -356,3 +356,35 @@ def test_pdata_entries_become_function_roots(monkeypatch):
     out2 = rd.recursive_disassemble(data, seed_from_linear=False)
     assert 0x140001040 not in {int(f["va"], 16) for f in out2["functions"]}
     assert out2["pdata_roots"]["present"] is False
+
+
+def test_block_ownership_follows_reachability_not_address_proximity():
+    """F3: a block reached only from function A is A's, even when it sits
+    above function B's start (the old nearest-start rule gave it to B)."""
+    from malhound import rdisasm
+
+    b = object.__new__(rdisasm.CFGBuilder)
+    b.blocks = {
+        0x1000: {"start": "0x1000", "end": "0x1005",
+                 "instructions": [{"va": "0x1000", "mnemonic": "jmp",
+                                   "operands": "0x2010", "bytes": "e90b100000"}]},
+        0x2010: {"start": "0x2010", "end": "0x2011",
+                 "instructions": [{"va": "0x2010", "mnemonic": "ret",
+                                   "operands": "", "bytes": "c3"}]},
+    }
+    b.edges = [{"from": "0x1000", "to": "0x2010", "type": "jump"}]
+    b.functions = {
+        0x1000: {"va": "0x1000", "blocks": ["0x1000"], "candidate": False},
+        0x2000: {"va": "0x2000", "blocks": ["0x2010"], "candidate": False},
+    }
+    b.limitations = []
+    b._block_fn = {"0x1000": 0x1000, "0x2010": 0x2000}
+
+    b._finalize_ownership()
+
+    assert b.functions[0x1000]["blocks"] == ["0x1000", "0x2010"]
+    assert b.functions[0x2000]["blocks"] == []
+    assert b.functions[0x2000]["entry_block"] is False
+    assert b.functions[0x2000]["completeness"]["blocks_total"] == 0
+    assert b.functions[0x1000]["ownership"] == "reachable"
+    assert b.ownership["reassigned"] == 1

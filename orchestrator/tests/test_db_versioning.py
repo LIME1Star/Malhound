@@ -117,3 +117,26 @@ def test_migration_backs_up_and_preserves_rows(tmp_path, monkeypatch):
     assert [r[0] for r in bak.execute("SELECT name FROM investigations")] == ["preserved"]
     bak.close()
     store.close()
+
+
+def test_migration_is_atomic_under_failure(tmp_path):
+    """F6: an interrupted migration must leave nothing behind.
+
+    Python's sqlite3 legacy isolation does not wrap DDL in `with conn:`, so
+    a failing migration used to leave earlier ALTERs applied while
+    user_version still named the old version, and the next open failed on
+    `duplicate column name`.
+    """
+    store = Store(tmp_path / "data")
+    before = _user_version(store.db)
+    with pytest.raises(sqlite3.OperationalError):
+        store._apply_migration(before, [
+            "ALTER TABLE findings ADD COLUMN zz_partial TEXT",
+            "THIS IS NOT VALID SQL"])
+    assert _user_version(store.db) == before
+    cols = {r[1] for r in store.db.execute("PRAGMA table_info(findings)")}
+    assert "zz_partial" not in cols
+    # the connection is usable and the database still opens cleanly
+    store.db.execute("SELECT 1 FROM findings").fetchall()
+    store.close()
+    Store(tmp_path / "data").close()

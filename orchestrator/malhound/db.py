@@ -243,14 +243,37 @@ class Store:
                     f"no migration registered from schema version {current} "
                     f"to {current + 1}; cannot open this database")
             self._backup_before_migration(current)
-            with self.db:
-                for stmt in statements:
-                    self.db.execute(stmt)
-                current += 1
-                self.db.execute(f"PRAGMA user_version={current}")
+            self._apply_migration(current, statements)
+            current += 1
         # Defensive: a database at the current version must really have the
         # current tables (covers hand-stamped user_version values).
         self.db.executescript(SCHEMA)
+
+    def _apply_migration(self, from_version: int,
+                         statements: list[str]) -> None:
+        """Apply one migration atomically, or not at all.
+
+        Python's sqlite3 legacy isolation mode does not wrap DDL in the
+        surrounding `with conn:` block, so an interrupted migration used to
+        leave some ALTERs applied while `user_version` still named the old
+        version - and the next open then failed on `duplicate column name`
+        (decision report F6). Taking explicit control of the transaction
+        makes the statements and the version bump commit together."""
+        conn = self.db
+        prev = conn.isolation_level
+        conn.isolation_level = None  # explicit BEGIN/COMMIT below
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for stmt in statements:
+                    conn.execute(stmt)
+                conn.execute(f"PRAGMA user_version={from_version + 1}")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.isolation_level = prev
 
     def _backup_before_migration(self, from_version: int) -> Path:
         """Copy the live database (WAL included) next to the original

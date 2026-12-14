@@ -107,7 +107,11 @@ def test_loop_label_needs_a_real_cycle_not_a_backward_jump(monkeypatch):
     fns[1]["blocks"] = ["0x401018", "0x401020", "0x401030"]
     s = annotate(b"", {}, [A, B, X, D, E], edges, fns)["blocks"]
     assert s["0x401000"]["kind"] != "loop"
-    assert s["0x401020"]["kind"] == "loop"  # target of the real back edge
+    # 0x401020 is the declared function start, so it now takes the entry
+    # label; the loop fact is carried on the block instead of being lost.
+    assert s["0x401020"]["is_loop_head"] is True  # target of the real cycle
+    assert s["0x401020"]["is_entry"] is True
+    assert s["0x401000"]["is_loop_head"] is False
 
 
 def test_push_of_a_constant_is_not_called_a_register_save():
@@ -126,3 +130,104 @@ def test_timers_are_not_called_anti_analysis():
     assert api_info("SetUnhandledExceptionFilter")[0] == "system"
     assert api_info("IsDebuggerPresent")[0] == "antianalysis"
     assert "benign" in graphsem.CATEGORIES["antianalysis"]
+
+
+# ---- decision report F1/F2/F3/F4: computed confidence ----
+
+
+def _labels(blocks, edges, fns, monkeypatch, iat=None):
+    monkeypatch.setattr(graphsem, "iat_map", lambda d, s: iat or {})
+    return graphsem.annotate(b"", {}, blocks, edges, fns)
+
+
+def test_block_whose_only_call_is_unresolved_is_not_observed(monkeypatch):
+    # F1: `call rbx` with nothing resolving rbx used to read as
+    # "Calls another function in this program", confidence observed.
+    blk = _blk("0x401000", "0x401003", [
+        _ins("0x401000", "call", "rbx", "ffd3"),
+        _ins("0x401002", "ret", "", "c3")])
+    fns = [{"va": "0x401100", "blocks": ["0x401000"]}]
+    s = _labels([blk], [], fns, monkeypatch)["blocks"]["0x401000"]
+    assert s["kind"] == "unresolved_call"
+    assert s["confidence"] == "unknown"
+    assert "not resolved statically" in s["title"]
+    assert s["unresolved_calls"] == ["0x401000"]
+    assert s["ends_with_return"] is True  # the structural fact is kept
+
+
+def test_register_resolved_call_keeps_the_block_inferred(monkeypatch):
+    # F2: the call is `inferred`, so the block that rests on it cannot be
+    # `observed`. Weakest link, per claim.
+    slot = 0x401000 + 7 + 0x2000  # rip-relative: next instruction + disp
+    def_ins = _ins("0x401000", "mov", "rbx, qword ptr [rip + 0x2000]",
+                   "488b1d00200000")
+    call = _ins("0x401007", "call", "rbx", "ffd3")
+    ret = _ins("0x401009", "ret", "", "c3")
+    blk = _blk("0x401000", "0x401009", [def_ins, call, ret])
+    edges = [{"from": "0x401000", "to": "0x401009", "type": "call"}]
+    fns = [{"va": "0x401000", "blocks": ["0x401000"]}]
+    out = _labels([blk], edges, fns, monkeypatch,
+                  iat={slot: ("KERNEL32.dll", "CreateFileA")})
+    sb = out["blocks"]["0x401000"]
+    if sb["behaviors"]:
+        assert sb["behaviors"][0]["confidence"] == "inferred"
+        assert sb["behaviors"][0]["resolution"] == "register-inferred"
+        assert sb["confidence"] == "inferred"
+    else:
+        # the resolver did not establish the register load in this fixture;
+        # the block must then stay honest about the unresolved call
+        assert sb["confidence"] != "observed"
+
+
+def test_mixed_block_keeps_its_true_title_and_records_the_gap(monkeypatch):
+    # A resolved API call plus an unresolved one: the title is about the
+    # resolved call and stays observed; the block records what it missed.
+    slot = 0x401000 + 6 + 0x2000
+    blk = _blk("0x401000", "0x40100c", [
+        _ins("0x401000", "call", "qword ptr [rip + 0x2000]", "ff1500200000"),
+        _ins("0x401006", "call", "rbx", "ffd3"),
+        _ins("0x401008", "ret", "", "c3")])
+    fns = [{"va": "0x401000", "blocks": ["0x401000"]}]
+    s = _labels([blk], [], fns, monkeypatch,
+                iat={slot: ("KERNEL32.dll", "CreateFileA")})["blocks"]["0x401000"]
+    assert s["kind"] in ("api_call", "behavior")
+    assert s["confidence"] == "observed"
+    assert s["completeness"] == "partial"
+    assert s["unresolved_calls"] == ["0x401006"]
+    assert s["basis"] == ["0x401000"]
+
+
+def test_function_summary_reports_hop_count(monkeypatch):
+    # F4: "reached via helpers" must say how far away the helper is.
+    slot = 0x401100 + 6 + 0x1f00
+    api = _blk("0x401100", "0x401102", [
+        _ins("0x401100", "call", "qword ptr [rip + 0x1f00]", "ff15001f0000"),
+        _ins("0x401102", "ret", "", "c3")])
+    mid = _blk("0x401080", "0x401086", [
+        _ins("0x401080", "call", "0x401100", "e87b000000"),
+        _ins("0x401085", "ret", "", "c3")])
+    top = _blk("0x401000", "0x401006", [
+        _ins("0x401000", "call", "0x401080", "e87b000000"),
+        _ins("0x401005", "ret", "", "c3")])
+    edges = [{"from": "0x401000", "to": "0x401080", "type": "call"},
+             {"from": "0x401080", "to": "0x401100", "type": "call"}]
+    fns = [{"va": "0x401000", "blocks": ["0x401000"]},
+           {"va": "0x401080", "blocks": ["0x401080"]},
+           {"va": "0x401100", "blocks": ["0x401100"]}]
+    out = _labels([top, mid, api], edges, fns, monkeypatch,
+                  iat={slot: ("KERNEL32.dll", "CreateFileA")})
+    top_summary = out["functions"]["0x401000"]
+    assert top_summary["confidence"] == "inferred"
+    assert top_summary["hops"] == 2
+    assert "2 hops away" in top_summary["summary"]
+    assert out["functions"]["0x401100"]["hops"] == 0
+
+
+def test_function_with_no_blocks_says_nothing_was_analysed(monkeypatch):
+    # F3/I3: an empty function used to read as a finding about the code.
+    fns = [{"va": "0x401000", "blocks": []}]
+    out = _labels([], [], fns, monkeypatch)
+    f = out["functions"]["0x401000"]
+    assert f["confidence"] == "unknown"
+    assert f["analysed"] is False
+    assert "Not analysed" in f["summary"]

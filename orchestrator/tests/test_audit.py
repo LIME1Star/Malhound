@@ -111,3 +111,34 @@ def test_audit_unknown_investigation_raises(tmp_path):
     with pytest.raises(KeyError):
         audit_investigation(store, 999)
     store.close()
+
+
+def test_empty_cfg_does_not_count_as_disassembly(tmp_path):
+    """F5: a cfg_summary finding is written even for a declined or empty
+    CFG. Only real coverage means the disassembler produced results."""
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("a")
+    sid = import_sample(store, inv, make_min_pe(tmp_path / "x.exe"))
+    store.add_finding(sid, "structure", "pe_structure", {"status": "ok"})
+    store.add_finding(sid, "disasm", "cfg_summary", {
+        "coverage": {"executable_bytes": 0, "reached_bytes": 0,
+                     "reached_fraction": 0.0}})
+    cov = {c["stage"]: c["state"]
+           for c in audit_investigation(store, inv)["samples"][0]["coverage"]}
+    assert cov["disasm"] == "ran_declined"
+
+
+def test_graph_label_stage_is_reported(tmp_path):
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("a")
+    sid = import_sample(store, inv, make_min_pe(tmp_path / "x.exe"))
+    store.add_finding(sid, "structure", "pe_structure", {"status": "ok"})
+    store.add_finding(sid, "disasm", "cfg_summary", {
+        "coverage": {"executable_bytes": 100, "reached_bytes": 50,
+                     "reached_fraction": 0.5}})
+    store.add_finding(sid, "disasm", "graph_labels", {
+        "available": False, "error": "graph labels unavailable: boom"})
+    cov = {c["stage"]: c["state"]
+           for c in audit_investigation(store, inv)["samples"][0]["coverage"]}
+    assert cov["disasm"] == "present"
+    assert cov["graph_labels"] == "ran_declined"  # visible, not absent

@@ -70,6 +70,13 @@ def _hx(s: str | None) -> int:
     return int(s, 16) if s else 0
 
 
+# Conditional jumps: a block ending in one of these does not fall through
+# blindly, it branches. Used only to tell a closed block end from an open one.
+_JCC_NAMES = {"je", "jz", "jne", "jnz", "jl", "jle", "jg", "jge",
+              "jb", "jbe", "ja", "jae", "js", "jns", "jo", "jno",
+              "jp", "jnp", "jpe", "jpo", "jcxz", "jecxz", "jrcxz"}
+
+
 class _Image:
     """Mapped view of the PE: VA <-> file bytes for readable/executable
     regions."""
@@ -132,6 +139,7 @@ class CFGBuilder:
         # indexes so a block split is not O(all edges + all functions)
         self._edges_from: dict[str, list[dict[str, Any]]] = {}
         self._block_fn: dict[str, int] = {}
+        self.ownership: dict[str, int] = {}
 
     # -- helpers ------------------------------------------------------
 
@@ -506,6 +514,129 @@ class CFGBuilder:
                 best = fva
         return best
 
+    def _finalize_ownership(self) -> None:
+        """Reassign every block to the function whose entry reaches it.
+
+        The incremental `_find_owner` above attributes a block to the
+        nearest function start at or below its address. That is wrong for
+        code that sits above its own function's start, or below a later
+        function's start: behaviours then get attributed to the wrong
+        function (decision report F3). Ownership is therefore recomputed
+        once the graph is complete, by intra-procedural reachability that
+        never crosses another function's entry. A block no entry reaches
+        keeps the nearest-start owner and is marked as such, so a reader can
+        tell an established owner from a guess."""
+        starts = sorted(self.blocks)
+        if not starts:
+            return
+        entries = set(self.functions)
+        succ: dict[int, set[int]] = {a: set() for a in starts}
+        for e in self.edges:
+            if e.get("type") == "call":
+                continue
+            try:
+                a, t = _hx(e["from"]), _hx(e["to"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            if a in succ and t in succ:
+                succ[a].add(t)
+        for a in starts:
+            ins = self.blocks[a]["instructions"]
+            if not ins:
+                continue
+            last = ins[-1]["mnemonic"]
+            if last == "jmp" or last.startswith("ret"):
+                continue
+            nxt = _hx(self.blocks[a]["end"]) + len(
+                ins[-1].get("bytes") or "") // 2
+            if nxt in succ:
+                succ[a].add(nxt)
+
+        owner: dict[int, int] = {}
+        conflicts = 0
+        for fva in sorted(entries):
+            if fva not in succ:
+                continue
+            seen: set[int] = set()
+            stack = [fva]
+            while stack:
+                x = stack.pop()
+                if x in seen:
+                    continue
+                seen.add(x)
+                for t in succ.get(x, ()):
+                    if t in entries and t != fva:
+                        continue  # another function's entry: stop here
+                    stack.append(t)
+            for b in seen:
+                if b in owner and owner[b] != fva:
+                    conflicts += 1
+                else:
+                    owner.setdefault(b, fva)
+
+        # What the artifact said before this pass: a block's owner as the
+        # function block lists recorded it (first list wins, the same rule
+        # the labeller uses). This is what a reader saw, and what the
+        # reassignment count must be measured against.
+        old: dict[int, int] = {}
+        for fva, fn in self.functions.items():
+            for bs in fn.get("blocks") or []:
+                old.setdefault(_hx(bs), fva)
+        for fn in self.functions.values():
+            fn["blocks"] = []
+        unreached = 0
+        orphaned = 0
+        for b in starts:
+            fva = owner.get(b)
+            reachable = fva is not None
+            if fva is None:
+                fva = self._find_owner(b)
+                unreached += 1
+            if fva is None:
+                orphaned += 1
+                continue
+            self.functions[fva]["blocks"].append(f"0x{b:x}")
+            self._block_fn[b] = fva
+        reassigned = sum(1 for b in starts if old.get(b) != self._block_fn.get(b))
+        self.ownership = {
+            "blocks": len(starts),
+            "reassigned": reassigned,
+            "reached_by_an_entry": len(owner),
+            "unreached_kept_nearest_start": unreached,
+            "orphaned": orphaned,
+            "conflicts": conflicts,
+        }
+        if unreached or orphaned or conflicts:
+            self.limitations.append(
+                f"Function ownership: {len(owner)} of {len(starts)} blocks "
+                f"are reachable from a function entry; {unreached} kept the "
+                f"nearest-start owner because no entry reaches them, "
+                f"{orphaned} belong to no function, and {conflicts} were "
+                f"reached from two entries.")
+        for fn in self.functions.values():
+            fva = _hx(fn["va"])
+            blks = fn["blocks"]
+            reach = [b for b in blks
+                     if owner.get(_hx(b)) == fva]
+            ends_open = 0
+            for bs in blks:
+                ins = self.blocks[_hx(bs)]["instructions"]
+                if not ins:
+                    continue
+                last = ins[-1]["mnemonic"]
+                if last != "jmp" and not last.startswith("ret") and not (
+                        last in _JCC_NAMES):
+                    ends_open += 1
+            fn["entry"] = fn["va"]
+            fn["entry_block"] = fva in self.blocks
+            fn["ownership"] = ("reachable" if len(reach) == len(blks)
+                               and blks else "nearest_start")
+            fn["completeness"] = {
+                "blocks_total": len(blks),
+                "blocks_reached_from_entry": len(reach),
+                "ends_without_terminator": ends_open,
+            }
+
 
 def recursive_disassemble(data: bytes,
                           extra_roots: Iterable[int] = (),
@@ -652,11 +783,21 @@ def recursive_disassemble(data: bytes,
                 "reachable only through unresolved indirect flows. They are "
                 "reported, not guessed.",
     }
+    # Ownership: the incremental nearest-start attribution is only a
+    # placeholder. Recompute it from reachability now that every block and
+    # edge is known, and record what each function actually covers.
+    builder._finalize_ownership()
+    if len(builder.blocks) >= builder.max_blocks:
+        builder.limitations.append(
+            f"Block cap reached: descent stopped at max_blocks="
+            f"{builder.max_blocks} blocks. Code past this point was not "
+            f"analysed.")
     out["functions"] = sorted(builder.functions.values(),
                               key=lambda f: _hx(f["va"]))
     out["blocks"] = [builder.blocks[k] for k in sorted(builder.blocks)]
     out["edges"] = builder.edges
     out["jump_tables"] = builder.jump_tables
+    out["ownership"] = builder.ownership
     out["limitations"] = builder.limitations + [
         "Recursive descent follows direct flows and image-resolvable jump "
         "tables; unresolved indirect branches (virtual calls, dynamic jump "
