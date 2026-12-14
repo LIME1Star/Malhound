@@ -687,6 +687,8 @@ td .mono, td.mono { color: var(--info); }
 .gconf.observed { fill: #579a79; color: #579a79; }
 .gconf.inferred { fill: #c28d43; color: #c28d43; }
 .gconf.unknown { fill: #b45f56; color: #b45f56; }
+/* Unresolved-call status: on the node, not only in the evidence panel. */
+.gstatus { fill: #b45f56; font-size: 9.5px; letter-spacing: .02em; }
 .gsum { padding: 6px 14px; border-bottom: 1px solid var(--line);
   font-size: 12px; background: var(--sunken); }
 .gwhy { border-top: 1px solid var(--line); padding: 8px 14px; font-size: 12px;

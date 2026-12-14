@@ -68,10 +68,12 @@ const ROW_H = 17; // listing row height; gutter geometry depends on it
 const GUTTER_W = 56;
 const LANE_MAX = 7;
 
-function nodeHeight(b: Block | undefined, title: string, grouped: boolean): number {
+function nodeHeight(b: Block | undefined, title: string, grouped: boolean,
+                    status?: string): number {
   const tl = title ? wrapTitle(title, TITLE_CH, 2).length : 0;
+  const sl = status ? 1 : 0;
   const body = grouped || !b ? LINE_H : Math.min(b.instructions.length, MAX_LINES) * LINE_H;
-  return HEAD_H + tl * TITLE_LH + body + 8;
+  return HEAD_H + tl * TITLE_LH + sl * TITLE_LH + body + 8;
 }
 
 function hex8(va: string): string {
@@ -131,7 +133,7 @@ function layout(fn: Fn, blockMap: Map<string, Block>, gv: GView) {
   }
   const nodes = gv.nodes.map((n) => ({
     id: n.id,
-    h: nodeHeight(blockMap.get(n.id), n.title, n.members.length > 1),
+    h: nodeHeight(blockMap.get(n.id), n.title, n.members.length > 1, n.status),
   }));
   const r = layoutCfg(
     nodes,
@@ -299,6 +301,7 @@ export function CodeWorkspace({
       kind: sems?.[v]?.kind ?? "plain",
       title: sems?.[v]?.title ?? "",
       confidence: sems?.[v]?.confidence ?? "unknown",
+      status: sems?.[v]?.status,
       ninstr: blockMap.get(v)!.instructions.length,
     }));
     const edges = cfg.edges.filter((e) => starts.has(e.from) && starts.has(e.to));
@@ -943,6 +946,7 @@ export function CodeWorkspace({
                   const sem = cfg.semantics?.blocks?.[gn.repId];
                   const title = cfg.semantics ? gn.title : "";
                   const tlines = title ? wrapTitle(title, TITLE_CH, 2).length : 0;
+                  const slines = sem?.status ? 1 : 0;
                   return (
                     <g
                       key={start}
@@ -975,8 +979,12 @@ export function CodeWorkspace({
                         <text key={"t" + j} x={9} y={HEAD_H + 10 + j * TITLE_LH}
                           className="gtitle">{ln}</text>
                       ))}
-                      {grouped && (
+                      {gn.status && (
                         <text x={9} y={HEAD_H + tlines * TITLE_LH + 11}
+                          className="gstatus mono">{gn.status}</text>
+                      )}
+                      {grouped && (
+                        <text x={9} y={HEAD_H + tlines * TITLE_LH + 11 + slines * TITLE_LH}
                           className="gmore mono">
                           {gn.members.length} blocks in a row, {gn.ninstr} instructions
                         </text>
@@ -985,7 +993,7 @@ export function CodeWorkspace({
                         <text
                           key={ins.va}
                           x={9}
-                          y={HEAD_H + tlines * TITLE_LH + 11 + j * LINE_H}
+                          y={HEAD_H + tlines * TITLE_LH + 11 + slines * TITLE_LH + j * LINE_H}
                           className="gins mono"
                         >
                           {ins.mnemonic}{" "}
@@ -997,7 +1005,7 @@ export function CodeWorkspace({
                       {!grouped && b.instructions.length > MAX_LINES && (
                         <text
                           x={9}
-                          y={HEAD_H + tlines * TITLE_LH + 11 + MAX_LINES * LINE_H}
+                          y={HEAD_H + tlines * TITLE_LH + 11 + slines * TITLE_LH + MAX_LINES * LINE_H}
                           className="gmore mono"
                         >
                           … {b.instructions.length - MAX_LINES} more

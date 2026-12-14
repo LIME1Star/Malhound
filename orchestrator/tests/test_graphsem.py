@@ -143,16 +143,37 @@ def _labels(blocks, edges, fns, monkeypatch, iat=None):
 def test_block_whose_only_call_is_unresolved_is_not_observed(monkeypatch):
     # F1: `call rbx` with nothing resolving rbx used to read as
     # "Calls another function in this program", confidence observed.
+    monkeypatch.delenv("MH_LABEL_PRECEDENCE", raising=False)
     blk = _blk("0x401000", "0x401003", [
         _ins("0x401000", "call", "rbx", "ffd3"),
         _ins("0x401002", "ret", "", "c3")])
     fns = [{"va": "0x401100", "blocks": ["0x401000"]}]
     s = _labels([blk], [], fns, monkeypatch)["blocks"]["0x401000"]
+    # default precedence keeps the structural role and states the gap on the
+    # label itself, so both facts are visible without opening anything
+    assert s["kind"] == "exit"
+    assert s["confidence"] != "observed"
+    assert s["status"] == "1 call not resolved"
+    assert s["unresolved_calls"] == ["0x401000"]
+    assert s["ends_with_return"] is True
+    # the other precedence gives the unresolved call the headline instead
+    monkeypatch.setenv("MH_LABEL_PRECEDENCE", "call")
+    s2 = _labels([blk], [], fns, monkeypatch)["blocks"]["0x401000"]
+    assert s2["kind"] == "unresolved_call"
+    assert s2["confidence"] == "unknown"
+    assert s2["status"] == "1 call not resolved"
+
+
+def test_unresolved_call_wins_the_title_when_nothing_structural_applies(monkeypatch):
+    monkeypatch.delenv("MH_LABEL_PRECEDENCE", raising=False)
+    blk = _blk("0x401000", "0x401005", [
+        _ins("0x401000", "mov", "eax, 1", "b801000000"),
+        _ins("0x401005", "call", "rbx", "ffd3")])
+    fns = [{"va": "0x401100", "blocks": ["0x401000"]}]
+    s = _labels([blk], [], fns, monkeypatch)["blocks"]["0x401000"]
     assert s["kind"] == "unresolved_call"
     assert s["confidence"] == "unknown"
-    assert "not resolved statically" in s["title"]
-    assert s["unresolved_calls"] == ["0x401000"]
-    assert s["ends_with_return"] is True  # the structural fact is kept
+    assert s["status"] == "1 call not resolved"
 
 
 def test_register_resolved_call_keeps_the_block_inferred(monkeypatch):

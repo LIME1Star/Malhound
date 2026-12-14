@@ -822,6 +822,15 @@ def _entry_paths(structure, functions, fn_of, sem_blocks, callees,
 
 _CONF_RANK = {"unknown": 0, "inferred": 1, "observed": 2}
 
+# Label precedence (decision report F1). "structural" keeps a block's
+# structural role as the title and states unresolved calls on a status line
+# the reader sees on the node. "call" lets the unresolved call take the
+# title instead. Both keep every fact; they differ only in which one is
+# the headline. Set MH_LABEL_PRECEDENCE=call to get the other rendering.
+def _call_first() -> bool:
+    import os
+    return os.environ.get("MH_LABEL_PRECEDENCE", "structural").lower() == "call"
+
 
 def annotate(data: bytes, structure: dict[str, Any],
              blocks: list[dict[str, Any]], edges: list[dict[str, Any]],
@@ -891,6 +900,7 @@ def annotate(data: bytes, structure: dict[str, Any],
     resolved_calls = 0
     mapped_calls = 0
     blocks_partial = 0
+    call_first = _call_first()
     fn_behaviors: dict[str, dict[str, Any]] = {}
     for b in blocks:
         calls = []
@@ -962,15 +972,8 @@ def annotate(data: bytes, structure: dict[str, Any],
         elif b["start"] in entries:
             title = "Function start"
             kind, conf = "entry", "inferred"
-        elif unresolved_vas:
-            # Its only call could not be named statically. This used to read
-            # as "Calls another function in this program", confidence
-            # `observed`, which is how 1,723 unresolved calls on PuTTY sat
-            # behind confident labels (decision report F1). The structural
-            # facts this label displaces are kept as booleans below, and a
-            # block with a resolved call of its own keeps that label.
-            title = ("Calls something not resolved statically (vtable, "
-                     "register, or a slot outside the import table)")
+        elif unresolved_vas and call_first:
+            title = "Calls a function that could not be named"
             kind, conf = "unresolved_call", "unknown"
         elif last.startswith("ret"):
             title = "Return to caller"
@@ -986,6 +989,14 @@ def annotate(data: bytes, structure: dict[str, Any],
                 b["instructions"][-1]["operands"]):
             title = "Jump chosen at run time (not resolved statically)"
             kind, conf = "indirect", "unknown"
+        elif unresolved_vas:
+            # Nothing structural describes this block and its only call could
+            # not be named. It used to read "Calls another function in this
+            # program" with confidence `observed`, which is how 1,723
+            # unresolved calls on PuTTY sat behind confident labels
+            # (decision report F1).
+            title = "Calls a function that could not be named"
+            kind, conf = "unresolved_call", "unknown"
         elif any(i["mnemonic"] == "call" for i in b["instructions"]):
             title = "Calls another function in this program"
             kind, conf = "internal_call", "observed"
@@ -1012,6 +1023,12 @@ def annotate(data: bytes, structure: dict[str, Any],
             # which calls the title rests on, so the basis is auditable
             entry["basis"] = [c.get("call_va") for c in basis]
         if unresolved_vas:
+            # Carried on the label itself, so a reader sees the gap on the
+            # node without opening anything: the title keeps the block's
+            # structural role and the status line states the uncertainty.
+            n = len(unresolved_vas)
+            entry["status"] = (
+                f"{n} call{'s' if n != 1 else ''} not resolved")
             entry["unresolved_calls"] = unresolved_vas
             entry["completeness"] = "partial"
             blocks_partial += 1

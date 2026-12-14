@@ -12,6 +12,7 @@ export interface GNodeIn {
   kind: string;        // graphsem kind
   title: string;
   confidence: string;
+  status?: string;     // unresolved-call status shown on the node
   ninstr: number;
 }
 export interface GEdgeIn { from: string; to: string; type: string }
@@ -22,6 +23,7 @@ export interface GNode {
   title: string;
   kind: string;
   confidence: string;
+  status?: string;
   ninstr: number;
   hidden: number;      // blocks hidden behind this node in overview (0 = none)
 }
@@ -85,7 +87,8 @@ export function buildView(
     const b = best(mem);
     gnodes.push({
       id: n.id, repId: b.id, members: mem.map((m) => m.id), title: b.title, kind: b.kind,
-      confidence: b.confidence, ninstr: mem.reduce((s, m) => s + m.ninstr, 0),
+      confidence: b.confidence, status: b.status,
+      ninstr: mem.reduce((s, m) => s + m.ninstr, 0),
       hidden: 0,
     });
     for (const m of mem) group.set(m.id, n.id);
@@ -94,7 +97,7 @@ export function buildView(
   for (const n of nodes) {
     if (group.has(n.id)) continue;
     gnodes.push({ id: n.id, repId: n.id, members: [n.id], title: n.title, kind: n.kind,
-      confidence: n.confidence, ninstr: n.ninstr, hidden: 0 });
+      confidence: n.confidence, status: n.status, ninstr: n.ninstr, hidden: 0 });
     group.set(n.id, n.id);
   }
   const gedges: GEdge[] = [];

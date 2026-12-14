@@ -6,6 +6,9 @@ export interface BlockSem {
   title: string;
   kind: string;
   confidence: "observed" | "inferred" | "unknown";
+  // Visible on the node itself (not only in the evidence panel): calls the
+  // static pass could not name. Absent when the block is fully resolved.
+  status?: string;
   behaviors: {
     api: string; dll: string; category: string | null; meaning: string | null;
     call_va: string; confidence: string;
@@ -53,6 +56,7 @@ export function evidenceLines(s: BlockSem | undefined): string[] {
       (b.meaning ? `: ${b.meaning}` : ": no behavior recorded for this API")
     );
   }
+  if (s.status) out.push(s.status + " (vtable, register, or a slot outside the import table)");
   if (!out.length) {
     out.push(
       s.confidence === "unknown"
