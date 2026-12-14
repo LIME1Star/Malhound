@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { layoutCfg, edgePoints, edgeSvgPath } from "../lib/cfglayout";
-import { apiLeaves, buildCallGraph, neighbourhood, rollup, FnSemIn } from "../lib/callgraph";
+import { apiLeaves, buildCallGraph, neighbourhood, rollup, FnSemIn, Neighbourhood } from "../lib/callgraph";
 import { CAT_COLOR } from "../lib/graphlabel";
 import { wrapTitle } from "../lib/graphlabel";
 
@@ -10,15 +10,81 @@ const W = 230, H = 92, LH = 30;
 // calls (bounded). Each node carries the system behaviors the function
 // itself shows (observed) and, separately, behaviors only reachable
 // through callees (labelled "via", with distance).
+// get_call_graph's answer: a bounded selection with its omissions counted.
+export interface GraphView {
+  focus: string;
+  depth: number;
+  direction: string;
+  nodes: {
+    va: string;
+    blocks: number;
+    summary?: string | null;
+    categories: string[];
+    apis: Record<string, string[]>;
+    confidence?: string | null;
+    unresolved_calls?: number;
+  }[];
+  edges: { from: string; to: string; type: string }[];
+  totals: {
+    functions_in_artifact: number;
+    functions_in_view: number;
+    functions_reachable_within_depth: number;
+    not_reachable_within_depth: number;
+    callees_outside_view: number;
+    callers_outside_view: number;
+    node_cap: number;
+  };
+  criteria: string;
+  complete: boolean;
+  note: string;
+}
+
 export function CallGraph({
-  cfg, focus, onPick, nameOf,
+  cfg, focus, onPick, nameOf, view, depth: depthProp, onDepth,
 }: {
   cfg: any; focus: string; onPick: (va: string) => void; nameOf: (va: string) => string;
+  // Server-selected view (get_call_graph): a bounded neighbourhood with its
+  // omissions counted. When present it is what gets drawn - the viewer never
+  // holds the whole call graph of a large binary.
+  view?: GraphView | null;
+  depth?: number;
+  onDepth?: (d: number) => void;
 }) {
-  const [depth, setDepth] = useState(2);
-  const sems: Record<string, FnSemIn> | undefined = cfg?.semantics?.functions;
-  const g = useMemo(() => buildCallGraph(cfg.functions, cfg.edges), [cfg]);
-  const nb = useMemo(() => neighbourhood(g, focus, depth, 24), [g, focus, depth]);
+  const [localDepth, setLocalDepth] = useState(2);
+  const depth = depthProp ?? localDepth;
+  const setDepth = (d: number) => { if (onDepth) onDepth(d); else setLocalDepth(d); };
+  const sems: Record<string, FnSemIn> | undefined = view
+    ? Object.fromEntries(view.nodes.map((n) => [n.va, {
+        summary: n.summary ?? "",
+        categories: n.categories ?? [],
+        confidence: n.confidence ?? "inferred",
+        apis: n.apis ?? {},
+      }]))
+    : cfg?.semantics?.functions;
+  const g = useMemo(() => {
+    if (!view) return buildCallGraph(cfg.functions, cfg.edges);
+    const callees = new Map<string, string[]>();
+    const callers = new Map<string, string[]>();
+    const unresolved = new Map<string, number>();
+    for (const n of view.nodes) {
+      callees.set(n.va, []);
+      callers.set(n.va, []);
+      if (n.unresolved_calls) unresolved.set(n.va, n.unresolved_calls);
+    }
+    for (const e of view.edges) {
+      callees.get(e.from)?.push(e.to);
+      callers.get(e.to)?.push(e.from);
+    }
+    return { callees, callers, unresolved };
+  }, [view, cfg]);
+  const nb = useMemo<Neighbourhood>(() => (view
+    ? {
+        nodes: view.nodes.map((n) => n.va),
+        edges: view.edges.map((e) => ({ from: e.from, to: e.to })),
+        hiddenCallees: view.totals.callees_outside_view,
+        hiddenCallers: view.totals.callers_outside_view,
+      }
+    : neighbourhood(g, focus, depth, 24)), [g, focus, depth, view]);
   const lf = useMemo(
     () => (sems ? apiLeaves(nb.nodes, sems, 3, 12) : { leaves: [], hidden: 0 }),
     [nb, sems]);
@@ -53,6 +119,11 @@ export function CallGraph({
     <div className="cgview" ref={box}>
       <div className="graphbar" style={{ position: "sticky", top: 0, zIndex: 1 }}>
         <span className="note">
+          {view && (
+            <>
+              <b>Selected view.</b> {view.note}. {view.criteria}.{" "}
+            </>
+          )}
           Call graph around {nameOf(focus)}: {nb.nodes.length} functions
           {nb.hiddenCallees + nb.hiddenCallers > 0 &&
             `; ${nb.hiddenCallees} callees and ${nb.hiddenCallers} callers not shown (cap)`}
@@ -133,7 +204,7 @@ export function CallGraph({
             const sm = sems[va];
             const via = rollup(g, sems, va).slice(0, 2);
             const un = g.unresolved.get(va) ?? 0;
-            const lines = wrapTitle(sm?.summary ?? "", 36, 2);
+            const lines = wrapTitle(sm?.summary ?? "", 30, 2);
             return (
               <g key={va} transform={`translate(${p.x},${p.y})`}
                 className={"gnode" + (va === focus ? " entry sel" : "")}

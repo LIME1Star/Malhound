@@ -404,6 +404,22 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
             return {"available": True, **json.loads(art.read_text(encoding="utf-8"))}
+        if action == "get_call_graph":
+            # A selection of the call graph, not the whole thing: the viewer
+            # draws a readable neighbourhood and is told what it left out.
+            from .callgraphview import select_view
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            cfg = json.loads(art.read_text(encoding="utf-8"))
+            return select_view(
+                cfg,
+                focus=payload.get("function_va"),
+                depth=int(payload.get("depth") or 2),
+                node_cap=int(payload.get("node_cap") or 24),
+                direction=payload.get("direction") or "both")
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":

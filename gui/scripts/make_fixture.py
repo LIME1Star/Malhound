@@ -89,6 +89,37 @@ print(json.dumps(cli.dispatch('compare_samples',
                  {'investigation_id': 1}), default=str))
 """
 
+CFG_LIGHT = """
+import sys, json
+sys.path.insert(0, '.')
+from malhound import cli
+focus = %r
+cg = cli.dispatch('get_call_graph', {'sample_id': 1, 'function_va': focus,
+                                     'depth': 2, 'node_cap': 12})
+full = json.load(open(%r))
+focus_fn = next((f for f in full.get('functions', []) if f['va'] == focus), None)
+focus_blocks = set((focus_fn or {}).get('blocks') or [])
+light = {
+    'schema': full.get('schema', 1),
+    'functions': [{'va': f['va'],
+                   'blocks': f['blocks'] if f['va'] == focus else []}
+                  for f in full.get('functions', [])],
+    'blocks': [b for b in full.get('blocks', [])
+               if b['start'] in focus_blocks],
+    'edges': [e for e in full.get('edges', [])
+              if e['from'] in focus_blocks],
+    'semantics': {'functions': {}, 'blocks': {}},
+    'coverage': full.get('coverage', {}),
+    'ownership': full.get('ownership', {}),
+    'limitations': full.get('limitations', []),
+    'jump_tables': full.get('jump_tables', []),
+    'counts': {'functions': len(full.get('functions', [])),
+               'blocks': len(full.get('blocks', [])),
+               'edges': len(full.get('edges', []))},
+}
+print(json.dumps({'cfg': light, 'cg': cg}, default=str))
+"""
+
 OVERVIEW = """
 import sys, json
 sys.path.insert(0, '.')
@@ -114,7 +145,17 @@ def main() -> None:
     o = json.loads(orch(STORE_DUMP % DATA))
     report_path = "/tmp/mh-fixture-report.html"
     orch(REPORT_RENDER % (DATA, report_path))
-    cfg = json.load(open(os.path.join(DATA, "artifacts/sample-1-cfg.json")))
+    # Parsing the artifact and building the selection happens in a
+    # subprocess: a large binary's inline artifact is ~180 MB and the harness
+    # itself should not hold it.
+    focus = os.environ.get("MH_FIXTURE_FN") or "0x140001000"
+    light = json.loads(orch(CFG_LIGHT % (
+        focus, os.path.join(DATA, "artifacts/sample-1-cfg.json"))))
+    cfg, cg = light["cfg"], light["cg"]
+    # The preview carries the *selection*, not the whole graph: a large
+    # binary's full CFG is ~182 MB and drawing it is not a picture anyone
+    # reads. The function list, counts and coverage stay whole; the blocks
+    # and call edges come from the bounded view.
     overview = json.loads(orch(OVERVIEW))
     pseudoc = json.loads(orch(PSEUDOC))
     diff_runs = json.loads(orch(DIFF_RUNS % DATA))
@@ -137,12 +178,13 @@ def main() -> None:
              "kind": "label", "body": "main_payload_loop",
              "created_at": 1},
             {"sample_id": sample["id"],
-             "address": cfg["blocks"][0]["instructions"][0]["va"],
+             "address": cfg["functions"][0]["va"],
              "kind": "comment", "body": "entry: unpacks stage 2",
              "created_at": 1},
         ] if (cfg["functions"] and cfg["blocks"]
                  and sample["sha256"].startswith("eceb2f25")) else []),
         "get_cfg": {"available": True, **cfg},
+        "get_call_graph": cg,
         "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
         "verify_vm": {
@@ -227,12 +269,13 @@ def main() -> None:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Disassembly",
              "initialMidTab": "callgraph",
-             "initialFn": os.environ.get("MH_FIXTURE_FN")
-                          or cfg["functions"][0]["va"]}, default=str) + ";")
+             "initialFn": focus}, default=str) + ";")
     with open(os.path.join(DIST, "fx-callgraph.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-callgraph.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "
-          f"{len(o['runs'])} runs, {len(cfg['functions'])} functions")
+          f"{len(o['runs'])} runs, {len(cfg['functions'])} functions, "
+          f"call-graph view {cg.get('totals', {}).get('functions_in_view', 0)}"
+          f"/{cg.get('totals', {}).get('functions_in_artifact', 0)}")
 
 
 if __name__ == "__main__":

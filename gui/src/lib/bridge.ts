@@ -76,6 +76,21 @@ export const api = {
     call<any>("run_recursive_disasm", { sample_id }),
   getCfg: (sample_id: number) =>
     call<any>("get_cfg", { sample_id }),
+  // A selection of the call graph: one function plus its callers and
+  // callees within `depth` hops, capped. The viewer draws this, never the
+  // whole call graph of a large binary.
+  getCallGraph: (
+    sample_id: number,
+    function_va?: string,
+    depth?: number,
+    node_cap?: number
+  ) =>
+    call<any>("get_call_graph", {
+      sample_id,
+      ...(function_va ? { function_va } : {}),
+      ...(depth ? { depth } : {}),
+      ...(node_cap ? { node_cap } : {}),
+    }),
   runPseudoc: (sample_id: number, function_va?: string) =>
     call<any>("run_pseudoc", { sample_id, ...(function_va ? { function_va } : {}) }),
   runStringDecoding: (sample_id: number) =>

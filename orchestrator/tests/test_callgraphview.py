@@ -1,0 +1,167 @@
+"""The selective call-graph view: bounded, nearest-first, honest about gaps."""
+from __future__ import annotations
+
+import json
+
+from malhound.callgraphview import MAX_DEPTH, select_view
+
+
+def _cfg(n_functions=12, chain=3):
+    """A chain of functions, each calling the next, plus an unresolved call."""
+    functions, blocks, edges = [], [], []
+    for i in range(n_functions):
+        va = f"0x{0x1000 + i * 0x40:x}"
+        b0 = f"0x{0x1000 + i * 0x40:x}"
+        b1 = f"0x{0x1000 + i * 0x40 + 0x10:x}"
+        functions.append({"va": va, "blocks": [b0, b1]})
+        blocks.extend([{"start": b0, "end": b0}, {"start": b1, "end": b1}])
+        if i + 1 < n_functions and i < chain:
+            edges.append({"from": b1, "to": f"0x{0x1000 + (i + 1) * 0x40:x}",
+                          "type": "call"})
+        if i == 0:
+            edges.append({"from": b1, "to": "0x-1", "type": "call"})
+    return {"functions": functions, "blocks": blocks, "edges": edges,
+            "semantics": {"functions": {
+                functions[0]["va"]: {"summary": "writes a file",
+                                     "categories": ["file"],
+                                     "apis": {"file": ["CreateFileW"]},
+                                     "confidence": "inferred"}}}}
+
+
+def _star(n):
+    """Function 0 calls every other function: a wide, cap-biting shape."""
+    functions, blocks, edges = [], [], []
+    for i in range(n):
+        va = f"0x{0x1000 + i * 0x40:x}"
+        functions.append({"va": va, "blocks": [va]})
+        blocks.append({"start": va, "end": va})
+        if i:
+            edges.append({"from": "0x1000", "to": va, "type": "call"})
+    return {"functions": functions, "blocks": blocks, "edges": edges,
+            "semantics": {"functions": {}}}
+
+
+def test_view_is_bounded_and_names_the_focus():
+    out = select_view(_cfg(), focus="0x1000", depth=1, node_cap=3)
+    assert out["available"] is True
+    assert out["focus"] == "0x1000"
+    assert len(out["nodes"]) <= 3
+    assert out["nodes"][0]["va"] == "0x1000"
+
+
+def test_nearest_functions_are_kept_when_the_cap_bites():
+    out = select_view(_star(20), focus="0x1000", depth=1, node_cap=2)
+    assert [n["va"] for n in out["nodes"]] == ["0x1000", "0x1040"]
+
+
+def test_omissions_are_counted_not_implied():
+    cfg = _star(30)
+    out = select_view(cfg, focus="0x1000", depth=2, node_cap=5)
+    t = out["totals"]
+    assert t["functions_in_artifact"] == 30
+    assert t["functions_in_view"] == 5
+    assert t["not_reachable_within_depth"] == 30 - t["functions_reachable_within_depth"]
+    assert t["callees_outside_view"] > 0
+    assert out["complete"] is False
+    assert "selection" in out["note"]
+    assert str(t["functions_in_artifact"]) in out["note"]
+
+
+def test_depth_is_clamped_and_a_small_graph_can_be_complete():
+    cfg = _cfg(3, chain=2)
+    out = select_view(cfg, focus="0x1000", depth=99, node_cap=24)
+    assert out["depth"] == MAX_DEPTH
+    assert out["totals"]["functions_in_view"] == 3
+    assert out["complete"] is True
+
+
+def test_edges_only_join_functions_in_the_view():
+    out = select_view(_star(20), focus="0x1000", depth=1, node_cap=2)
+    shown = {n["va"] for n in out["nodes"]}
+    assert all(e["from"] in shown and e["to"] in shown for e in out["edges"])
+
+
+def test_unresolved_calls_stay_attached_to_their_function():
+    out = select_view(_cfg(), focus="0x1000", depth=1)
+    assert out["nodes"][0]["unresolved_calls"] == 1
+
+
+def test_semantics_travel_with_the_node_that_owns_them():
+    out = select_view(_cfg(), focus="0x1000", depth=1)
+    assert out["nodes"][0]["categories"] == ["file"]
+    assert out["nodes"][0]["summary"] == "writes a file"
+
+
+def test_direction_in_only_follows_callers():
+    out = select_view(_cfg(), focus="0x1040", depth=1, direction="in")
+    assert {n["va"] for n in out["nodes"]} == {"0x1040", "0x1000"}
+
+
+def test_unknown_focus_is_refused_by_name():
+    out = select_view(_cfg(), focus="0xdead")
+    assert out["available"] is False
+    assert "0xdead" in out["note"]
+
+
+def test_empty_artifact_says_what_to_do():
+    out = select_view({"functions": []})
+    assert out["available"] is False
+    assert "recursive disasm" in out["note"]
+
+
+def test_view_payload_stays_small_on_a_large_graph():
+    """The point of the selection: a small payload for a big artifact."""
+    cfg = _star(5_000)
+    out = select_view(cfg, focus="0x1000", depth=2, node_cap=24)
+    size = len(json.dumps(out, separators=(",", ":")).encode())
+    assert size < 100_000, size
+    assert out["totals"]["functions_in_artifact"] == 5_000
+    assert out["totals"]["functions_in_view"] == 24
+
+
+def test_dispatch_serves_the_view(tmp_path):
+    from malhound.cli import dispatch
+    from tests.test_orchestrator import make_min_pe
+    d = str(tmp_path / "data")
+    inv = dispatch("create_investigation", {"name": "cg", "data_dir": d})["id"]
+    pe = make_min_pe(tmp_path / "cg.exe")
+    sid = dispatch("import_sample", {"investigation_id": inv, "path": str(pe),
+                                     "data_dir": d})["sample_id"]
+    art = tmp_path / "data" / "artifacts" / f"sample-{sid}-cfg.json"
+    art.parent.mkdir(parents=True, exist_ok=True)
+    art.write_text(json.dumps(_cfg()), encoding="utf-8")
+    out = dispatch("get_call_graph",
+                   {"sample_id": sid, "data_dir": d, "function_va": "0x1000",
+                    "depth": 1})
+    assert out["available"] is True
+    assert out["focus"] == "0x1000"
+    assert out["totals"]["functions_in_artifact"] == 12
+    # the whole artifact is still served whole by get_cfg: no schema change
+    whole = dispatch("get_cfg", {"sample_id": sid, "data_dir": d})
+    assert whole["available"] is True and len(whole["functions"]) == 12
+
+
+def test_node_summary_comes_from_the_functions_own_blocks():
+    cfg = _cfg()
+    cfg["semantics"] = {"blocks": {
+        "0x1010": {"is_decision": True, "behaviors": [
+            {"api": "CreateFileW", "category": "file",
+             "confidence": "observed"}]},
+        "0x1000": {"is_loop_head": True, "behaviors": []},
+    }}
+    out = select_view(cfg, focus="0x1000", depth=0)
+    n = out["nodes"][0]
+    assert n["blocks"] == 2
+    assert "1 loop" in n["summary"] and "1 decision" in n["summary"]
+    assert "CreateFileW" in n["summary"]
+    assert n["categories"] == ["file"]
+    assert n["confidence"] == "observed"
+
+
+def test_a_function_with_no_recorded_behavior_says_only_what_is_known():
+    cfg = _cfg()
+    cfg["semantics"] = {"functions": {}}
+    out = select_view(cfg, focus="0x1000", depth=0)
+    assert out["nodes"][0]["summary"] == "2 blocks"
+    assert out["nodes"][0]["categories"] == []
+    assert out["nodes"][0]["confidence"] == "inferred"

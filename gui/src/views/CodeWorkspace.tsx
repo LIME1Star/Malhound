@@ -227,6 +227,10 @@ export function CodeWorkspace({
   const [midTab, setMidTab] = useState<"listing" | "pseudoc" | "callgraph">(
     fxTab === "pseudoc" ? "pseudoc" : fxTab === "callgraph" ? "callgraph" : "listing");
   const [pseudoc, setPseudoc] = useState<any>(null);
+  // The call graph tab draws a server-selected neighbourhood, never the whole
+  // call graph: a bounded view that states what it left out.
+  const [cgView, setCgView] = useState<any>(null);
+  const [cgDepth, setCgDepth] = useState(2);
   const [noteKind, setNoteKind] = useState("comment");
   const [noteText, setNoteText] = useState("");
   const [view, setView] = useState({ x: 20, y: 20, k: 1 });
@@ -282,6 +286,16 @@ export function CodeWorkspace({
       })
       .catch((e) => setErr(String(e)));
   }, [sample?.id]);
+
+  useEffect(() => {
+    if (!sample || !fnSel || midTab !== "callgraph") return;
+    let live = true;
+    api
+      .getCallGraph(sample.id, fnSel, cgDepth, 12)
+      .then((v: any) => { if (live) setCgView(v?.available ? v : null); })
+      .catch(() => { if (live) setCgView(null); });
+    return () => { live = false; };
+  }, [sample?.id, fnSel, midTab, cgDepth]);
 
   const blockMap = useMemo(
     () => new Map((cfg?.blocks ?? []).map((b) => [b.start, b])),
@@ -607,6 +621,7 @@ export function CodeWorkspace({
           {midTab === "callgraph" && fn && (
             <div style={{ overflow: "auto", flex: 1 }}>
               <CallGraph cfg={cfg} focus={fn.va} nameOf={nameOf}
+                view={cgView} depth={cgDepth} onDepth={setCgDepth}
                 onPick={(va) => setFnSel(va)} />
             </div>
           )}
