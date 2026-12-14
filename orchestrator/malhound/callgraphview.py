@@ -232,7 +232,7 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
         f"{total - reachable} functions are not reachable from it within "
         f"{depth} hop{'s' if depth != 1 else ''}"
     )
-    return {
+    out = {
         "available": True,
         "focus": focus,
         "depth": depth,
@@ -264,6 +264,15 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
         "complete": len(nodes) == total and not undrawn and not hidden_callers,
         "note": note,
     }
+    size = _bytes(out)
+    if size > VIEW_CAP:
+        return {"available": False, "oversize": True, "payload_bytes": size,
+                "view_cap": VIEW_CAP,
+                "note": (f"this selection serialises to {size} bytes, over the "
+                         f"{VIEW_CAP}-byte viewer budget. Nothing was dropped: "
+                         "ask for fewer functions.")}
+    out["payload_bytes"] = size
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +322,19 @@ def summarize(cfg: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 DETAIL_CAP = 40_000_000
+
+# The viewer holds the summary, one selection and at most one open detail at a
+# time. This is the budget those three share.
+VIEW_CAP = 40_000_000
+
+
+def _bytes(obj: Any) -> int:
+    return len(json.dumps(obj, separators=(",", ":")).encode())
+
+
+def combined_bytes(*parts: Any) -> int:
+    """What the viewer is holding: summary + selection + open detail."""
+    return sum(_bytes(p) for p in parts if p is not None)
 
 
 def block_detail(cfg: dict[str, Any], start: str,

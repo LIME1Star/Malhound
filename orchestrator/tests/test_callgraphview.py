@@ -265,3 +265,44 @@ def test_summary_carries_no_instructions_either():
     assert "4889e5" not in blob
     assert out["counts"]["blocks"] == 2
     assert out["counts"]["functions"] == 12
+
+
+def test_the_combined_view_budget_covers_summary_selection_and_detail():
+    """What the viewer holds at once: summary + selection + open detail."""
+    from malhound.callgraphview import (VIEW_CAP, block_detail,
+                                        combined_bytes, summarize)
+    cfg = _star(5_000)
+    cfg["blocks"] = [{"start": "0x1000", "end": "0x1000",
+                      "instruction_count": 3,
+                      "instructions": [{"va": "0x1000", "bytes": "90",
+                                        "mnemonic": "nop", "operands": ""}] * 3}]
+    summary = summarize(cfg)
+    view = select_view(cfg, focus="0x1000", depth=2, node_cap=100,
+                       caller_cap=4, callee_cap=95)
+    detail = block_detail(cfg, "0x1000")
+    total = combined_bytes(summary, view, detail)
+    assert total < VIEW_CAP, total
+    # the sum is of exactly these three answers, nothing else
+    assert total == (len(json.dumps(summary, separators=(",", ":")).encode())
+                     + len(json.dumps(view, separators=(",", ":")).encode())
+                     + len(json.dumps(detail, separators=(",", ":")).encode()))
+    assert view["payload_bytes"] > 0 and detail["payload_bytes"] > 0
+
+
+def test_a_selection_over_the_budget_is_refused_not_trimmed(monkeypatch=None):
+    import malhound.callgraphview as cgv
+    cfg = _star(200)
+    small_cap = 1_000
+    out = cgv.select_view(cfg, focus="0x1000", depth=1, node_cap=100,
+                          caller_cap=4, callee_cap=95, )
+    # a normal selection fits; now force a tiny budget by monkeypatching
+    old = cgv.VIEW_CAP
+    try:
+        cgv.VIEW_CAP = small_cap
+        out = cgv.select_view(cfg, focus="0x1000", depth=1, node_cap=100,
+                              caller_cap=4, callee_cap=95)
+    finally:
+        cgv.VIEW_CAP = old
+    assert out["available"] is False and out["oversize"] is True
+    assert out["payload_bytes"] > small_cap
+    assert "nodes" not in out

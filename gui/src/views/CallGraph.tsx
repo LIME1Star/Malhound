@@ -8,6 +8,12 @@ import { wrapTitle } from "../lib/graphlabel";
 
 const W = 230, H = 92, LH = 30;
 
+// One line of secondary text, cut to what fits the node box. The main
+// explanation is never shrunk or cut; only these trailing notes are.
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max - 1) + "\u2026";
+}
+
 // Call-graph level view: the selected function, who calls it, and what it
 // calls (bounded). Each node carries the system behaviors the function
 // itself shows (observed) and, separately, behaviors only reachable
@@ -62,20 +68,40 @@ export function CallGraph({
   const [detail, setDetail] = useState<any>(null);
   const [detailFor, setDetailFor] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // One request at a time: a slow answer for an earlier block never lands
+  // under the block the reader is looking at now.
+  const detailSeq = useRef(0);
+  const pendingFor = useRef<string | null>(null);
   const openDetail = (blockStart: string) => {
     if (!sampleId) return;
-    if (detailFor === blockStart && detail) { setDetailFor(null); return; }
+    if (detailFor === blockStart && detail) {
+      detailSeq.current += 1;
+      setDetailFor(null);
+      setDetail(null);
+      return;
+    }
+    const mine = ++detailSeq.current;
+    pendingFor.current = blockStart;
+    setDetail(null);          // nothing stale is shown while this one loads
+    setDetailFor(blockStart);
     setDetailLoading(true);
     api
       .getBlockDetail(sampleId, blockStart)
-      .then((d: any) => { setDetail(d); setDetailFor(blockStart); })
-      .catch((e: any) => { setDetail({ available: false, note: String(e) }); setDetailFor(blockStart); })
-      .finally(() => setDetailLoading(false));
+      .then((d: any) => { if (pendingFor.current === blockStart) setDetail(d); })
+      .catch((e: any) => {
+        if (pendingFor.current === blockStart)
+          setDetail({ available: false, note: String(e) });
+      })
+      .finally(() => {
+        if (pendingFor.current === blockStart) setDetailLoading(false);
+      });
   };
   // Preview harnesses can open the detail immediately so a screenshot can
   // show what a reader sees after pressing it.
   useEffect(() => {
-    if (FIXTURE?.initialCgDetail && sampleId && focus) openDetail(focus);
+    const want = FIXTURE?.initialCgDetailNode
+      || (FIXTURE?.initialCgDetail ? focus : null);
+    if (want && sampleId) openDetail(want);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sampleId, focus]);
   const [localDepth, setLocalDepth] = useState(2);
@@ -291,8 +317,8 @@ export function CallGraph({
             const lines = wrapTitle(sm?.summary ?? "", 30, 2);
             return (
               <g key={va} transform={`translate(${p.x},${p.y})`}
-                className={"gnode" + (va === focus ? " entry sel" : "")}
-                onClick={() => onPick(va)}>
+                className={"gnode" + (va === focus ? " entry sel" : "") + (detailFor === va ? " det" : "")}
+                onClick={() => { onPick(va); openDetail(va); }}>
                 <rect width={W} height={H} rx={2} className="grect" />
                 <text x={9} y={15} className="ghead mono">{nameOf(va)}</text>
                 {sm && (
@@ -308,7 +334,7 @@ export function CallGraph({
                 ))}
                 {via.map((v, j) => (
                   <text key={"v" + j} x={9} y={72 + j * 11} className="gmore mono">
-                    via {nameOf(v.from)}: {v.cat} ({v.api}), {v.depth} call{v.depth > 1 ? "s" : ""} away
+                    {clip(`via ${nameOf(v.from)}: ${v.cat} (${v.api}), ${v.depth} call${v.depth > 1 ? "s" : ""} away`, 34)}
                   </text>
                 ))}
                 {un > 0 && (

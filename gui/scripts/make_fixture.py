@@ -142,8 +142,10 @@ summary = {
 }
 from malhound.callgraphview import block_detail as _bd
 detail = _bd(full, focus)
+other = next((n['va'] for n in cg.get('nodes', []) if n['va'] != focus), focus)
+details = {focus: detail, other: _bd(full, other)}
 print(json.dumps({'cfg': light, 'cg': cg, 'summary': summary,
-                  'detail': detail}, default=str))
+                  'details': details}, default=str))
 """
 
 OVERVIEW = """
@@ -179,7 +181,7 @@ def main() -> None:
     light = json.loads(orch(CFG_LIGHT % (
         focus, cap, os.path.join(DATA, "artifacts/sample-1-cfg.json"))))
     cfg, cg, summary = light["cfg"], light["cg"], light["summary"]
-    detail = light["detail"]
+    details = light["details"]
     # The preview carries the *selection*, not the whole graph: a large
     # binary's full CFG is ~182 MB and drawing it is not a picture anyone
     # reads. The function list, counts and coverage stay whole; the blocks
@@ -217,8 +219,11 @@ def main() -> None:
                     if os.environ.get("MH_FIXTURE_NO_CFG")
                     else {"available": True, **cfg}),
         "get_cfg_summary": summary,
-        "get_block_detail": detail,
+        "get_block_detail": (lambda payload, _d=details: _d.get(
+            payload.get("block_start"),
+            {"available": False, "note": "no detail for that block"})),
         "initialCgDetail": bool(os.environ.get("MH_FIXTURE_DETAIL")),
+        "initialCgDetailNode": os.environ.get("MH_FIXTURE_DETAIL_NODE") or None,
         "get_call_graph": cg,
         "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
