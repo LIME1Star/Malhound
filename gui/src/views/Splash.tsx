@@ -1,7 +1,12 @@
 // Launch animation. Plays once when the app starts, about 2.1 s, skippable
 // (click, Esc, Space or Enter), skipped entirely when the OS asks for
 // reduced motion. Pure CSS animation (opacity, stroke-dashoffset,
-// transform), no per-frame JS. Colours come from the theme tokens.
+// clip-path), no per-frame JS. Colours come from the theme tokens.
+//
+// The sequence is the visual pack's launch composition: a 240ms field, the
+// wordmark revealed over 660ms, then the scent trail crossing the field for
+// 800ms (launch.css in the pack, motion.css here). It runs once per session
+// and is never replayed on a workspace change.
 //
 // The wolf mark is a raster image, so "drawing" it means tracing: the
 // outline paths below were traced once from logo-mark-t.png (contours of
@@ -28,7 +33,8 @@ const GREY = [
   "M142 54 L141 28 L142 51 L144 51 L142 54Z"
 ];
 
-const WORD = "MALHOUND".split("");
+// The pack's scent trail: the same angular path the motion compositions use.
+const SCENT = "M24 56 L62 35 L104 43 L145 19 L205 29";
 const TOTAL_MS = 2150;
 const SKIP_FADE_MS = 160;
 
@@ -72,7 +78,7 @@ export function Splash() {
     >
       <img src={planet} alt="" className="splash-planet" />
       <div className="splash-stage">
-        <div className="splash-mark">
+        <div className="splash-mark mh-launch-field">
           <svg viewBox={VIEW} className="splash-strokes">
             {SIL.map((d, i) => (
               <path key={"s" + i} d={d} pathLength={1} className="sp-sil" />
@@ -86,18 +92,14 @@ export function Splash() {
           </svg>
           <img src={logoMarkT} alt="" className="splash-art" />
         </div>
-        <div className="splash-word">
-          {WORD.map((c, i) => (
-            <span key={i} style={{ ["--i" as any]: i }}>
-              {c}
-            </span>
-          ))}
-        </div>
+        <div className="splash-word mh-launch__wordmark">MALHOUND</div>
         <div className="splash-tag">
           Malware reverse engineering &amp; behavioral analysis
         </div>
       </div>
-      <div className="splash-line" />
+      <svg className="splash-scent" viewBox="0 0 240 80" aria-hidden="true">
+        <path className="mh-launch-trail" d={SCENT} fill="none" />
+      </svg>
       <div className="splash-skip">click or press Esc to skip</div>
     </div>
   );

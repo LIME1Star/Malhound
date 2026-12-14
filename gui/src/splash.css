@@ -38,19 +38,18 @@
   animation: sp-draw 500ms cubic-bezier(.5,0,.2,1) 650ms forwards; }
 .splash-art { opacity: 0; animation: sp-fade-in 450ms ease-out 900ms forwards; }
 [data-theme="light"] .splash-art { filter: invert(1) hue-rotate(180deg) contrast(1.05); }
-.splash-word { display: flex; gap: .3em; font-size: 30px; font-weight: 500;
+/* The wordmark reveal is the pack's: a 660ms clip-path wipe starting at
+   240ms, on the app's own type size and tracking. */
+.splash-word { font-size: 30px; font-weight: 500;
   color: var(--text-strong); letter-spacing: .1em; }
-.splash-word span { opacity: 0; transform: translateY(6px);
-  animation: sp-letter 300ms ease-out forwards;
-  animation-delay: calc(1000ms + var(--i) * 38ms); }
 .splash-tag { font-size: 11px; letter-spacing: .2em; text-transform: uppercase;
   color: var(--text-dim); opacity: 0;
   animation: sp-fade-in 300ms ease-out 1350ms forwards; }
-.splash-line { z-index: 1; position: absolute; left: 0; right: 0; top: 50%; height: 1px;
-  margin-top: 118px; background: linear-gradient(90deg, transparent,
-  var(--mh-amber) 35%, var(--mh-amber) 65%, transparent);
-  transform: scaleX(0); transform-origin: left; opacity: 0;
-  animation: sp-sweep 400ms cubic-bezier(.6,0,.3,1) 1500ms forwards; }
+/* The scent trail crosses the field at 900ms for 800ms (pack launch
+   composition); it replaces the old full-width amber sweep. */
+.splash-scent { position: absolute; left: 50%; top: 50%; width: min(520px, 58vw);
+  height: auto; transform: translate(-50%, 150px); z-index: 0;
+  overflow: visible; pointer-events: none; }
 .splash-skip { position: absolute; bottom: 18px; right: 22px; font-size: 11px;
   letter-spacing: .1em; color: var(--text-faint); opacity: 0;
   animation: sp-fade-in 300ms ease-out 500ms forwards; }
@@ -62,8 +61,6 @@
 @keyframes sp-draw { to { stroke-dashoffset: 0; } }
 @keyframes sp-fade-in { to { opacity: 1; } }
 @keyframes sp-fade-out { to { opacity: 0; } }
-@keyframes sp-letter { to { opacity: 1; transform: none; } }
-@keyframes sp-sweep { 0% { transform: scaleX(0); opacity: 1; }
-  70% { opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+
 @keyframes sp-out { to { opacity: 0; visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .splash { display: none; } }

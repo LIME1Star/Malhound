@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { api } from "./lib/bridge";
 import { Sample } from "./lib/types";
+import { Activity } from "./motion";
 
 // Shared building blocks for workspaces.
 
@@ -51,10 +52,10 @@ export function AnalysisActions({
             }
           }}
         >
-          {busy === label ? <span className="spin" /> : null}
           {label}
         </button>
       ))}
+      {busy && <Activity name="analysing" label={`${busy} running`} />}
       {error && (
         <span className="bad" style={{ fontSize: 12 }} title={error}>
           action failed
