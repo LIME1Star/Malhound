@@ -217,7 +217,7 @@ export function InvestigationHome({
         <div className="home-grid">
           <div className="home-main">
             <div className="col-h">
-              <Icon name="binary" size={13} /> sample status board
+              <Icon name="binary-explorer" size={13} /> sample status board
               {ov?.investigation && (
                 <span className="muted" style={{ fontWeight: 400 }}>
                   {ov.investigation.name}
@@ -384,7 +384,7 @@ export function InvestigationHome({
 
           <div className="home-side">
             <div className="col-h">
-              <Icon name="behavior" size={13} /> hypothesis review
+              <Icon name="behavioural-analysis" size={13} /> hypothesis review
             </div>
             {!sample && (
               <div className="empty-note">

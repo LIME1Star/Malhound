@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/bridge";
 import { Finding, Sample } from "../lib/types";
-import { Icon } from "../icons";
+import { Icon, IconName } from "../icons";
+import { Activity } from "../motion";
 
 // IDA-style global chrome: menu bar, icon toolbar, navigation band, and
 // workspace tab strip. Every menu entry and toolbar button runs a real
@@ -9,7 +10,7 @@ import { Icon } from "../icons";
 
 export interface WorkspaceDef {
   title: string;
-  icon: any;
+  icon: IconName;
 }
 
 function Menu({
@@ -165,12 +166,12 @@ export function MenuBar({
   );
 }
 
-const TB_ACTIONS: [string, any, string, (id: number) => Promise<any>][] = [
+const TB_ACTIONS: [string, IconName, string, (id: number) => Promise<any>][] = [
   ["static", "play", "Run static pipeline", api.runStatic],
-  ["deep", "layers", "Deep PE inspection", api.runDeepPe],
-  ["cfg", "graph", "Recursive disassembly", api.runRecursiveDisasm],
-  ["strdec", "type", "Decode strings", api.runStringDecoding],
-  ["rules", "shield", "Match rules", api.runRules],
+  ["deep", "expand", "Deep PE inspection", api.runDeepPe],
+  ["cfg", "control-flow", "Recursive disassembly", api.runRecursiveDisasm],
+  ["strdec", "filter", "Decode strings", api.runStringDecoding],
+  ["rules", "warning", "Match rules", api.runRules],
 ];
 
 export function ToolBar({
@@ -234,9 +235,15 @@ export function ToolBar({
               .finally(() => setBusy(""));
           }}
         >
-          {busy === key ? <span className="spin" /> : <Icon name={icon} size={15} />}
+          {busy === key ? <Icon name="refresh" size={15} /> : <Icon name={icon} size={15} />}
         </button>
       ))}
+      {busy && (
+        <Activity
+          name="analysing"
+          label={(TB_ACTIONS.find(([k]) => k === busy)?.[2] ?? "analysis") + " running"}
+        />
+      )}
       <div className="tb-sep" />
       <select
         className="cb-select"
@@ -337,6 +344,7 @@ export function TabStrip({
           className={"wstab" + (w.title === ws ? " active" : "")}
           onClick={() => onNav(w.title)}
         >
+          <Icon name={w.icon} size={14} />
           {w.title}
         </button>
       ))}
