@@ -28,7 +28,7 @@
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="Screen recording of the MALHOUND GUI: launch animation, disassembly, control-flow graph, call graph, pseudocode, evidence explorer, switch from light to dark theme" width="900"><br>
-  <sub>Real GUI, real analysis output of an unknown PE (sha256 starts <code>eceb2f25</code>), driven by a browser script. It opens with the launch animation, runs in the default light theme and ends by switching to dark. This is the web build of the GUI in headless Chrome, not the installed desktop app. An MP4 of the same recording is at <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>. See <a href="#screenshots">Screenshots</a>.</sub>
+  <sub>Real GUI, real analysis output of an unknown PE (sha256 starts <code>eceb2f25</code>), driven by a browser script. It opens with the launch animation, runs in the default light theme and ends by switching to dark. The recording predates the 0.7.0 icon pack, so its tabs and chips are the older look; the stills further down are current. This is the web build of the GUI in headless Chrome, not the installed desktop app. An MP4 of the same recording is at <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>. See <a href="#screenshots">Screenshots</a>.</sub>
 </p>
 
 MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws control-flow and call graphs with plain-language labels. Every label says whether it is observed, inferred or unknown, and shows the evidence behind it. Indicators (URLs, IPs, rule matches) are reported as indicators, never as proof. It is an analysis tool, not an antivirus.
@@ -51,16 +51,26 @@ Early software with one author. The current release is [v0.7.0](https://github.c
 
 ## Screenshots
 
-These images are the v0.5.0 look and predate the 0.7.0 visual pack: the workspace tabs, toolbar and evidence chips now use the pack's icons and badges, so the screenshots are out of date on appearance but not on data. All are the web build of the real GUI, loaded with real MALHOUND output for the unknown PE above and captured in headless Chrome at 1200x800. Nothing is mocked and nothing was produced by the installed desktop app. Light is the default theme; the title bar has a toggle.
+Every image is the web build of the real GUI in headless Chrome at 1440x900, loaded with real MALHOUND output for `corpus/benign/distlib-w64.exe`, a benign sample shipped in this repository: 19 findings from a static-only pass, no hypotheses and no dynamic run, because no VM run has been done. Nothing is mocked, and no image comes from the installed desktop app, which was not run. A preview harness answers the GUI's own requests from the analysis database the app writes, so the numbers, addresses and labels are the product's own answers. Light is the default theme; the title bar has a toggle, and each screen below is shown in both themes.
 
 | | |
 |---|---|
 | ![Investigation home, light theme](docs/assets/screenshots/home-light.png) | ![Investigation home, dark theme](docs/assets/screenshots/home-dark.png) |
-| Investigation home in the default light theme. | The same screen in the dark theme. |
-| ![Behavior graph, light theme](docs/assets/screenshots/behavior-graph-light.png) | ![Pseudocode, light theme](docs/assets/screenshots/pseudocode-light.png) |
-| Disassembly listing with the control-flow graph of a 24-block function. | Pseudo-C view. |
-| ![Behavioral analysis, light theme](docs/assets/screenshots/behavioral-analysis-light.png) | ![Evidence explorer, light theme](docs/assets/screenshots/evidence-explorer-light.png) |
-| Behavioral analysis. Evidence chips combine colour, border style and a glyph (proposed: dashed border, hollow diamond), so state does not depend on colour alone. | Evidence explorer. |
+| Investigation home, light theme: the sample's stage badges, the two gaps the pipeline reports, and no hypotheses to review. | The same screen in the dark theme. |
+| ![Binary explorer, light theme](docs/assets/screenshots/binary-explorer-light.png) | ![Binary explorer, dark theme](docs/assets/screenshots/binary-explorer-dark.png) |
+| Binary explorer: per-section entropy against the file's own 6.07, with the note that entropy is an indicator, not proof. | The same screen in the dark theme. |
+| ![Disassembly with control-flow graph, light theme](docs/assets/screenshots/behavior-graph-light.png) | ![Disassembly with control-flow graph, dark theme](docs/assets/screenshots/behavior-graph-dark.png) |
+| Disassembly listing with the control-flow graph of an 8-block function. Every node carries its evidence state as a badge: colour, border pattern and glyph together, so state does not depend on colour alone. | The same screen in the dark theme. |
+| ![Pseudo-C, light theme](docs/assets/screenshots/pseudocode-light.png) | ![Pseudo-C, dark theme](docs/assets/screenshots/pseudocode-dark.png) |
+| Pseudo-C for the same function. Structure it could not recover stays an assembly comment rather than a guessed construct. | The same screen in the dark theme. |
+| ![Behavioral analysis, light theme](docs/assets/screenshots/behavioral-analysis-light.png) | ![Behavioral analysis, dark theme](docs/assets/screenshots/behavioral-analysis-dark.png) |
+| Behavioral analysis. This sample produces no hypotheses, so the screen says so and shows the static capability indicators and rule matches underneath. Capability matches are indicators from rules, not observed behavior. | The same screen in the dark theme. |
+| ![Evidence explorer, light theme](docs/assets/screenshots/evidence-explorer-light.png) | ![Evidence explorer, dark theme](docs/assets/screenshots/evidence-explorer-dark.png) |
+| Evidence explorer: all 19 findings, each with the stage that produced it and its timestamp. | The same screen in the dark theme. |
+| ![Call graph with evidence badges, light theme](docs/assets/screenshots/call-graph-badges-light.png) | ![Call graph with evidence badges, dark theme](docs/assets/screenshots/call-graph-badges-dark.png) |
+| Call graph two hops from the selected function. Observed nodes are solid, inferred nodes dashed, Windows API nodes drawn as dashed boxes, and each node shows its evidence badge. | The same screen in the dark theme. |
+| ![Workspace tabs with pack icons, light theme](docs/assets/screenshots/workspace-tabs-light.png) | ![Workspace tabs with pack icons, dark theme](docs/assets/screenshots/workspace-tabs-dark.png) |
+| The 0.7.0 workspace tabs and toolbar, with the pack's icons. | The same strip in the dark theme. |
 
 There is no timeline screenshot and no dynamic-analysis recording. They need a real run in a VM, which has not been done. The timeline code is covered by unit tests only.
 
