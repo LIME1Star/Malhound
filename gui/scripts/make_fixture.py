@@ -257,9 +257,13 @@ def main() -> None:
     if diff_runs:
         f["initialDiffA"] = diff_runs["run_a"]
         f["initialDiffB"] = diff_runs["run_b"]
+    detail_js = ("\n(function(){var f=window.__MALHOUND_FIXTURE__;var d="
+                 + json.dumps(details, default=str) + ";"
+                 "f.get_block_detail=function(p){return d[p.block_start]||"
+                 "{available:false,note:'no detail for that block'};};})();")
     pfx = "window.__MALHOUND_FIXTURE__ = "
     with open(os.path.join(DIST, "fixture-data.js"), "w") as fh:
-        fh.write(pfx + json.dumps(f, default=str) + ";")
+        fh.write(pfx + json.dumps(f, default=str) + ";" + detail_js)
     index = open(os.path.join(DIST, "index.html")).read()
     # Preview-only badge: the actions this page actually asked for.
     badge = """<script>
@@ -289,7 +293,7 @@ def main() -> None:
                     ("Report Viewer", "report")]:
         with open(os.path.join(DIST, f"fd-{out}.js"), "w") as fh:
             fh.write(pfx + json.dumps({**f, "initialWorkspace": ws},
-                                      default=str) + ";")
+                                      default=str) + ";" + detail_js)
         with open(os.path.join(DIST, f"fx-{out}.html"), "w") as fh:
             fh.write(fx.replace("/fixture-data.js", f"/fd-{out}.js"))
     # Run-diff preview (Runtime workspace with the diff auto-run) and

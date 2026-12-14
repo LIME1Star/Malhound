@@ -139,23 +139,54 @@ export function CallGraph({
     }
     return { callees, callers, unresolved };
   }, [view, cfg]);
-  const nb = useMemo<Neighbourhood>(() => (view && view.mode === "all"
-    ? {
-        // The whole graph is loaded; the canvas draws a bounded window of it
-        // and the caption says how much, rather than pretending to show all.
-        nodes: view.nodes.slice(0, 120).map((n: any) => n.va),
-        edges: view.edges.slice(0, 240).map((e: any) => ({ from: e.from, to: e.to })),
-        hiddenCallees: Math.max(0, view.nodes.length - 120),
+  const nb = useMemo<Neighbourhood>(() => {
+    if (view && view.mode === "all") {
+      // The whole graph is loaded; the canvas shows a window around the
+      // selected function, so picking another function moves the window to
+      // it. Nothing is unreachable - the list is the index.
+      const out: string[] = [focus];
+      const seen = new Set(out);
+      const adj = new Map<string, string[]>();
+      for (const e of view.edges) {
+        if (!adj.has(e.from)) adj.set(e.from, []);
+        adj.get(e.from)!.push(e.to);
+      }
+      let frontier = [focus];
+      while (out.length < 120 && frontier.length) {
+        const next: string[] = [];
+        for (const va of frontier) {
+          for (const dst of adj.get(va) ?? []) {
+            if (seen.has(dst)) continue;
+            seen.add(dst);
+            out.push(dst);
+            next.push(dst);
+            if (out.length >= 120) break;
+          }
+          if (out.length >= 120) break;
+        }
+        frontier = next;
+      }
+      const shown = new Set(out);
+      const edges = view.edges
+        .filter((e) => shown.has(e.from) && shown.has(e.to))
+        .slice(0, 400)
+        .map((e) => ({ from: e.from, to: e.to }));
+      return {
+        nodes: out,
+        edges,
+        hiddenCallees: Math.max(0, view.nodes.length - out.length),
         hiddenCallers: 0,
-      }
-    : view
-    ? {
-        nodes: view.nodes.map((n) => n.va),
-        edges: view.edges.map((e) => ({ from: e.from, to: e.to })),
-        hiddenCallees: view.totals.callees_outside_view,
-        hiddenCallers: view.totals.callers_outside_view,
-      }
-    : neighbourhood(g, focus, depth, 24)), [g, focus, depth, view]);
+      };
+    }
+    return view
+      ? {
+          nodes: view.nodes.map((n) => n.va),
+          edges: view.edges.map((e) => ({ from: e.from, to: e.to })),
+          hiddenCallees: view.totals?.callees_outside_view ?? 0,
+          hiddenCallers: view.totals?.callers_outside_view ?? 0,
+        }
+      : neighbourhood(g, focus, depth, 24);
+  }, [g, focus, depth, view]);
   const lf = useMemo(
     () => (sems ? apiLeaves(nb.nodes, sems, 2, 4) : { leaves: [], hidden: 0 }),
     [nb, sems]);
