@@ -9,6 +9,7 @@ Graph evidence and ownership repairs from the decision report, on a branch, not 
 - Function ownership is computed from reachability instead of address proximity. Blocks are assigned to the function whose entry reaches them without crossing another function's entry; 491 of 57,808 blocks moved, and a block no entry reaches keeps the nearest-start owner and is counted in a limitation. Structural facts (`is_entry`, `is_loop_head`, `is_decision`, `ends_with_return`) are recorded on every block, so label precedence never loses information.
 - `scripts/label_invariants.py` checks five invariants over a CFG artifact and the committed `docs/baseline/label-invariants.json` records the result: 0 violations of all five on the 7 analysable corpus files and PuTTY.
 - Schema migrations run in an explicit `BEGIN IMMEDIATE` transaction, so an interrupted migration rolls back completely instead of leaving ALTERs applied under an old `user_version`.
+- Pseudo-C structuring on PuTTY is unchanged by the ownership repair: strict structuring 54.3% (1473 of 2715 real functions), explicit gotos 13,249 to 13,258, asm branch comments 1,132 to 1,116.
 - A failed graph-label stage is recorded as a `graph_labels` finding and listed in the artifact's limitations, and the audit reports `disasm` as `ran_declined` when the CFG produced no coverage instead of counting an empty CFG as a finished stage.
 
 ## 0.6.0 (release candidate, pre-release)
