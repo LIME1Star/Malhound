@@ -222,7 +222,9 @@ export function CodeWorkspace({
   const [sum, setSum] = useState<any>(null);
   const [err, setErr] = useState("");
   const [filter, setFilter] = useState("");
-  const [fnSel, setFnSel] = useState<string>("");
+  const [fnSel, setFnSel] = useState<string>(
+    (FIXTURE as any)?.initialFn ?? ""
+  );
   const [blkSel, setBlkSel] = useState<string>("");
   const [insSel, setInsSel] = useState<Ins | null>(null);
   const [notes, setNotes] = useState<any[]>([]);
@@ -234,6 +236,18 @@ export function CodeWorkspace({
   // The call graph tab draws a server-selected neighbourhood, never the whole
   // call graph: a bounded view that states what it left out.
   const [cgView, setCgView] = useState<any>(null);
+  // What the tab holds: summary + selection + at most one open detail, as one
+  // answer with its measured size. The server refuses the whole answer when
+  // the three together cross the viewer budget.
+  const [cgBundle, setCgBundle] = useState<any>(null);
+  const [cgRefusal, setCgRefusal] = useState<any>(null);
+  const [cgDetail, setCgDetail] = useState<any>(null);
+  const [detailBlock, setDetailBlock] = useState<string | null>(null);
+  const [cgLoading, setCgLoading] = useState(false);
+  // Every bundle request takes a ticket; only the newest one may write to the
+  // panel, so a slow answer for an earlier node cannot land under the node
+  // being looked at now.
+  const cgSeq = useRef(0);
   const [cgDepth, setCgDepth] = useState(2);
   const [cgCap, setCgCap] = useState<number>(
     (FIXTURE as any)?.initialCgCap ?? 12
@@ -272,7 +286,9 @@ export function CodeWorkspace({
   };
 
   useEffect(() => {
-    if (!sample) return;
+    // On the call-graph tab the summary arrives inside the one bundle answer,
+    // so the tab never asks for it separately.
+    if (!sample || midTab === "callgraph") return;
     api
       .getCfgSummary(sample.id)
       .then((c: any) => {
@@ -283,7 +299,7 @@ export function CodeWorkspace({
         setFnSel((cur) => cur || FIXTURE?.initialFn || c.functions?.[0]?.va || "");
       })
       .catch(() => {});
-  }, [sample?.id]);
+  }, [sample?.id, midTab]);
 
   // The full artifact is fetched only by the panes that read instructions.
   // The call-graph tab never asks for it.
@@ -310,23 +326,76 @@ export function CodeWorkspace({
       .catch((e) => setErr(String(e)));
   }, [sample?.id, midTab, cfg]);
 
+  // The call-graph tab holds three things at once - the summary, the selection
+  // and at most one open detail - so it asks for them in one answer and the
+  // server measures that whole answer against the viewer budget. One ticket
+  // per request: only the newest answer may write to the tab, so a slow answer
+  // for an earlier node can never appear under the node selected now.
   useEffect(() => {
-    if (!sample || !fnSel || midTab !== "callgraph") return;
-    let live = true;
+    if (!sample || midTab !== "callgraph") return;
+    const seq = ++cgSeq.current;
+    setCgLoading(true);
+    // Nothing from the previous node stays on screen while this one loads:
+    // a panel headed with a new function and filled with the old block's
+    // instructions is worse than an empty one.
+    setCgDetail((cur: any) =>
+      cur && detailBlock && cur.block?.start === detailBlock ? cur : null);
     api
-      .getCallGraph(
+      .getGraphBundle(
         sample.id,
-        fnSel,
-        cgDepth,
+        fnSel || undefined,
         cgCap === 0 ? 100 : cgCap,
-        Math.min(4, Math.max(2, Math.round(cgCap * 0.25))),
-        Math.max(1, cgCap - 1 - Math.min(4, Math.max(2, Math.round(cgCap * 0.25)))),
-        cgCap === 0 ? "all" : undefined
+        cgCap === 0 ? "all" : undefined,
+        detailBlock,
+        cgDepth
       )
-      .then((v: any) => { if (live) setCgView(v?.available ? v : null); })
-      .catch(() => { if (live) setCgView(null); });
-    return () => { live = false; };
-  }, [sample?.id, fnSel, midTab, cgDepth, cgCap]);
+      .then((b: any) => {
+        if (seq !== cgSeq.current) return;
+        setCgLoading(false);
+        if (!b?.available) {
+          setCgView(null);
+          setCgBundle(null);
+          setCgDetail(null);
+          setCgRefusal(b ?? { available: false, note: "no answer" });
+          return;
+        }
+        setCgRefusal(null);
+        setCgBundle(b);
+        setCgView(b.view ?? null);
+        // A detail travels with the block it belongs to; anything else is not
+        // shown at all.
+        setCgDetail(
+          b.detail && b.detail.block && b.detail.block.start === detailBlock
+            ? b.detail
+            : null
+        );
+        if (b.summary?.available) setSum(b.summary);
+        // the answer names the function it was centred on, so the selection
+        // can be made from the bundle alone
+        setFnSel((cur) => cur || b.view?.focus || "");
+      })
+      .catch(() => {
+        if (seq !== cgSeq.current) return;
+        setCgLoading(false);
+        setCgView(null);
+        setCgBundle(null);
+        setCgDetail(null);
+        setCgRefusal(null);
+      });
+  }, [sample?.id, fnSel, midTab, cgCap, cgDepth, detailBlock]);
+
+  // Preview harnesses can open a node's detail immediately, so a screenshot
+  // can show what a reader sees after pressing it.
+  const fxDetailDone = useRef(false);
+  useEffect(() => {
+    const fx: any = FIXTURE;
+    if (fxDetailDone.current || midTab !== "callgraph" || !fnSel) return;
+    const want = fx?.initialCgDetailNode || (fx?.initialCgDetail ? fnSel : null);
+    if (want) {
+      fxDetailDone.current = true;
+      setDetailBlock(want);
+    }
+  }, [fnSel, midTab]);
 
   const blockMap = useMemo(
     () => new Map((cfg?.blocks ?? []).map((b) => [b.start, b])),
@@ -379,7 +448,7 @@ export function CodeWorkspace({
     for (const f of meta?.functions ?? [])
       if (f.name) m.set(f.va.toLowerCase(), f.name);
     return m;
-  }, [cfg]);
+  }, [meta]);
   const nameOf = (va: string) =>
     labels.get(va.toLowerCase()) ?? fnNames.get(va.toLowerCase()) ?? subName(va);
 
@@ -411,11 +480,11 @@ export function CodeWorkspace({
           (x) =>
             x.va.toLowerCase().includes(f) ||
             nameOf(x.va).toLowerCase().includes(f) ||
-            x.kind.includes(f)
+            (x.kind ?? "").includes(f)
         )
       : all;
     return [...list].sort((a, b) => parseInt(a.va, 16) - parseInt(b.va, 16));
-  }, [cfg, filter]);
+  }, [meta, filter]);
 
   // Flatten the selected function into listing rows (IDA function header,
   // loc_ labels, instructions) and index them for the gutter arrows.
@@ -605,6 +674,7 @@ export function CodeWorkspace({
                 className={"fnrow idarow" + (f.va === fnSel ? " sel" : "")}
                 onClick={() => {
                   setFnSel(f.va);
+                  setDetailBlock(null);
                   setBlkSel("");
                   setInsSel(null);
                 }}
@@ -658,8 +728,14 @@ export function CodeWorkspace({
             <div style={{ overflow: "auto", flex: 1 }}>
               <CallGraph cfg={cfg} focus={fn.va} nameOf={nameOf}
                 view={cgView} depth={cgDepth} onDepth={setCgDepth}
-                nodeCap={cgCap} onNodeCap={setCgCap} sampleId={sample.id}
-                onPick={(va) => setFnSel(va)} />
+                nodeCap={cgCap} onNodeCap={setCgCap}
+                detail={cgDetail} detailFor={detailBlock}
+                detailLoading={cgLoading && !!detailBlock}
+                budget={cgBundle}
+                refusal={cgRefusal}
+                onFallback={() => { setDetailBlock(null); setCgCap(100); }}
+                onOpenDetail={(b) => setDetailBlock((cur) => (cur === b ? null : b))}
+                onPick={(va) => { setFnSel(va); setDetailBlock(va); }} />
             </div>
           )}
           {midTab === "pseudoc" && cfg && (

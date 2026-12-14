@@ -382,3 +382,78 @@ def test_dispatch_serves_the_entire_graph_when_asked(tmp_path):
                                       "mode": "all"})
     assert out["mode"] == "all"
     assert out["totals"]["functions_in_view"] == 30
+
+
+def test_the_bundle_carries_the_entire_graph_and_counts_it_once():
+    from malhound.callgraphview import bundle_view
+    cfg = _star(60)
+    out = bundle_view(cfg, mode="all")
+    assert out["available"] is True and out["mode"] == "all"
+    assert out["view"]["mode"] == "all"
+    assert out["view"]["totals"]["functions_in_view"] == 60
+    assert out["parts"]["summary"] > 0 and out["parts"]["selection"] > 0
+    assert out["payload_bytes"] == sum(out["parts"].values())
+    assert out["payload_bytes"] == out["view"]["payload_bytes"] + \
+        out["parts"]["summary"]
+
+
+def test_the_entire_graph_is_refused_when_summary_plus_selection_crosses_the_cap():
+    from malhound.callgraphview import bundle_view
+    cfg = _star(400)
+    # Measure the pieces first, then set a cap each piece fits under alone
+    # but the sum does not: the case three separate calls cannot catch.
+    whole = bundle_view(cfg, mode="all", cap=40_000_000)
+    assert whole["available"] is True
+    cap = max(whole["parts"].values()) + 10
+    assert all(v < cap for v in whole["parts"].values())
+    assert sum(whole["parts"].values()) > cap
+    out = bundle_view(cfg, mode="all", cap=cap)
+    assert out["available"] is False and out["oversize"] is True
+    assert out["stage"] == "total"
+    assert out["parts"] == whole["parts"]
+    assert out["payload_bytes"] == sum(out["parts"].values()) > cap
+    assert out["fallback"] and "function count" in out["fallback"]
+    assert "view" not in out and "summary" not in out
+
+
+def test_an_entire_graph_over_the_cap_is_refused_at_the_selection():
+    from malhound.callgraphview import bundle_view
+    cfg = _star(400)
+    out = bundle_view(cfg, mode="all", cap=1_000)
+    assert out["available"] is False and out["oversize"] is True
+    assert out["stage"] == "selection"
+    assert out["parts"]["selection"] > 1_000
+    assert "Entire graph" in out["fallback"]
+    assert "nodes" not in out
+
+
+def test_dispatch_serves_one_bundle_for_summary_selection_and_detail(tmp_path):
+    from malhound.cli import dispatch
+    from tests.test_orchestrator import make_min_pe
+    d = str(tmp_path / "data")
+    inv = dispatch("create_investigation", {"name": "b", "data_dir": d})["id"]
+    pe = make_min_pe(tmp_path / "b.exe")
+    sid = dispatch("import_sample", {"investigation_id": inv, "path": str(pe),
+                                     "data_dir": d})["sample_id"]
+    cfg = _star(30)
+    cfg["blocks"][0] = {"start": "0x1000", "end": "0x1000",
+                        "instruction_count": 2,
+                        "instructions": [
+                            {"va": "0x1000", "bytes": "90", "mnemonic": "nop",
+                             "operands": ""}] * 2}
+    art = tmp_path / "data" / "artifacts" / f"sample-{sid}-cfg.json"
+    art.parent.mkdir(parents=True, exist_ok=True)
+    art.write_text(json.dumps(cfg), encoding="utf-8")
+    out = dispatch("get_graph_bundle",
+                   {"sample_id": sid, "data_dir": d, "function_va": "0x1000",
+                    "node_cap": 12, "detail_block": "0x1000"})
+    assert out["available"] is True
+    assert out["summary"]["available"] is True
+    assert out["view"]["focus"] == "0x1000"
+    assert out["detail"]["block"]["instruction_count"] == 2
+    assert out["payload_bytes"] == sum(out["parts"].values())
+    assert out["view_cap"] == 40_000_000
+    whole = dispatch("get_graph_bundle",
+                     {"sample_id": sid, "data_dir": d, "mode": "all"})
+    assert whole["available"] is True and whole["view"]["mode"] == "all"
+    assert whole["view"]["totals"]["functions_in_view"] == 30

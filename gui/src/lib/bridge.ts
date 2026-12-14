@@ -90,6 +90,26 @@ export const api = {
   // One block's instructions, fetched when the reader opens it.
   getBlockDetail: (sample_id: number, block_start: string) =>
     call<any>("get_block_detail", { sample_id, block_start }),
+  // The call-graph tab asks once for everything it holds: the summary, the
+  // selection (or the entire graph) and at most one open detail. The server
+  // measures the three together against the viewer budget, which three
+  // separate calls could not do.
+  getGraphBundle: (
+    sample_id: number,
+    function_va?: string,
+    node_cap?: number,
+    mode?: string,
+    detail_block?: string | null,
+    depth?: number
+  ) =>
+    call<any>("get_graph_bundle", {
+      sample_id,
+      ...(function_va ? { function_va } : {}),
+      ...(node_cap != null ? { node_cap } : {}),
+      ...(mode ? { mode } : {}),
+      ...(detail_block ? { detail_block } : {}),
+      ...(depth ? { depth } : {}),
+    }),
   getCallGraph: (
     sample_id: number,
     function_va?: string,

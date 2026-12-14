@@ -146,8 +146,9 @@ details = {focus: detail}
 for n in cg.get('nodes', []):
     if n['va'] != focus:
         details[n['va']] = _bd(full, n['va'])
+entire = cli.dispatch('get_call_graph', {'sample_id': 1, 'mode': 'all'})
 print(json.dumps({'cfg': light, 'cg': cg, 'summary': summary,
-                  'details': details}, default=str))
+                  'details': details, 'all': entire}, default=str))
 """
 
 OVERVIEW = """
@@ -226,7 +227,16 @@ def main() -> None:
             {"available": False, "note": "no detail for that block"}),
         "initialCgDetail": bool(os.environ.get("MH_FIXTURE_DETAIL")),
         "initialCgDetailNode": os.environ.get("MH_FIXTURE_DETAIL_NODE") or None,
-        "get_call_graph": cg,
+        # A selection for the chosen function count, and the entire graph,
+        # so the static pages answer whichever the request asks for.
+        "get_call_graph_selection": cg,
+        "get_call_graph_all": light.get("all") or {},
+        "get_graph_bundle": {
+            "available": False,
+            "note": "the call-graph view is answered by the orchestrator so "
+                    "the viewer budget is enforced on the real answer; open "
+                    "fx-callgraph.html with scripts/preview_live.py running",
+        },
         "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
         "verify_vm": {
@@ -257,10 +267,26 @@ def main() -> None:
     if diff_runs:
         f["initialDiffA"] = diff_runs["run_a"]
         f["initialDiffB"] = diff_runs["run_b"]
+    # The call-graph page asks the orchestrator, not the fixture: the budget
+    # refusal, the entire-graph selection and the per-node detail are the
+    # server's answers, so a preview shows what the product does.
+    rpc_js = (
+        "\n(function(){var f=window.__MALHOUND_FIXTURE__;"
+        "function rpc(a){return function(p){return fetch('/api',"
+        "{method:'POST',headers:{'content-type':'application/json'},"
+        "body:JSON.stringify({action:a,payload:p||{}})}).then(function(r){"
+        "return r.json();});};}"
+        "['get_cfg_summary','get_call_graph','get_block_detail',"
+        "'get_graph_bundle'].forEach(function(a){f[a]=rpc(a);});"
+        "f.get_cfg={available:false,note:'LISTING PAYLOAD WAS REQUESTED'};"
+        "})();")
     detail_js = ("\n(function(){var f=window.__MALHOUND_FIXTURE__;var d="
                  + json.dumps(details, default=str) + ";"
                  "f.get_block_detail=function(p){return d[p.block_start]||"
-                 "{available:false,note:'no detail for that block'};};})();")
+                 "{available:false,note:'no detail for that block'};};"
+                 "f.get_call_graph=function(p){return p&&p.mode==='all'"
+                 "?f.get_call_graph_all:f.get_call_graph_selection;};"
+                 "})();")
     pfx = "window.__MALHOUND_FIXTURE__ = "
     with open(os.path.join(DIST, "fixture-data.js"), "w") as fh:
         fh.write(pfx + json.dumps(f, default=str) + ";" + detail_js)
@@ -323,12 +349,13 @@ def main() -> None:
                 default=str) + ";")
     with open(os.path.join(DIST, "fx-pseudoc.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-pseudoc.js"))
-    # Call-graph-tab preview page (entry paths + neighborhood graph).
+    # Call-graph-tab preview page: the graph actions come from the
+    # orchestrator (scripts/preview_live.py), never from canned answers.
     with open(os.path.join(DIST, "fd-callgraph.js"), "w") as fh:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Disassembly",
              "initialMidTab": "callgraph",
-             "initialFn": focus}, default=str) + ";")
+             "initialFn": focus}, default=str) + ";" + rpc_js)
     with open(os.path.join(DIST, "fx-callgraph.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-callgraph.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "

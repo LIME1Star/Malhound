@@ -445,6 +445,30 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 direction=payload.get("direction") or "both",
                 caller_cap=int(payload.get("caller_cap") or 3),
                 callee_cap=int(payload.get("callee_cap") or 6))
+        if action == "get_graph_bundle":
+            # The one answer the call-graph tab holds: the summary, the
+            # selection and at most one open detail, measured together
+            # against the viewer budget. Three separate calls could each sit
+            # under the cap while their sum did not, so the tab asks once.
+            from .callgraphview import bundle_view
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            mode = payload.get("mode") or None
+            node_cap = int(payload.get("node_cap") or 12)
+            callers = min(4, max(2, round(node_cap * 0.25)))
+            callees = max(1, node_cap - 1 - callers)
+            return bundle_view(
+                json.loads(art.read_text(encoding="utf-8")),
+                focus=payload.get("function_va"),
+                node_cap=node_cap,
+                caller_cap=callers,
+                callee_cap=callees,
+                detail_block=payload.get("detail_block"),
+                mode=mode,
+                depth=int(payload.get("depth") or 2))
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":

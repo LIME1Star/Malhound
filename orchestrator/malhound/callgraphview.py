@@ -376,6 +376,7 @@ def block_detail(cfg: dict[str, Any], start: str,
 def bundle_view(cfg: dict[str, Any], focus: str | None = None,
                 node_cap: int = NODE_CAP, caller_cap: int = 3,
                 callee_cap: int = 6, detail_block: str | None = None,
+                mode: str | None = None, depth: int = 2,
                 cap: int = VIEW_CAP) -> dict[str, Any]:
     """Summary + selection + detail as one answer, under one budget.
 
@@ -383,21 +384,47 @@ def bundle_view(cfg: dict[str, Any], focus: str | None = None,
     the place that sum is checked: if the three together exceed `cap`, the
     answer is an explicit refusal that names the parts and their sizes, so a
     reader can shrink the selection rather than wonder why the view is empty.
+
+    `mode="all"` is the Entire graph choice: the selection is every recovered
+    function and every resolved direct call, and it is measured under the same
+    budget as any other selection. This is the one answer the viewer asks for,
+    so the budget is enforced on the path the app actually takes rather than on
+    three separate calls that each look small.
     """
     summary = summarize(cfg)
-    view = select_view(cfg, focus=focus, depth=2, node_cap=node_cap,
-                       caller_cap=caller_cap, callee_cap=callee_cap)
+    if mode == "all":
+        view = select_all(cfg, cap=cap)
+    else:
+        view = select_view(cfg, focus=focus, depth=depth, node_cap=node_cap,
+                           caller_cap=caller_cap, callee_cap=callee_cap)
     detail = None
     if detail_block:
         detail = block_detail(cfg, detail_block)
     parts = {"summary": _bytes(summary),
-             "selection": _bytes(view),
+             "selection": (view.get("payload_bytes") or _bytes(view)),
              "detail": _bytes(detail) if detail is not None else 0}
     total = sum(parts.values())
+    if not view.get("available"):
+        # The selection alone was already over the budget: say so, with the
+        # size it would have been and what the reader can do instead.
+        return {
+            "available": False,
+            "oversize": bool(view.get("oversize")),
+            "stage": "selection",
+            "mode": mode,
+            "parts": parts,
+            "payload_bytes": total,
+            "view_cap": cap,
+            "note": view.get("note"),
+            "fallback": view.get("fallback") or (
+                "choose a function count instead of Entire graph"),
+        }
     if total > cap:
         return {
             "available": False,
             "oversize": True,
+            "stage": "total",
+            "mode": mode,
             "parts": parts,
             "payload_bytes": total,
             "view_cap": cap,
@@ -405,10 +432,12 @@ def bundle_view(cfg: dict[str, Any], focus: str | None = None,
                      f"{parts['selection']:,} + detail {parts['detail']:,} = "
                      f"{total:,} bytes, over the {cap:,}-byte viewer budget. "
                      "Ask for fewer functions or close the detail."),
+            "fallback": "choose a smaller function count, or close the open "
+                        "detail",
         }
     return {"available": True, "summary": summary, "view": view,
             "detail": detail, "parts": parts, "payload_bytes": total,
-            "view_cap": cap}
+            "view_cap": cap, "mode": mode}
 
 
 def select_all(cfg: dict[str, Any], cap: int = VIEW_CAP) -> dict[str, Any]:

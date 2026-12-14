@@ -1,6 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../lib/bridge";
-import { FIXTURE } from "../lib/fixture";
 import { layoutCfg, edgePoints, edgeSvgPath } from "../lib/cfglayout";
 import { apiLeaves, buildCallGraph, neighbourhood, rollup, FnSemIn, Neighbourhood } from "../lib/callgraph";
 import { CAT_COLOR } from "../lib/graphlabel";
@@ -51,10 +49,11 @@ export interface GraphView {
 
 export function CallGraph({
   cfg, focus, onPick, nameOf, view, depth: depthProp, onDepth,
-  nodeCap, onNodeCap, sampleId,
+  nodeCap, onNodeCap, detail, detailFor, detailLoading, onOpenDetail,
+  budget, refusal, onFallback,
 }: {
   cfg: any; focus: string; onPick: (va: string) => void; nameOf: (va: string) => string;
-  // Server-selected view (get_call_graph): a bounded neighbourhood with its
+  // Server-selected view (get_graph_bundle): a bounded neighbourhood with its
   // omissions counted. When present it is what gets drawn - the viewer never
   // holds the whole call graph of a large binary.
   view?: GraphView | null;
@@ -63,49 +62,22 @@ export function CallGraph({
   // How many functions to draw. The user picks; the counts follow.
   nodeCap?: number;
   onNodeCap?: (n: number) => void;
-  sampleId?: number;
-}) {
   // Instructions are not part of the graph payload. They arrive for one block
-  // only when the reader opens it.
-  const [detail, setDetail] = useState<any>(null);
-  const [detailFor, setDetailFor] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  // One request at a time: a slow answer for an earlier block never lands
-  // under the block the reader is looking at now.
-  const detailSeq = useRef(0);
-  const pendingFor = useRef<string | null>(null);
-  const openDetail = (blockStart: string) => {
-    if (!sampleId) return;
-    if (detailFor === blockStart && detail) {
-      detailSeq.current += 1;
-      setDetailFor(null);
-      setDetail(null);
-      return;
-    }
-    const mine = ++detailSeq.current;
-    pendingFor.current = blockStart;
-    setDetail(null);          // nothing stale is shown while this one loads
-    setDetailFor(blockStart);
-    setDetailLoading(true);
-    api
-      .getBlockDetail(sampleId, blockStart)
-      .then((d: any) => { if (pendingFor.current === blockStart) setDetail(d); })
-      .catch((e: any) => {
-        if (pendingFor.current === blockStart)
-          setDetail({ available: false, note: String(e) });
-      })
-      .finally(() => {
-        if (pendingFor.current === blockStart) setDetailLoading(false);
-      });
-  };
-  // Preview harnesses can open the detail immediately so a screenshot can
-  // show what a reader sees after pressing it.
-  useEffect(() => {
-    const want = FIXTURE?.initialCgDetailNode
-      || (FIXTURE?.initialCgDetail ? focus : null);
-    if (want && sampleId) openDetail(want);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sampleId, focus]);
+  // only when the reader opens it, inside the same budgeted answer.
+  detail?: any;
+  detailFor?: string | null;
+  detailLoading?: boolean;
+  onOpenDetail?: (blockStart: string) => void;
+  // What the tab is holding right now: summary + selection + open detail.
+  budget?: { parts?: Record<string, number>; payload_bytes?: number; view_cap?: number } | null;
+  // The server refused the whole answer: say so with its numbers and what the
+  // reader can do instead. Never a silently empty graph.
+  refusal?: any;
+  onFallback?: () => void;
+}) {
+  // Instructions arrive only through the one budgeted answer the tab holds;
+  // the panel draws whatever block that answer carried, and nothing else.
+  const openDetail = (blockStart: string) => onOpenDetail?.(blockStart);
   const [localDepth, setLocalDepth] = useState(2);
   const depth = depthProp ?? localDepth;
   const setDepth = (d: number) => { if (onDepth) onDepth(d); else setLocalDepth(d); };
@@ -233,6 +205,33 @@ export function CallGraph({
     const sx = svgBox.current;
     if (p && sx) sx.scrollLeft = 0;
   }, [lay, focus]);
+  const num = (n?: number) => (n == null ? "?" : n.toLocaleString("en-US"));
+  if (refusal && refusal.available === false) {
+    const parts = refusal.parts ?? {};
+    return (
+      <div className="cgover" style={{ padding: "10px 14px" }}>
+        <div className="note">
+          <b>Not drawn: this view would exceed the viewer budget.</b>
+        </div>
+        {refusal.parts && (
+          <div className="note mono" style={{ marginTop: 6 }} data-budget="refused">
+            summary {num(parts.summary)} + selection {num(parts.selection)} +
+            detail {num(parts.detail)} = {num(refusal.payload_bytes)} bytes, over
+            the {num(refusal.view_cap)}-byte budget
+          </div>
+        )}
+        <div className="note" style={{ marginTop: 6 }}>{refusal.note}</div>
+        {refusal.fallback && (
+          <div className="note">Instead: {refusal.fallback}.</div>
+        )}
+        {onFallback && (
+          <button className="tb-btn" style={{ marginTop: 6 }} onClick={onFallback}>
+            Use 100 functions
+          </button>
+        )}
+      </div>
+    );
+  }
   if (!sems)
     return <div className="empty">No behavior labels for this sample (re-run recursive disasm).</div>;
   const { r } = lay;
@@ -250,6 +249,14 @@ export function CallGraph({
           {nb.hiddenCallees + nb.hiddenCallers > 0 &&
             `; ${nb.hiddenCallees} callees and ${nb.hiddenCallers} callers not shown (cap)`}
           {lf.hidden > 0 && `; ${lf.hidden} API names hidden (cap)`}
+          {budget?.parts && (
+            <span data-budget="held">
+              {" "}Held: summary {num(budget.parts.summary)} + selection{" "}
+              {num(budget.parts.selection)} + detail {num(budget.parts.detail)} ={" "}
+              <b>{num(budget.payload_bytes)}</b> bytes of the {num(budget.view_cap)}{" "}
+              budget.
+            </span>
+          )}
         </span>
         <span className="graphctl">
           {onNodeCap && (
@@ -278,13 +285,13 @@ export function CallGraph({
           <span className="note mono">{Math.round(fit.s * 100)}%</span>
           <button className="tb-btn" title="Zoom in" onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))}>+</button>
           <button className="tb-btn" title="Fit the whole selection to the pane" onClick={() => setZoom(1)}>Fit</button>
-          {sampleId && (
+          {onOpenDetail && (
             <button
               className={"tb-btn" + (detailFor === focus ? " sel" : "")}
               title="Fetch this block's instructions (not part of the graph payload)"
               onClick={() => openDetail(focus)}
             >
-              {detailLoading && detailFor === focus ? "Loading…" : "Instructions"}
+              {detailLoading ? "Loading…" : "Instructions"}
             </button>
           )}
         </span>
@@ -361,7 +368,7 @@ export function CallGraph({
             return (
               <g key={va} transform={`translate(${p.x},${p.y})`}
                 className={"gnode" + (va === focus ? " entry sel" : "") + (detailFor === va ? " det" : "")}
-                onClick={() => { onPick(va); openDetail(va); }}>
+                onClick={() => onPick(va)}>
                 <rect width={W} height={H} rx={2} className="grect" />
                 <text x={9} y={15} className="ghead mono">{nameOf(va)}</text>
                 {sm && (
@@ -390,7 +397,8 @@ export function CallGraph({
       </svg>
       </div>
       {detailFor && (
-        <div className="blockdetail" style={{ padding: "6px 14px", maxHeight: 260, overflow: "auto" }}>
+        <div className="blockdetail" data-detail-for={detail?.block?.start ?? ""}
+          style={{ padding: "6px 14px", maxHeight: 260, overflow: "auto" }}>
           <div className="note">
             Instructions for {nameOf(detailFor)}
             {detail?.block?.instruction_count != null &&
