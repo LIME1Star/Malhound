@@ -142,8 +142,10 @@ summary = {
 }
 from malhound.callgraphview import block_detail as _bd
 detail = _bd(full, focus)
-other = next((n['va'] for n in cg.get('nodes', []) if n['va'] != focus), focus)
-details = {focus: detail, other: _bd(full, other)}
+details = {focus: detail}
+for n in cg.get('nodes', []):
+    if n['va'] != focus:
+        details[n['va']] = _bd(full, n['va'])
 print(json.dumps({'cfg': light, 'cg': cg, 'summary': summary,
                   'details': details}, default=str))
 """
@@ -219,9 +221,9 @@ def main() -> None:
                     if os.environ.get("MH_FIXTURE_NO_CFG")
                     else {"available": True, **cfg}),
         "get_cfg_summary": summary,
-        "get_block_detail": (lambda payload, _d=details: _d.get(
-            payload.get("block_start"),
-            {"available": False, "note": "no detail for that block"})),
+        "get_block_detail": details.get(
+            os.environ.get("MH_FIXTURE_DETAIL_NODE") or focus,
+            {"available": False, "note": "no detail for that block"}),
         "initialCgDetail": bool(os.environ.get("MH_FIXTURE_DETAIL")),
         "initialCgDetailNode": os.environ.get("MH_FIXTURE_DETAIL_NODE") or None,
         "get_call_graph": cg,

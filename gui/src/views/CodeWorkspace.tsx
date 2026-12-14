@@ -318,9 +318,10 @@ export function CodeWorkspace({
         sample.id,
         fnSel,
         cgDepth,
-        cgCap,
+        cgCap === 0 ? 100 : cgCap,
         Math.min(4, Math.max(2, Math.round(cgCap * 0.25))),
-        Math.max(1, cgCap - 1 - Math.min(4, Math.max(2, Math.round(cgCap * 0.25))))
+        Math.max(1, cgCap - 1 - Math.min(4, Math.max(2, Math.round(cgCap * 0.25)))),
+        cgCap === 0 ? "all" : undefined
       )
       .then((v: any) => { if (live) setCgView(v?.available ? v : null); })
       .catch(() => { if (live) setCgView(null); });

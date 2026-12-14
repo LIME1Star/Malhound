@@ -306,3 +306,79 @@ def test_a_selection_over_the_budget_is_refused_not_trimmed(monkeypatch=None):
     assert out["available"] is False and out["oversize"] is True
     assert out["payload_bytes"] > small_cap
     assert "nodes" not in out
+
+
+def test_each_part_fits_alone_but_the_sum_is_refused():
+    """The boundary the combined budget exists for."""
+    from malhound.callgraphview import bundle_view
+    cfg = _star(400)
+    cfg["blocks"] = [{"start": "0x1000", "end": "0x1000",
+                      "instruction_count": 2,
+                      "instructions": [{"va": "0x1000", "bytes": "90" * 40,
+                                        "mnemonic": "nop", "operands": ""}] * 2}]
+    ok = bundle_view(cfg, focus="0x1000", node_cap=40, caller_cap=4,
+                     callee_cap=35, detail_block="0x1000", cap=40_000_000)
+    parts = ok["parts"]
+    cap = max(parts.values()) + 10          # each part fits under this
+    assert all(v < cap for v in parts.values()), parts
+    assert sum(parts.values()) > cap        # together they do not
+    out = bundle_view(cfg, focus="0x1000", node_cap=40, caller_cap=4,
+                      callee_cap=35, detail_block="0x1000", cap=cap)
+    assert out["available"] is False and out["oversize"] is True
+    assert out["parts"] == parts
+    assert out["payload_bytes"] == sum(parts.values())
+    assert "over the" in out["note"]
+    assert "view" not in out and "summary" not in out
+
+
+def test_the_bundle_under_the_real_cap_is_served_whole():
+    from malhound.callgraphview import bundle_view
+    cfg = _star(400)
+    cfg["blocks"] = [{"start": "0x1000", "end": "0x1000",
+                      "instruction_count": 1,
+                      "instructions": [{"va": "0x1000", "bytes": "90",
+                                        "mnemonic": "nop", "operands": ""}]}]
+    out = bundle_view(cfg, focus="0x1000", node_cap=12, caller_cap=3,
+                      callee_cap=8, detail_block="0x1000")
+    assert out["available"] is True
+    assert out["payload_bytes"] == sum(out["parts"].values())
+    assert out["payload_bytes"] < out["view_cap"]
+
+
+def test_entire_graph_covers_every_function_and_resolved_call():
+    from malhound.callgraphview import select_all
+    cfg = _star(60)
+    out = select_all(cfg)
+    assert out["available"] is True and out["mode"] == "all"
+    assert out["totals"]["functions_in_view"] == 60
+    assert out["totals"]["resolved_call_edges"] == 59
+    assert out["complete"] is True
+    assert "every function" in out["note"]
+    assert "instruction" in out["note"]
+
+
+def test_entire_graph_refuses_over_the_budget_with_a_fallback():
+    from malhound.callgraphview import select_all
+    cfg = _star(400)
+    out = select_all(cfg, cap=1_000)
+    assert out["available"] is False and out["oversize"] is True
+    assert out["payload_bytes"] > 1_000
+    assert out["fallback"] and "function count" in out["fallback"]
+    assert "nodes" not in out
+
+
+def test_dispatch_serves_the_entire_graph_when_asked(tmp_path):
+    from malhound.cli import dispatch
+    from tests.test_orchestrator import make_min_pe
+    d = str(tmp_path / "data")
+    inv = dispatch("create_investigation", {"name": "all", "data_dir": d})["id"]
+    pe = make_min_pe(tmp_path / "all.exe")
+    sid = dispatch("import_sample", {"investigation_id": inv, "path": str(pe),
+                                     "data_dir": d})["sample_id"]
+    art = tmp_path / "data" / "artifacts" / f"sample-{sid}-cfg.json"
+    art.parent.mkdir(parents=True, exist_ok=True)
+    art.write_text(json.dumps(_star(30)), encoding="utf-8")
+    out = dispatch("get_call_graph", {"sample_id": sid, "data_dir": d,
+                                      "mode": "all"})
+    assert out["mode"] == "all"
+    assert out["totals"]["functions_in_view"] == 30

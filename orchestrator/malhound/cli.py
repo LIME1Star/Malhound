@@ -434,6 +434,9 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
             cfg = json.loads(art.read_text(encoding="utf-8"))
+            if (payload.get("mode") or "") == "all":
+                from .callgraphview import select_all
+                return select_all(cfg)
             return select_view(
                 cfg,
                 focus=payload.get("function_va"),

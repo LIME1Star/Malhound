@@ -137,7 +137,16 @@ export function CallGraph({
     }
     return { callees, callers, unresolved };
   }, [view, cfg]);
-  const nb = useMemo<Neighbourhood>(() => (view
+  const nb = useMemo<Neighbourhood>(() => (view && view.mode === "all"
+    ? {
+        // The whole graph is loaded; the canvas draws a bounded window of it
+        // and the caption says how much, rather than pretending to show all.
+        nodes: view.nodes.slice(0, 120).map((n: any) => n.va),
+        edges: view.edges.slice(0, 240).map((e: any) => ({ from: e.from, to: e.to })),
+        hiddenCallees: Math.max(0, view.nodes.length - 120),
+        hiddenCallers: 0,
+      }
+    : view
     ? {
         nodes: view.nodes.map((n) => n.va),
         edges: view.edges.map((e) => ({ from: e.from, to: e.to })),
@@ -221,6 +230,7 @@ export function CallGraph({
                 {[4, 6, 12, 24, 48, 100].map((n) => (
                   <option key={n} value={n}>{n}</option>
                 ))}
+                <option value={0}>Entire graph</option>
               </select>
               <span className="capwarn" title="Larger selections take longer to build and to draw.">
                 More functions can take much longer to load.

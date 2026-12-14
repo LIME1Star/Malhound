@@ -371,3 +371,106 @@ def block_detail(cfg: dict[str, Any], start: str,
                          "truncated; narrow the request to fewer instructions.")}
     out["payload_bytes"] = size
     return out
+
+
+def bundle_view(cfg: dict[str, Any], focus: str | None = None,
+                node_cap: int = NODE_CAP, caller_cap: int = 3,
+                callee_cap: int = 6, detail_block: str | None = None,
+                cap: int = VIEW_CAP) -> dict[str, Any]:
+    """Summary + selection + detail as one answer, under one budget.
+
+    Each piece can be small on its own and still add up past the cap. This is
+    the place that sum is checked: if the three together exceed `cap`, the
+    answer is an explicit refusal that names the parts and their sizes, so a
+    reader can shrink the selection rather than wonder why the view is empty.
+    """
+    summary = summarize(cfg)
+    view = select_view(cfg, focus=focus, depth=2, node_cap=node_cap,
+                       caller_cap=caller_cap, callee_cap=callee_cap)
+    detail = None
+    if detail_block:
+        detail = block_detail(cfg, detail_block)
+    parts = {"summary": _bytes(summary),
+             "selection": _bytes(view),
+             "detail": _bytes(detail) if detail is not None else 0}
+    total = sum(parts.values())
+    if total > cap:
+        return {
+            "available": False,
+            "oversize": True,
+            "parts": parts,
+            "payload_bytes": total,
+            "view_cap": cap,
+            "note": (f"summary {parts['summary']:,} + selection "
+                     f"{parts['selection']:,} + detail {parts['detail']:,} = "
+                     f"{total:,} bytes, over the {cap:,}-byte viewer budget. "
+                     "Ask for fewer functions or close the detail."),
+        }
+    return {"available": True, "summary": summary, "view": view,
+            "detail": detail, "parts": parts, "payload_bytes": total,
+            "view_cap": cap}
+
+
+def select_all(cfg: dict[str, Any], cap: int = VIEW_CAP) -> dict[str, Any]:
+    """The entire call graph: every recovered function, every resolved call.
+
+    This is the whole graph at the level the analyzer actually recovered -
+    functions and direct calls between them. It is not every block and not
+    every instruction; those are what the 182 MB artifact is made of, and the
+    note says so rather than letting "entire" imply otherwise.
+    """
+    functions = cfg.get("functions") or []
+    if not functions:
+        return {"available": False,
+                "note": "no functions in this artifact; run recursive disasm"}
+    callees, callers, unresolved = _calls(cfg)
+    semantics = cfg.get("semantics") or {}
+    sem = semantics.get("functions") or {}
+    block_labels = semantics.get("blocks") or {}
+    nodes = []
+    for f in functions:
+        va = f["va"]
+        own = f.get("blocks") or []
+        derived = _derive(own, block_labels)
+        s = sem.get(va) or {}
+        nodes.append({
+            "va": va,
+            "blocks": len(own),
+            "summary": s.get("summary") or derived["summary"],
+            "categories": s.get("categories") or derived["categories"],
+            "confidence": s.get("confidence") or derived["confidence"],
+            "unresolved_calls": unresolved.get(va, 0),
+        })
+    edges = [{"from": a, "to": b, "type": "call"}
+             for a, dsts in callees.items() for b in dsts]
+    out = {
+        "available": True,
+        "mode": "all",
+        "nodes": nodes,
+        "edges": edges,
+        "totals": {
+            "functions_in_artifact": len(functions),
+            "functions_in_view": len(nodes),
+            "resolved_call_edges": len(edges),
+            "unresolved_calls": sum(unresolved.values()),
+        },
+        "complete": True,
+        "note": ("entire recovered call graph: every function and every "
+                 "resolved direct call in this artifact. Blocks and "
+                 "instruction text are not included - open a node for those."),
+    }
+    size = _bytes(out)
+    if size > cap:
+        return {
+            "available": False,
+            "oversize": True,
+            "payload_bytes": size,
+            "view_cap": cap,
+            "totals": out["totals"],
+            "note": (f"the entire call graph serialises to {size:,} bytes, "
+                     f"over the {cap:,}-byte viewer budget. Nothing was "
+                     "dropped: narrow the selection instead."),
+            "fallback": "choose a function count instead of Entire graph",
+        }
+    out["payload_bytes"] = size
+    return out
