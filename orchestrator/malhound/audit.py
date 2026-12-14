@@ -73,10 +73,24 @@ def _stage_state(stage: str, findings: list, present: set,
             if f["kind"] == "disassembly_listing" and \
                     f["data"].get("count", 0) > 0:
                 return "present"
-        if "cfg_summary" in kinds:
-            return "present"
+        for f in findings:
+            if f["kind"] == "cfg_summary":
+                # A cfg_summary finding is written even when the CFG is
+                # empty (a declined architecture, or a file with no
+                # decodable code). Only real coverage means the stage
+                # produced results (decision report F5).
+                cov = f["data"].get("coverage") or {}
+                if cov.get("reached_bytes", 0) > 0:
+                    return "present"
+                return "ran_declined"
         if kinds & {"disassembly_summary", "disassembly_listing"}:
             return "ran_declined"
+        return "missing"
+    if stage == "graph_labels":
+        for f in findings:
+            if f["kind"] == "graph_labels":
+                return "present" if f["data"].get("available") \
+                    else "ran_declined"
         return "missing"
     return "present" if stage in present else "missing"
 
@@ -87,6 +101,7 @@ def _coverage(s, findings, present, kinds):
         stages = ELF_STAGES
     elif ftype == "pe" or s["analysis_status"] == "static_failed_not_pe":
         stages = [(st, lb) for st, lb in EXPECTED_STATIC_STAGES]
+        stages.append(("graph_labels", "graph labels"))
         stages.append(("pseudoc", "pseudo-C lifting"))
     else:
         stages = GENERIC_STAGES

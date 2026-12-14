@@ -820,6 +820,18 @@ def _entry_paths(structure, functions, fn_of, sem_blocks, callees,
                     "functions the entry cannot reach through direct calls."}
 
 
+_CONF_RANK = {"unknown": 0, "inferred": 1, "observed": 2}
+
+# Label precedence (decision report F1). "structural" keeps a block's
+# structural role as the title and states unresolved calls on a status line
+# the reader sees on the node. "call" lets the unresolved call take the
+# title instead. Both keep every fact; they differ only in which one is
+# the headline. Set MH_LABEL_PRECEDENCE=call to get the other rendering.
+def _call_first() -> bool:
+    import os
+    return os.environ.get("MH_LABEL_PRECEDENCE", "structural").lower() == "call"
+
+
 def annotate(data: bytes, structure: dict[str, Any],
              blocks: list[dict[str, Any]], edges: list[dict[str, Any]],
              functions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -871,6 +883,12 @@ def annotate(data: bytes, structure: dict[str, Any],
                 state[node] = 2
                 stack.pop()
     entries = {fn["blocks"][0] for fn in functions if fn["blocks"]}
+    # A function's entry is its declared start. blocks[0] is not used as a
+    # fallback: the CFG builder appends blocks in discovery order, so
+    # blocks[0] was never guaranteed to be the entry (decision report L4).
+    # A function whose start is not a recovered block gets no entry label.
+    entries = {fn["va"] for fn in functions
+               if fn["blocks"] and fn["va"] in bmap}
 
     fn_va_set = {fn["va"] for fn in functions}
     reg_calls = resolve_register_calls(functions, bmap, edges, iat)
@@ -881,9 +899,12 @@ def annotate(data: bytes, structure: dict[str, Any],
     internal_calls = 0
     resolved_calls = 0
     mapped_calls = 0
+    blocks_partial = 0
+    call_first = _call_first()
     fn_behaviors: dict[str, dict[str, Any]] = {}
     for b in blocks:
         calls = []
+        unresolved_vas: list[str] = []
         for ins in b["instructions"]:
             if ins["mnemonic"] != "call":
                 continue
@@ -905,9 +926,16 @@ def annotate(data: bytes, structure: dict[str, Any],
                 lab = _api_label(*res)
                 lab["call_va"] = ins["va"]
                 lab["confidence"] = "observed" if via is None else "inferred"
+                # The label carries how the target was established, so a
+                # reader can weigh it (decision report F1/F2).
                 if via:
+                    lab["resolution"] = "register-inferred"
                     lab["via"] = via
                     reg_resolved_n += 1
+                elif t[0] == "direct":
+                    lab["resolution"] = "thunk"
+                else:
+                    lab["resolution"] = "iat"
                 if lab["category"]:
                     mapped_calls += 1
                 calls.append(lab)
@@ -917,7 +945,10 @@ def annotate(data: bytes, structure: dict[str, Any],
                 if fa0:
                     callees.setdefault(fa0, set()).add(hex(t[1]))
             else:
+                # vtable slot, unresolved register, or a slot outside the
+                # import table: the target is not established statically.
                 unresolved_calls += 1
+                unresolved_vas.append(ins["va"])
         last = b["instructions"][-1]["mnemonic"] if b["instructions"] else ""
         if last == "jmp":
             # tail jump into another function's entry: a call edge
@@ -927,17 +958,23 @@ def annotate(data: bytes, structure: dict[str, Any],
                 callees.setdefault(fa1, set()).add(tj.group(1))
         kinds = {e["type"] for e in out_e.get(b["start"], [])}
         mapped = [c for c in calls if c["category"]]
+        basis: list[dict[str, Any]] = []
         if mapped:
             c0 = mapped[0]
             more = f" (+{len(mapped) - 1} more)" if len(mapped) > 1 else ""
             title = f"{CATEGORIES[c0['category']]}: {c0['meaning']}{more}"
-            kind, conf = "behavior", "observed"
+            kind = "behavior"
+            basis = mapped  # the title covers every mapped call
         elif calls:
             title = f"Calls {calls[0]['api']}"
-            kind, conf = "api_call", "observed"
+            kind = "api_call"
+            basis = calls[:1]
         elif b["start"] in entries:
             title = "Function start"
             kind, conf = "entry", "inferred"
+        elif unresolved_vas and call_first:
+            title = "Calls a function that could not be named"
+            kind, conf = "unresolved_call", "unknown"
         elif last.startswith("ret"):
             title = "Return to caller"
             kind, conf = "exit", "inferred"
@@ -952,22 +989,59 @@ def annotate(data: bytes, structure: dict[str, Any],
                 b["instructions"][-1]["operands"]):
             title = "Jump chosen at run time (not resolved statically)"
             kind, conf = "indirect", "unknown"
+        elif unresolved_vas:
+            # Nothing structural describes this block and its only call could
+            # not be named. It used to read "Calls another function in this
+            # program" with confidence `observed`, which is how 1,723
+            # unresolved calls on PuTTY sat behind confident labels
+            # (decision report F1).
+            title = "Calls a function that could not be named"
+            kind, conf = "unresolved_call", "unknown"
         elif any(i["mnemonic"] == "call" for i in b["instructions"]):
             title = "Calls another function in this program"
             kind, conf = "internal_call", "observed"
         else:
             title = _plain_title(b["instructions"])
             kind, conf = "plain", "inferred"
-        sem_blocks[b["start"]] = {
+        if basis:
+            # Weakest link over the calls this title actually covers. A
+            # claim is never stronger than the evidence under it, and a
+            # separate call elsewhere in the block does not weaken it.
+            conf = min((c["confidence"] for c in basis),
+                       key=lambda c: _CONF_RANK[c])
+        entry = {
             "title": title, "kind": kind, "confidence": conf,
             "behaviors": calls,
+            # structural facts are kept even when another label wins the
+            # title, so no information is lost to label precedence
+            "is_entry": b["start"] in entries,
+            "is_loop_head": b["start"] in loop_heads,
+            "is_decision": bool({"cond_true", "cond_false"} & kinds),
+            "ends_with_return": last.startswith("ret"),
         }
+        if basis:
+            # which calls the title rests on, so the basis is auditable
+            entry["basis"] = [c.get("call_va") for c in basis]
+        if unresolved_vas:
+            # Carried on the label itself, so a reader sees the gap on the
+            # node without opening anything: the title keeps the block's
+            # structural role and the status line states the uncertainty.
+            n = len(unresolved_vas)
+            entry["status"] = (
+                f"{n} call{'s' if n != 1 else ''} not resolved")
+            entry["unresolved_calls"] = unresolved_vas
+            entry["completeness"] = "partial"
+            blocks_partial += 1
+        sem_blocks[b["start"]] = entry
         fa = fn_of.get(b["start"])
         if fa and mapped:
-            f = fn_behaviors.setdefault(fa, {"categories": {}, "apis": 0})
+            f = fn_behaviors.setdefault(
+                fa, {"categories": {}, "apis": 0, "weakest": "observed"})
             for c in mapped:
                 f["categories"].setdefault(c["category"], []).append(c["api"])
                 f["apis"] += 1
+                if _CONF_RANK[c["confidence"]] < _CONF_RANK[f["weakest"]]:
+                    f["weakest"] = c["confidence"]
     sem_fns: dict[str, Any] = {}
     for fn in functions:
         fb = fn_behaviors.get(fn["va"])
@@ -984,13 +1058,23 @@ def annotate(data: bytes, structure: dict[str, Any],
             sem_fns[fn["va"]] = {
                 "summary": summary, "categories": cats,
                 "apis": {c: sorted(set(v)) for c, v in fb["categories"].items()},
-                "confidence": "observed"}
+                "confidence": fb["weakest"], "hops": 0}
+        elif not fn.get("blocks"):
+            # Nothing was analysed here. Saying "no recognised system
+            # behavior" would read as a finding about the code; this is a
+            # finding about the analysis (decision report F3/I3).
+            sem_fns[fn["va"]] = {
+                "summary": "Not analysed: no basic blocks were recovered "
+                           "for this function, so nothing is known about it",
+                "categories": [], "confidence": "unknown",
+                "analysed": False}
         else:
-            # 0.6.0: no direct behavior. Look through the internal calls
+            # no direct behavior. Look through the internal calls
             # (depth <= 3) for behavior in helper functions.
             seen = {fn["va"]}
             frontier = [fn["va"]]
             reach: dict[str, list[str]] = {}
+            hops: dict[str, int] = {}
             for _depth in range(3):
                 nxt = []
                 for f0 in frontier:
@@ -999,6 +1083,7 @@ def annotate(data: bytes, structure: dict[str, Any],
                             continue
                         seen.add(c0)
                         nxt.append(c0)
+                        hops.setdefault(c0, _depth + 1)
                         fb2 = fn_behaviors.get(c0)
                         if fb2:
                             for cat in fb2["categories"]:
@@ -1010,10 +1095,15 @@ def annotate(data: bytes, structure: dict[str, Any],
                 frontier = nxt
             if reach:
                 cats = sorted(reach)
+                nearest = min((hops.get(h, 1) for v in reach.values()
+                               for h in v), default=1)
                 sem_fns[fn["va"]] = {
                     "summary": "Calls helper functions that use: "
-                               + ", ".join(CATEGORIES[c] for c in cats),
+                               + ", ".join(CATEGORIES[c] for c in cats)
+                               + f" (nearest helper {nearest} "
+                                 f"hop{'s' if nearest != 1 else ''} away)",
                     "categories": cats, "confidence": "inferred",
+                    "hops": nearest,
                     "via_helpers": {c: sorted(set(v))[:5]
                                     for c, v in reach.items()}}
             else:
@@ -1030,6 +1120,7 @@ def annotate(data: bytes, structure: dict[str, Any],
                   "calls_internal_direct": internal_calls,
                   "calls_unresolved": unresolved_calls,
                   "calls_resolved_via_register": reg_resolved_n,
+                  "blocks_with_unresolved_calls": blocks_partial,
                   "thunks": len(thunks)},
         "note": "Behaviors are what the called API is documented to do; "
                 "they show capability, not proven intent. unresolved = "

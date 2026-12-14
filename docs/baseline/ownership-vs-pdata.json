@@ -1,0 +1,61 @@
+{
+ "note": "Independent second opinion on block ownership from the x64 .pdata unwind table. .pdata is compiler-emitted metadata, not ground truth: leaf functions often have no record, chained fragments cover part of a function, and a range says where unwinding applies. The nearest-start rule that this work replaced was address-interval based, so it agrees with .pdata by construction; disagreement under the reachability rule marks blocks whose control flow crosses a .pdata boundary and is a prompt to look, not proof of a defect.",
+ "samples": [
+  {
+   "sample": "distlib-t64",
+   "pdata_records": 240,
+   "blocks": 4161,
+   "nearest_start_rule": {
+    "range_mismatch": 0,
+    "rate": 0.0
+   },
+   "reachability_rule": {
+    "range_mismatch": 0,
+    "rate": 0.0,
+    "outside_pdata": 116
+   }
+  },
+  {
+   "sample": "distlib-w64",
+   "pdata_records": 235,
+   "blocks": 3694,
+   "nearest_start_rule": {
+    "range_mismatch": 0,
+    "rate": 0.0
+   },
+   "reachability_rule": {
+    "range_mismatch": 0,
+    "rate": 0.0,
+    "outside_pdata": 116
+   }
+  },
+  {
+   "sample": "setuptools-cli-64",
+   "pdata_records": 213,
+   "blocks": 3572,
+   "nearest_start_rule": {
+    "range_mismatch": 2,
+    "rate": 0.00056
+   },
+   "reachability_rule": {
+    "range_mismatch": 2,
+    "rate": 0.00056,
+    "outside_pdata": 273
+   }
+  },
+  {
+   "sample": "putty-0.85-w64",
+   "pdata_records": 2430,
+   "blocks": 34519,
+   "nearest_start_rule": {
+    "range_mismatch": 4,
+    "rate": 0.00012
+   },
+   "reachability_rule": {
+    "range_mismatch": 36,
+    "rate": 0.00104,
+    "outside_pdata": 1372
+   }
+  }
+ ]
+}

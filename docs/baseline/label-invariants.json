@@ -1,0 +1,267 @@
+{
+ "invariants": {
+  "I1": 0,
+  "I2": 0,
+  "I3": 0,
+  "I4": 0,
+  "I5": 0
+ },
+ "samples": [
+  {
+   "label": "distlib-t32.exe",
+   "blocks": 4181,
+   "functions": 295,
+   "edges": 7472,
+   "stats": {
+    "iat_slots": 85,
+    "calls_resolved": 201,
+    "calls_mapped_to_behavior": 156,
+    "calls_internal_direct": 1230,
+    "calls_unresolved": 122,
+    "calls_resolved_via_register": 17,
+    "blocks_with_unresolved_calls": 85,
+    "thunks": 1
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 3
+   }
+  },
+  {
+   "label": "distlib-t64.exe",
+   "blocks": 4161,
+   "functions": 278,
+   "edges": 7324,
+   "stats": {
+    "iat_slots": 86,
+    "calls_resolved": 245,
+    "calls_mapped_to_behavior": 185,
+    "calls_internal_direct": 1134,
+    "calls_unresolved": 38,
+    "calls_resolved_via_register": 0,
+    "blocks_with_unresolved_calls": 38,
+    "thunks": 3
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 13
+   }
+  },
+  {
+   "label": "distlib-w32.exe",
+   "blocks": 3716,
+   "functions": 299,
+   "edges": 6664,
+   "stats": {
+    "iat_slots": 93,
+    "calls_resolved": 214,
+    "calls_mapped_to_behavior": 168,
+    "calls_internal_direct": 1160,
+    "calls_unresolved": 112,
+    "calls_resolved_via_register": 17,
+    "blocks_with_unresolved_calls": 81,
+    "thunks": 1
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 3
+   }
+  },
+  {
+   "label": "distlib-w64.exe",
+   "blocks": 3694,
+   "functions": 273,
+   "edges": 6543,
+   "stats": {
+    "iat_slots": 94,
+    "calls_resolved": 252,
+    "calls_mapped_to_behavior": 191,
+    "calls_internal_direct": 1064,
+    "calls_unresolved": 34,
+    "calls_resolved_via_register": 0,
+    "blocks_with_unresolved_calls": 34,
+    "thunks": 3
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 7
+   }
+  },
+  {
+   "label": "setuptools-cli-64.exe",
+   "blocks": 3572,
+   "functions": 265,
+   "edges": 6383,
+   "stats": {
+    "iat_slots": 81,
+    "calls_resolved": 238,
+    "calls_mapped_to_behavior": 190,
+    "calls_internal_direct": 982,
+    "calls_unresolved": 27,
+    "calls_resolved_via_register": 0,
+    "blocks_with_unresolved_calls": 27,
+    "thunks": 5
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 4
+   }
+  },
+  {
+   "label": "setuptools-gui-32.exe",
+   "blocks": 3965,
+   "functions": 307,
+   "edges": 7069,
+   "stats": {
+    "iat_slots": 79,
+    "calls_resolved": 192,
+    "calls_mapped_to_behavior": 157,
+    "calls_internal_direct": 1154,
+    "calls_unresolved": 87,
+    "calls_resolved_via_register": 14,
+    "blocks_with_unresolved_calls": 80,
+    "thunks": 1
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 2
+   }
+  },
+  {
+   "label": "distlib-t64-arm.exe",
+   "blocks": 0,
+   "functions": 0,
+   "edges": 0,
+   "stats": {},
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 0
+   }
+  },
+  {
+   "label": "putty-0.85-w64.exe",
+   "blocks": 34519,
+   "functions": 2745,
+   "edges": 65219,
+   "stats": {
+    "iat_slots": 348,
+    "calls_resolved": 1057,
+    "calls_mapped_to_behavior": 788,
+    "calls_internal_direct": 16202,
+    "calls_unresolved": 1723,
+    "calls_resolved_via_register": 38,
+    "blocks_with_unresolved_calls": 1289,
+    "thunks": 12
+   },
+   "violations": {
+    "I1_unresolved_call_observed": [],
+    "I2_confidence_stronger_than_calls": [],
+    "I3_empty_function_labelled": [],
+    "I4_block_owner_does_not_reach": [],
+    "I5_cap_not_surfaced": []
+   },
+   "counts": {
+    "I1": 0,
+    "I2": 0,
+    "I3": 0,
+    "I4": 0,
+    "I5": 0
+   },
+   "info": {
+    "observed_blocks_with_unresolved_calls": 30
+   }
+  }
+ ],
+ "note": "Internal consistency checks on benign or inert input. Not an accuracy or detection measurement."
+}

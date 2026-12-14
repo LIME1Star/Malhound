@@ -129,6 +129,7 @@ def _job_recursive_disasm(store, ctx, payload):
     edges = out.pop("edges")
     functions = out.pop("functions")
     semantics = None
+    label_error = None
     if raw[:2] == b"MZ" and blocks:
         try:
             from .core import parse_pe
@@ -136,16 +137,32 @@ def _job_recursive_disasm(store, ctx, payload):
             semantics = annotate(raw, parse_pe(raw).structure, blocks,
                                  edges, functions)
         except Exception as exc:  # labels are optional; never hide the CFG
-            semantics = {"error": f"graph labels unavailable: {exc}"}
+            label_error = f"graph labels unavailable: {exc}"
+            semantics = {"error": label_error}
+    if label_error:
+        # A failed label stage must be visible, not just absent from the
+        # artifact (decision report F5).
+        store.add_finding(sid, "disasm", "graph_labels", {
+            "available": False, "error": label_error})
+    elif semantics is not None:
+        store.add_finding(sid, "disasm", "graph_labels", {
+            "available": True,
+            "blocks_labelled": len(semantics.get("blocks") or {}),
+            "functions_labelled": len(semantics.get("functions") or {})})
     art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+    store.add_finding(sid, "disasm", "cfg_summary",
+                      {**out, "artifact": art.name})
+    limitations = list(out.get("limitations") or [])
+    if label_error:
+        limitations.append(label_error)
     art.write_text(json.dumps({
         "blocks": blocks, "edges": edges, "functions": functions,
         "semantics": semantics,
         "jump_tables": out.get("jump_tables", []),
         "coverage": out.get("coverage", {}),
+        "ownership": out.get("ownership", {}),
+        "limitations": limitations,
         "seeding": out.get("seeding", {})}), encoding="utf-8")
-    store.add_finding(sid, "disasm", "cfg_summary",
-                      {**out, "artifact": art.name})
     return {"functions": len(functions),
             "blocks": len(blocks), "edges": len(edges),
             "coverage": out["coverage"],
@@ -387,6 +404,71 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 return {"available": False,
                         "note": "run run_recursive_disasm first"}
             return {"available": True, **json.loads(art.read_text(encoding="utf-8"))}
+        if action == "get_cfg_summary":
+            # The function list and the counts, without the 186k blocks: the
+            # graph path uses this so it never pulls the whole artifact.
+            from .callgraphview import summarize
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            return summarize(json.loads(art.read_text(encoding="utf-8")))
+        if action == "get_block_detail":
+            # The instructions of one block, fetched when a reader opens it.
+            from .callgraphview import block_detail
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            return block_detail(json.loads(art.read_text(encoding="utf-8")),
+                                payload["block_start"])
+        if action == "get_call_graph":
+            # A selection of the call graph, not the whole thing: the viewer
+            # draws a readable neighbourhood and is told what it left out.
+            from .callgraphview import select_view
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            cfg = json.loads(art.read_text(encoding="utf-8"))
+            if (payload.get("mode") or "") == "all":
+                from .callgraphview import select_all
+                return select_all(cfg)
+            return select_view(
+                cfg,
+                focus=payload.get("function_va"),
+                depth=int(payload.get("depth") or 2),
+                node_cap=int(payload.get("node_cap") or 12),
+                direction=payload.get("direction") or "both",
+                caller_cap=int(payload.get("caller_cap") or 3),
+                callee_cap=int(payload.get("callee_cap") or 6))
+        if action == "get_graph_bundle":
+            # The one answer the call-graph tab holds: the summary, the
+            # selection and at most one open detail, measured together
+            # against the viewer budget. Three separate calls could each sit
+            # under the cap while their sum did not, so the tab asks once.
+            from .callgraphview import bundle_view
+            sid = payload["sample_id"]
+            art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
+            if not art.exists():
+                return {"available": False,
+                        "note": "run run_recursive_disasm first"}
+            mode = payload.get("mode") or None
+            node_cap = int(payload.get("node_cap") or 12)
+            callers = min(4, max(2, round(node_cap * 0.25)))
+            callees = max(1, node_cap - 1 - callers)
+            return bundle_view(
+                json.loads(art.read_text(encoding="utf-8")),
+                focus=payload.get("function_va"),
+                node_cap=node_cap,
+                caller_cap=callers,
+                callee_cap=callees,
+                detail_block=payload.get("detail_block"),
+                mode=mode,
+                depth=int(payload.get("depth") or 2))
         if action == "get_hypotheses":
             return store.hypotheses_for(payload["sample_id"])
         if action == "set_hypothesis_state":

@@ -15,6 +15,10 @@ export async function call<T>(action: string, payload: object): Promise<T> {
   // (tree-shaken out of production bundles; see lib/fixture.ts).
   const fx = FIXTURE;
   if (fx) {
+    // Preview harnesses record which actions the page actually asked for, so
+    // a screenshot can show that the graph path never requested the artifact.
+    const trace = (window as any).__MALHOUND_CALLS__;
+    if (Array.isArray(trace)) trace.push(action);
     const v = typeof fx[action] === "function" ? fx[action](payload) : fx[action];
     if (v === undefined) throw new Error(`fixture missing action ${action}`);
     return v as T;
@@ -76,6 +80,54 @@ export const api = {
     call<any>("run_recursive_disasm", { sample_id }),
   getCfg: (sample_id: number) =>
     call<any>("get_cfg", { sample_id }),
+  // A selection of the call graph: one function plus its callers and
+  // callees within `depth` hops, capped. The viewer draws this, never the
+  // whole call graph of a large binary.
+  // Function list and counts without the blocks: the graph path uses this so
+  // it never pulls the whole artifact.
+  getCfgSummary: (sample_id: number) =>
+    call<any>("get_cfg_summary", { sample_id }),
+  // One block's instructions, fetched when the reader opens it.
+  getBlockDetail: (sample_id: number, block_start: string) =>
+    call<any>("get_block_detail", { sample_id, block_start }),
+  // The call-graph tab asks once for everything it holds: the summary, the
+  // selection (or the entire graph) and at most one open detail. The server
+  // measures the three together against the viewer budget, which three
+  // separate calls could not do.
+  getGraphBundle: (
+    sample_id: number,
+    function_va?: string,
+    node_cap?: number,
+    mode?: string,
+    detail_block?: string | null,
+    depth?: number
+  ) =>
+    call<any>("get_graph_bundle", {
+      sample_id,
+      ...(function_va ? { function_va } : {}),
+      ...(node_cap != null ? { node_cap } : {}),
+      ...(mode ? { mode } : {}),
+      ...(detail_block ? { detail_block } : {}),
+      ...(depth ? { depth } : {}),
+    }),
+  getCallGraph: (
+    sample_id: number,
+    function_va?: string,
+    depth?: number,
+    node_cap?: number,
+    caller_cap?: number,
+    callee_cap?: number,
+    mode?: string
+  ) =>
+    call<any>("get_call_graph", {
+      sample_id,
+      ...(function_va ? { function_va } : {}),
+      ...(depth ? { depth } : {}),
+      ...(node_cap ? { node_cap } : {}),
+      ...(caller_cap != null ? { caller_cap } : {}),
+      ...(callee_cap != null ? { callee_cap } : {}),
+      ...(mode ? { mode } : {}),
+    }),
   runPseudoc: (sample_id: number, function_va?: string) =>
     call<any>("run_pseudoc", { sample_id, ...(function_va ? { function_va } : {}) }),
   runStringDecoding: (sample_id: number) =>

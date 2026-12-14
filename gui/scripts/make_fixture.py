@@ -47,10 +47,16 @@ render_html(Store(%r), 1, %r)
 
 
 PSEUDOC = """
-import sys, json
+import sys, json, os
 sys.path.insert(0, '.')
 from malhound import cli
-out = cli.dispatch('run_pseudoc', {'sample_id': 1})
+# Lift one function when MH_FIXTURE_FN is set: the page shows at most eight
+# anyway, and a large binary has thousands.
+payload = {'sample_id': 1}
+fn = os.environ.get('MH_FIXTURE_FN')
+if fn:
+    payload['function_va'] = fn
+out = cli.dispatch('run_pseudoc', payload)
 if out.get('available'):
     pc = out['pseudocode']
     out['pseudocode'] = dict(list(pc.items())[:8])
@@ -83,6 +89,68 @@ print(json.dumps(cli.dispatch('compare_samples',
                  {'investigation_id': 1}), default=str))
 """
 
+CFG_LIGHT = """
+import sys, json
+sys.path.insert(0, '.')
+from malhound import cli
+focus = %r
+cap = %d
+callers = min(4, max(2, round(cap * 0.25)))
+cg = cli.dispatch('get_call_graph', {'sample_id': 1, 'function_va': focus,
+                                     'depth': 2, 'node_cap': cap,
+                                     'caller_cap': callers,
+                                     'callee_cap': max(1, cap - 1 - callers)})
+full = json.load(open(%r))
+focus_fn = next((f for f in full.get('functions', []) if f['va'] == focus), None)
+focus_blocks = set((focus_fn or {}).get('blocks') or [])
+light = {
+    'schema': full.get('schema', 1),
+    'functions': [{'va': f['va'],
+                   'blocks': f['blocks'] if f['va'] == focus else []}
+                  for f in full.get('functions', [])],
+    'blocks': [b for b in full.get('blocks', [])
+               if b['start'] in focus_blocks],
+    'edges': [e for e in full.get('edges', [])
+              if e['from'] in focus_blocks],
+    'semantics': {
+        'functions': {},
+        'blocks': {k: v for k, v in
+                   (full.get('semantics') or {}).get('blocks', {}).items()
+                   if k in focus_blocks},
+    },
+    'coverage': full.get('coverage', {}),
+    'ownership': full.get('ownership', {}),
+    'limitations': full.get('limitations', []),
+    'jump_tables': full.get('jump_tables', []),
+    'counts': {'functions': len(full.get('functions', [])),
+               'blocks': len(full.get('blocks', [])),
+               'edges': len(full.get('edges', []))},
+}
+summary = {
+    'available': True,
+    'summary': True,
+    'schema': full.get('schema', 1),
+    'functions': [{'va': f['va'], 'name': f.get('name'),
+                   'block_count': len(f.get('blocks') or [])}
+                  for f in full.get('functions', [])],
+    'counts': light['counts'],
+    'coverage': full.get('coverage', {}),
+    'ownership': full.get('ownership', {}),
+    'limitations': full.get('limitations', []),
+    'jump_tables': full.get('jump_tables', []),
+    'semantics': {'stats': (full.get('semantics') or {}).get('stats') or {}},
+}
+from malhound.callgraphview import block_detail as _bd
+detail = _bd(full, focus)
+details = {focus: detail}
+for n in cg.get('nodes', []):
+    if n['va'] != focus:
+        details[n['va']] = _bd(full, n['va'])
+entire = cli.dispatch('get_call_graph', {'sample_id': 1, 'mode': 'all'})
+print(json.dumps({'cfg': light, 'cg': cg, 'summary': summary,
+                  'details': details, 'all': entire}, default=str))
+"""
+
 OVERVIEW = """
 import sys, json
 sys.path.insert(0, '.')
@@ -108,7 +176,19 @@ def main() -> None:
     o = json.loads(orch(STORE_DUMP % DATA))
     report_path = "/tmp/mh-fixture-report.html"
     orch(REPORT_RENDER % (DATA, report_path))
-    cfg = json.load(open(os.path.join(DATA, "artifacts/sample-1-cfg.json")))
+    # Parsing the artifact and building the selection happens in a
+    # subprocess: a large binary's inline artifact is ~180 MB and the harness
+    # itself should not hold it.
+    focus = os.environ.get("MH_FIXTURE_FN") or "0x140001000"
+    cap = int(os.environ.get("MH_FIXTURE_CAP", "12"))
+    light = json.loads(orch(CFG_LIGHT % (
+        focus, cap, os.path.join(DATA, "artifacts/sample-1-cfg.json"))))
+    cfg, cg, summary = light["cfg"], light["cg"], light["summary"]
+    details = light["details"]
+    # The preview carries the *selection*, not the whole graph: a large
+    # binary's full CFG is ~182 MB and drawing it is not a picture anyone
+    # reads. The function list, counts and coverage stay whole; the blocks
+    # and call edges come from the bounded view.
     overview = json.loads(orch(OVERVIEW))
     pseudoc = json.loads(orch(PSEUDOC))
     diff_runs = json.loads(orch(DIFF_RUNS % DATA))
@@ -120,6 +200,7 @@ def main() -> None:
         "initialWorkspace": "Investigation Home",
         "initialInvId": o["inv"]["id"],
         "initialSample": sample,
+        "initialCgCap": cap,
         "list_investigations": [o["inv"]],
         "investigation_overview": overview,
         "list_samples": [sample],
@@ -131,12 +212,31 @@ def main() -> None:
              "kind": "label", "body": "main_payload_loop",
              "created_at": 1},
             {"sample_id": sample["id"],
-             "address": cfg["blocks"][0]["instructions"][0]["va"],
+             "address": cfg["functions"][0]["va"],
              "kind": "comment", "body": "entry: unpacks stage 2",
              "created_at": 1},
         ] if (cfg["functions"] and cfg["blocks"]
                  and sample["sha256"].startswith("eceb2f25")) else []),
-        "get_cfg": {"available": True, **cfg},
+        "get_cfg": ({"available": False,
+                     "note": "LISTING PAYLOAD WAS REQUESTED"}
+                    if os.environ.get("MH_FIXTURE_NO_CFG")
+                    else {"available": True, **cfg}),
+        "get_cfg_summary": summary,
+        "get_block_detail": details.get(
+            os.environ.get("MH_FIXTURE_DETAIL_NODE") or focus,
+            {"available": False, "note": "no detail for that block"}),
+        "initialCgDetail": bool(os.environ.get("MH_FIXTURE_DETAIL")),
+        "initialCgDetailNode": os.environ.get("MH_FIXTURE_DETAIL_NODE") or None,
+        # A selection for the chosen function count, and the entire graph,
+        # so the static pages answer whichever the request asks for.
+        "get_call_graph_selection": cg,
+        "get_call_graph_all": light.get("all") or {},
+        "get_graph_bundle": {
+            "available": False,
+            "note": "the call-graph view is answered by the orchestrator so "
+                    "the viewer budget is enforced on the real answer; open "
+                    "fx-callgraph.html with scripts/preview_live.py running",
+        },
         "run_pseudoc": pseudoc,
         "list_runs": o["runs"],
         "verify_vm": {
@@ -167,10 +267,43 @@ def main() -> None:
     if diff_runs:
         f["initialDiffA"] = diff_runs["run_a"]
         f["initialDiffB"] = diff_runs["run_b"]
+    # The call-graph page asks the orchestrator, not the fixture: the budget
+    # refusal, the entire-graph selection and the per-node detail are the
+    # server's answers, so a preview shows what the product does.
+    rpc_js = (
+        "\n(function(){var f=window.__MALHOUND_FIXTURE__;"
+        "function rpc(a){return function(p){return fetch('/api',"
+        "{method:'POST',headers:{'content-type':'application/json'},"
+        "body:JSON.stringify({action:a,payload:p||{}})}).then(function(r){"
+        "return r.json();});};}"
+        "['get_cfg_summary','get_call_graph','get_block_detail',"
+        "'get_graph_bundle'].forEach(function(a){f[a]=rpc(a);});"
+        "f.get_cfg={available:false,note:'LISTING PAYLOAD WAS REQUESTED'};"
+        "})();")
+    detail_js = ("\n(function(){var f=window.__MALHOUND_FIXTURE__;var d="
+                 + json.dumps(details, default=str) + ";"
+                 "f.get_block_detail=function(p){return d[p.block_start]||"
+                 "{available:false,note:'no detail for that block'};};"
+                 "f.get_call_graph=function(p){return p&&p.mode==='all'"
+                 "?f.get_call_graph_all:f.get_call_graph_selection;};"
+                 "})();")
     pfx = "window.__MALHOUND_FIXTURE__ = "
     with open(os.path.join(DIST, "fixture-data.js"), "w") as fh:
-        fh.write(pfx + json.dumps(f, default=str) + ";")
+        fh.write(pfx + json.dumps(f, default=str) + ";" + detail_js)
     index = open(os.path.join(DIST, "index.html")).read()
+    # Preview-only badge: the actions this page actually asked for.
+    badge = """<script>
+      window.__MALHOUND_CALLS__ = [];
+      setTimeout(function () {
+        var d = document.createElement('div');
+        d.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:9999;'
+          + 'background:#111;color:#8fd;padding:3px 6px;font:11px monospace;'
+          + 'border:1px solid #2a4';
+        d.textContent = 'requests: ' + window.__MALHOUND_CALLS__.join(', ');
+        document.body.appendChild(d);
+      }, 2500);
+    </script>"""
+    index = index.replace("</head>", badge + "</head>")
     fx = index.replace("</head>",
                        '<script src="/fixture-data.js"></script></head>')
     with open(os.path.join(DIST, "fixture.html"), "w") as fh:
@@ -186,7 +319,7 @@ def main() -> None:
                     ("Report Viewer", "report")]:
         with open(os.path.join(DIST, f"fd-{out}.js"), "w") as fh:
             fh.write(pfx + json.dumps({**f, "initialWorkspace": ws},
-                                      default=str) + ";")
+                                      default=str) + ";" + detail_js)
         with open(os.path.join(DIST, f"fx-{out}.html"), "w") as fh:
             fh.write(fx.replace("/fixture-data.js", f"/fd-{out}.js"))
     # Run-diff preview (Runtime workspace with the diff auto-run) and
@@ -216,17 +349,19 @@ def main() -> None:
                 default=str) + ";")
     with open(os.path.join(DIST, "fx-pseudoc.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-pseudoc.js"))
-    # Call-graph-tab preview page (entry paths + neighborhood graph).
+    # Call-graph-tab preview page: the graph actions come from the
+    # orchestrator (scripts/preview_live.py), never from canned answers.
     with open(os.path.join(DIST, "fd-callgraph.js"), "w") as fh:
         fh.write(pfx + json.dumps(
             {**f, "initialWorkspace": "Disassembly",
              "initialMidTab": "callgraph",
-             "initialFn": os.environ.get("MH_FIXTURE_FN")
-                          or cfg["functions"][0]["va"]}, default=str) + ";")
+             "initialFn": focus}, default=str) + ";" + rpc_js)
     with open(os.path.join(DIST, "fx-callgraph.html"), "w") as fh:
         fh.write(fx.replace("/fixture-data.js", "/fd-callgraph.js"))
     print(f"fixture regenerated: {len(o['findings'])} findings, "
-          f"{len(o['runs'])} runs, {len(cfg['functions'])} functions")
+          f"{len(o['runs'])} runs, {len(cfg['functions'])} functions, "
+          f"call-graph view {cg.get('totals', {}).get('functions_in_view', 0)}"
+          f"/{cg.get('totals', {}).get('functions_in_artifact', 0)}")
 
 
 if __name__ == "__main__":
