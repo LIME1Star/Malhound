@@ -1,0 +1,25 @@
+/* MALHOUND evidence badge component. Inherit theme from [data-theme]. */
+:root, [data-theme="light"] {
+  --mh-badge-observed: #6397c5;
+  --mh-badge-inferred: #c28d43;
+  --mh-badge-unknown: #62707d;
+  --mh-badge-proposed: #0d1014;
+  --mh-badge-confirmed: #579a79;
+  --mh-badge-rejected: #b45f56;
+}
+[data-theme="dark"] { --mh-badge-proposed: #e4e8eb; }
+.mh-badge {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 20px;
+  padding: 1px 6px 1px 3px; border: 1px solid currentColor; border-radius: 3px;
+  color: var(--mh-badge-color); background: transparent;
+  font: 500 11px/1.2 "IBM Plex Sans", sans-serif; letter-spacing: .02em;
+  white-space: nowrap; vertical-align: middle;
+}
+.mh-badge__glyph { width: 16px; height: 16px; flex: 0 0 16px; display: block; }
+.mh-badge--observed { --mh-badge-color: var(--mh-badge-observed); border-style: solid; }
+.mh-badge--inferred { --mh-badge-color: var(--mh-badge-inferred); border-style: dashed; }
+.mh-badge--unknown { --mh-badge-color: var(--mh-badge-unknown); border-style: dotted; }
+.mh-badge--proposed { --mh-badge-color: var(--mh-badge-proposed); border-style: dashed; }
+.mh-badge--confirmed { --mh-badge-color: var(--mh-badge-confirmed); border-style: solid; }
+.mh-badge--rejected { --mh-badge-color: var(--mh-badge-rejected); border-style: solid; }
+.mh-badge__label { color: inherit; }

@@ -1,0 +1,51 @@
+/* MALHOUND motion primitives. Use only one motion primitive on screen at a time. */
+:root { --mh-motion-amber: #c28d43; --mh-motion-dim: #8f9ba6; --mh-motion-curve: cubic-bezier(.22,.61,.36,1); }
+/* Analysing: apply .mh-analysing to the SVG group; lead is a small circle. */
+.mh-analysing .mh-trail { stroke: var(--mh-motion-amber); stroke-width: 1.5; stroke-linecap: square; stroke-dasharray: 4 156; animation: mh-trail-advance 1600ms var(--mh-motion-curve) infinite; }
+.mh-analysing .mh-trail-lead { offset-path: path("M 24 56 L 62 35 L 104 43 L 145 19 L 205 29"); offset-rotate: 0deg; animation: mh-lead-follow 1600ms var(--mh-motion-curve) infinite; }
+@keyframes mh-trail-advance { 0% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -160px; } }
+@keyframes mh-lead-follow { 0% { offset-distance: 0%; } 100% { offset-distance: 100%; } }
+/* Trail found: a single 180ms resolve; no spring or bounce. */
+.mh-trail-found .mh-trail { stroke: var(--mh-motion-amber); stroke-dasharray: none; animation: mh-trail-lock 180ms var(--mh-motion-curve) both; }
+.mh-trail-found .mh-node { fill: var(--mh-motion-amber); animation: mh-node-resolve 180ms var(--mh-motion-curve) both; }
+@keyframes mh-trail-lock { from { opacity: .55; } to { opacity: 1; } }
+@keyframes mh-node-resolve { from { fill: transparent; } to { fill: var(--mh-motion-amber); } }
+/* Trail lost: the active line withdraws; a quiet dotted continuation remains. */
+.mh-trail-lost .mh-trail-active { stroke-dasharray: 1 1; animation: mh-trail-withdraw 400ms var(--mh-motion-curve) both; }
+.mh-trail-lost .mh-trail-cold { stroke: var(--mh-motion-dim); stroke-width: 1.35; stroke-dasharray: 1 4; opacity: 0; animation: mh-cold-remain 400ms var(--mh-motion-curve) both; }
+@keyframes mh-trail-withdraw { from { stroke-dasharray: 1 1; opacity: 1; } to { stroke-dasharray: 0 180; opacity: 0; } }
+@keyframes mh-cold-remain { from { opacity: 0; } to { opacity: 1; } }
+/* Casting: staggered probes, intentionally irregular rather than a radial spinner. */
+.mh-casting .mh-probe { stroke: var(--mh-motion-amber); stroke-width: 1.5; stroke-dasharray: 0 24; animation: mh-probe-cast 1200ms var(--mh-motion-curve) infinite; }
+.mh-casting .mh-probe:nth-child(2) { animation-delay: 80ms; }
+.mh-casting .mh-probe:nth-child(3) { animation-delay: 210ms; }
+.mh-casting .mh-probe:nth-child(4) { animation-delay: 330ms; }
+@keyframes mh-probe-cast { 0%,100% { stroke-dasharray: 0 24; opacity: .25; } 22% { stroke-dasharray: 10 14; opacity: 1; } 50% { stroke-dasharray: 0 24; opacity: .25; } }
+/* Launch sequence: field, wordmark, scent trail. Run once; remove the class when complete. */
+.mh-launch-field { animation: mh-launch-field 240ms linear both; }
+.mh-launch-wordmark { clip-path: inset(0 100% 0 0); animation: mh-launch-wordmark 660ms var(--mh-motion-curve) 240ms both; }
+.mh-launch-trail { stroke: var(--mh-motion-amber); stroke-width: 1.5; stroke-dasharray: 1 220; animation: mh-launch-cross 800ms var(--mh-motion-curve) 900ms both; }
+@keyframes mh-launch-field { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mh-launch-wordmark { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes mh-launch-cross { from { stroke-dasharray: 1 220; } to { stroke-dasharray: 220 0; } }
+/* Node focus is opacity-only. */
+.mh-node-focus { animation: mh-node-focus 120ms var(--mh-motion-curve) both; }
+@keyframes mh-node-focus { from { opacity: .45; } to { opacity: 1; } }
+/* Workspace panel changes affect only the work area, never rail or status bar. */
+.mh-panel-change { animation: mh-panel-change 140ms var(--mh-motion-curve) both; }
+@keyframes mh-panel-change { from { opacity: .35; } to { opacity: 1; } }
+/* Theme interpolation: set transitions on colour properties only. */
+[data-theme] .mh-theme-transition { transition: color 200ms linear, background-color 200ms linear, border-color 200ms linear; }
+@media (prefers-reduced-motion: reduce) {
+  .mh-analysing .mh-trail, .mh-analysing .mh-trail-lead,
+  .mh-trail-found .mh-trail, .mh-trail-found .mh-node,
+  .mh-trail-lost .mh-trail-active, .mh-trail-lost .mh-trail-cold, .mh-casting .mh-probe,
+  .mh-launch-field, .mh-launch-wordmark, .mh-launch-trail,
+  .mh-node-focus, .mh-panel-change { animation: none !important; transition: none !important; }
+  .mh-analysing .mh-trail-lead { offset-distance: 100%; }
+  .mh-trail-lost .mh-trail-active { opacity: 0; }
+  .mh-trail-lost .mh-trail-cold { opacity: 1; }
+  .mh-trail-found .mh-node { fill: var(--mh-motion-amber); }
+  .mh-launch-field, .mh-launch-wordmark { opacity: 1; clip-path: none; }
+  .mh-launch-trail { stroke-dasharray: 220 0; }
+}
