@@ -46,13 +46,8 @@ interface Fn {
 interface Cfg {
   available: boolean;
   note?: string;
-  // schema 2 artifacts (sharded) carry counts and the function list only;
-  // the blocks and edges for one function come from getCfgFunction.
-  schema?: number;
-  counts?: { blocks: number; edges: number; instructions: number;
-             labels: number };
-  blocks?: Block[];
-  edges?: Edge[];
+  blocks: Block[];
+  edges: Edge[];
   functions: Fn[];
   jump_tables: any[];
   coverage: any;
@@ -288,48 +283,9 @@ export function CodeWorkspace({
       .catch((e) => setErr(String(e)));
   }, [sample?.id]);
 
-  // Sharded artifacts (schema 2): the index carries the structure and the
-  // counts, the blocks and labels for the selected function arrive on
-  // demand. A schema-1 artifact still carries everything inline.
-  const [detail, setDetail] = useState<
-    { va: string; blocks: Block[]; edges: Edge[];
-      labels: Record<string, any> } | null>(null);
-  useEffect(() => {
-    if (!sample || !cfg || !fnSel) return;
-    if (cfg.schema !== 2) { setDetail(null); return; }
-    let live = true;
-    api
-      .getCfgFunction(sample.id, fnSel)
-      .then((d: any) => {
-        if (!live) return;
-        setDetail(d?.available
-          ? { va: fnSel, blocks: d.blocks ?? [], edges: d.edges ?? [],
-              labels: d.labels ?? {} }
-          : { va: fnSel, blocks: [], edges: [], labels: {} });
-      })
-      .catch(() => {
-        if (live) setDetail({ va: fnSel, blocks: [], edges: [], labels: {} });
-      });
-    return () => { live = false; };
-  }, [sample?.id, cfg, fnSel]);
-
-  // What to draw: the fetched function slice when the artifact is sharded,
-  // otherwise the artifact's own inline data (schema 1).
-  const viewBlocks = useMemo<Block[]>(
-    () => (detail?.blocks?.length ? detail.blocks : (cfg?.blocks ?? [])),
-    [detail, cfg]
-  );
-  const viewEdges = useMemo<Edge[]>(
-    () => (detail ? detail.edges : (cfg?.edges ?? [])),
-    [detail, cfg]
-  );
-  const viewLabels = useMemo<Record<string, any>>(
-    () => (detail ? detail.labels : (cfg?.semantics?.blocks ?? {})),
-    [detail, cfg]
-  );
   const blockMap = useMemo(
-    () => new Map(viewBlocks.map((b) => [b.start, b])),
-    [viewBlocks]
+    () => new Map((cfg?.blocks ?? []).map((b) => [b.start, b])),
+    [cfg]
   );
   const fn = cfg?.functions.find(
     (f) => f.va.toLowerCase() === fnSel.toLowerCase()
@@ -338,7 +294,7 @@ export function CodeWorkspace({
   useEffect(() => setShowAll(false), [fnSel]);
   const gview = useMemo<GView | null>(() => {
     if (!fn || !cfg) return null;
-    const sems = viewLabels;
+    const sems = cfg.semantics?.blocks;
     const starts = new Set(fn.blocks);
     const nodes = fn.blocks.filter((v) => blockMap.has(v)).map((v) => ({
       id: v,
@@ -348,7 +304,7 @@ export function CodeWorkspace({
       status: sems?.[v]?.status,
       ninstr: blockMap.get(v)!.instructions.length,
     }));
-    const edges = viewEdges.filter((e) => starts.has(e.from) && starts.has(e.to));
+    const edges = cfg.edges.filter((e) => starts.has(e.from) && starts.has(e.to));
     // no labels (older artifact): show every block as before, no grouping
     if (!sems) {
       return { nodes: nodes.map((n) => ({ ...n, repId: n.id, members: [n.id], hidden: 0 })),
@@ -391,7 +347,7 @@ export function CodeWorkspace({
       for (const b of f.blocks) owner.set(b, f.va);
     const callees = new Set<string>();
     const callers = new Set<string>();
-    for (const e of viewEdges) {
+    for (const e of cfg.edges) {
       if (e.type !== "call") continue;
       const fromFn = owner.get(e.from);
       const toFn = owner.get(e.to);
@@ -460,7 +416,7 @@ export function CodeWorkspace({
       return b?.instructions[b.instructions.length - 1];
     };
     const ev: { s: number; t: number; type: string }[] = [];
-    for (const e of viewEdges) {
+    for (const e of cfg.edges) {
       if (!mine.has(e.from.toLowerCase()) || !mine.has(e.to.toLowerCase()))
         continue;
       if (e.type === "call") continue;
@@ -872,8 +828,8 @@ export function CodeWorkspace({
           )}
           {fn && cfg?.semantics && (
             <div className="gsum gguide">
-              {readingGuide(fn.blocks, viewLabels, fn.va,
-                buildCallGraph(cfg.functions, viewEdges).unresolved.get(fn.va) ?? 0)
+              {readingGuide(fn.blocks, cfg.semantics.blocks, fn.va,
+                buildCallGraph(cfg.functions, cfg.edges).unresolved.get(fn.va) ?? 0)
                 .map((l, i) => <div key={i}>{l}</div>)}
             </div>
           )}
@@ -987,7 +943,7 @@ export function CodeWorkspace({
                   if (!b || !p) return null;
                   const grouped = gn.members.length > 1;
                   const kind = blockKind(fn, b, lay.out.get(start));
-                  const sem = viewLabels?.[gn.repId];
+                  const sem = cfg.semantics?.blocks?.[gn.repId];
                   const title = cfg.semantics ? gn.title : "";
                   const tlines = title ? wrapTitle(title, TITLE_CH, 2).length : 0;
                   const slines = sem?.status ? 1 : 0;
@@ -1082,13 +1038,13 @@ export function CodeWorkspace({
               </svg>
             );
           })()}
-          {blkSel && viewLabels?.[blkSel] && (
+          {blkSel && cfg.semantics?.blocks?.[blkSel] && (
             <div className="gwhy">
-              <div><b>{viewLabels[blkSel].title}</b>
-                <span className={"gconf ev ev-" + viewLabels[blkSel].confidence}>
-                  {viewLabels[blkSel].confidence}
+              <div><b>{cfg.semantics.blocks[blkSel].title}</b>
+                <span className={"gconf ev ev-" + cfg.semantics.blocks[blkSel].confidence}>
+                  {cfg.semantics.blocks[blkSel].confidence}
                 </span></div>
-              {evidenceLines(viewLabels[blkSel]).map((l, i) => (
+              {evidenceLines(cfg.semantics.blocks[blkSel]).map((l, i) => (
                 <div key={i} className="gwhyl">{l}</div>
               ))}
               <div className="gwhyl faint">

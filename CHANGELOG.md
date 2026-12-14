@@ -18,19 +18,6 @@ Graph evidence and ownership repairs from the decision report, on a branch, not 
 - Pseudo-C structuring on PuTTY is unchanged by the ownership repair: strict structuring 54.3% (1473 of 2715 real functions), explicit gotos 13,249 to 13,258, asm branch comments 1,132 to 1,116.
 - A failed graph-label stage is recorded as a `graph_labels` finding and listed in the artifact's limitations, and the audit reports `disasm` as `ran_declined` when the CFG produced no coverage instead of counting an empty CFG as a finished stage.
 
-- The CFG artifact is sharded so a large binary cannot hand the viewer a
-  multi-hundred-megabyte graph. `sample-N-cfg.json` is now an index (functions
-  with their block lists, counts, coverage, ownership, limitations, jump
-  tables, label stats, shard offsets) and `sample-N-cfg-blocks.jsonl` holds one
-  line per function with its blocks, its out-edges and its labels. The viewer
-  asks for the index and then for the one function it draws. On Notepad++
-  8.9.9.1 (186,369 blocks, 1,003,522 instructions) the inline artifact was
-  184,491,537 bytes; the index is 6,020,086 bytes, the largest single function
-  is 786,854 bytes and the median is 4,618 bytes. Nothing is dropped: the index
-  carries block, edge, instruction and label counts, every edge is written once
-  under the function that owns its source, and an edge whose source belongs to
-  no function is kept in the index. Schema-1 artifacts still open through the
-  same loader.
 ## 0.6.0 (release candidate, pre-release)
 
 Release candidate. Measured on the benign corpus and PuTTY 0.85 only. Numbers and limits are in `docs/ACCURACY-BASELINE.md`. Nothing here was run on a real Windows machine. GUI changes were checked in the web build in headless Chrome (light theme), not in the Tauri desktop app.
