@@ -243,6 +243,18 @@ _JCC = {"je": "==", "jz": "==", "jne": "!=", "jnz": "!=",
         "jl": "<", "jb": "<", "jle": "<=", "jbe": "<=",
         "jg": ">", "ja": ">", "jge": ">=", "jae": ">="}
 
+# jl/jle/jg/jge compare signed (SF vs OF); jb/jbe/ja/jae compare unsigned
+# (CF). Both rendered as `<` before, so the reader could not tell which the
+# branch used (decision report F7). The signed form stays plain - it is what
+# C means by `<` on an int - and the unsigned form is marked.
+_UNSIGNED_REL = {"jb", "jbe", "ja", "jae"}
+_UNSIGNED_MARK = " /* unsigned */"
+
+
+def _rel_mark(jcc: str) -> str:
+    """Marker for a comparison whose signedness the branch fixes."""
+    return _UNSIGNED_MARK if jcc in _UNSIGNED_REL else ""
+
 
 _FLAG_SAFE = {"push", "pop", "mov", "lea", "nop"}  # never touch EFLAGS
 
@@ -469,7 +481,7 @@ def _cond_split(block: dict[str, Any]) -> tuple[str, int] | None:
         if a is None or b is None:
             return None
         if mn == "cmp":
-            return f"{a} {_JCC[jcc]} {b}", idx
+            return f"{a} {_JCC[jcc]} {b}{_rel_mark(jcc)}", idx
         # test a, b sets flags from a & b with CF=OF=0.
         if parts[0].strip().lower() == parts[1].strip().lower():
             # test a, a: result is a itself
@@ -533,7 +545,7 @@ def _flag_condition(flag_ins: dict[str, Any], jcc: str) -> str | None:
         if a is None or b is None:
             return None
         if mn == "cmp":
-            return f"{a} {_JCC[jcc]} {b}"
+            return f"{a} {_JCC[jcc]} {b}{_rel_mark(jcc)}"
         if parts[0].strip().lower() == parts[1].strip().lower():
             rel = {"je": "==", "jz": "==", "jne": "!=", "jnz": "!=",
                    "jl": "<", "jle": "<=", "jg": ">", "jge": ">="}.get(jcc)
@@ -1408,6 +1420,8 @@ def structure_function(name: str, fn_blocks: list[str],
               " gotos (a goto is NOT structure);",
               "// no type recovery; unlifted instructions keep asm"
               " comments;",
+              "// comparisons: < <= > >= is the signed compare (what C means"
+              " for an int); '/* unsigned */' marks the unsigned form;",
               f"// structured over {len(order)} blocks."]
     body = "\n".join("    " + ln for ln in lines)
     return (f"void {name}(void) {{\n" + "\n".join(header)

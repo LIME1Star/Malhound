@@ -940,3 +940,53 @@ def test_prettify_collapses_canary_and_push_pop():
     assert "    /* epilogue restores: r14, r15 */" in out
     # no instruction vanished: counts balance
     assert sum("asm: push" in l for l in out) == 0
+
+
+# ---- F7: signedness of a comparison must not be lost ----
+
+
+def _blk2(*pairs):
+    insns = [{"va": f"{0x1000 + i*4:x}", "mnemonic": m, "operands": o,
+              "bytes": "90"} for i, (m, o) in enumerate(pairs)]
+    return {"start": "0x1000", "end": f"{0x1000 + len(insns)*4 - 1:x}",
+            "instruction_count": len(insns), "instructions": insns}
+
+
+def test_signed_and_unsigned_compare_are_distinguishable():
+    from malhound.pseudoc import _block_condition
+    signed = _block_condition(_blk2(("cmp", "eax, ecx"), ("jl", "0x2000")))
+    unsigned = _block_condition(_blk2(("cmp", "eax, ecx"), ("jb", "0x2000")))
+    assert signed == "eax < ecx"
+    assert unsigned == "eax < ecx /* unsigned */"
+    # both used to render as "eax < ecx" with nothing to tell them apart
+    assert signed != unsigned
+
+
+def test_unsigned_marker_covers_all_four_relations():
+    from malhound.pseudoc import _block_condition
+    for jcc, op in (("jb", "<"), ("jbe", "<="), ("ja", ">"), ("jae", ">=")):
+        got = _block_condition(_blk2(("cmp", "eax, ecx"), (jcc, "0x2000")))
+        assert got == f"eax {op} ecx /* unsigned */", (jcc, got)
+
+
+def test_negation_keeps_the_signedness_marker():
+    from malhound.pseudoc import _not
+    assert _not("eax < ecx /* unsigned */") == "eax >= ecx /* unsigned */"
+    assert _not("eax < ecx") == "eax >= ecx"
+
+
+def test_equality_tests_carry_no_signedness_marker():
+    from malhound.pseudoc import _block_condition
+    assert _block_condition(_blk2(("test", "eax, eax"), ("ja", "0x2000"))) \
+        == "eax != 0"
+    assert _block_condition(_blk2(("test", "eax, eax"), ("jbe", "0x2000"))) \
+        == "eax == 0"
+
+
+def test_setcc_carries_the_signedness_marker():
+    from malhound.pseudoc import _lift_seq
+    out = _lift_seq([
+        {"va": "0x1", "mnemonic": "cmp", "operands": "eax, ecx", "bytes": "39c8"},
+        {"va": "0x3", "mnemonic": "setb", "operands": "cl", "bytes": "0f92c1"},
+    ])
+    assert "cl = (eax < ecx /* unsigned */) ? 1 : 0;" in out
