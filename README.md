@@ -17,6 +17,7 @@
 <p align="center">
   <a href="#status-and-limitations-read-this-first">Status</a> ·
   <a href="#what-it-does">Features</a> ·
+  <a href="#what-070-changed">0.7.0</a> ·
   <a href="#build-run-test">Build</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#safety">Safety</a> ·
@@ -34,22 +35,23 @@ MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws contr
 
 ## Status and limitations (read this first)
 
-Early software with one author. The current release is [v0.6.0](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.6.0), a pre-1.0 release candidate (marked pre-release). What is and is not established:
+Early software with one author. The current release is [v0.7.0](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.7.0), pre-1.0. It is published as a normal release; 0.6.0 was marked pre-release and 0.7.0 supersedes it. What is and is not established:
 
 - **Static analysis only on the host.** MALHOUND does not run a sample on your CPU. One feature emulates decode stubs in a sandboxed CPU emulator. See [Safety](#safety).
-- **Accuracy is not established.** Detection rate and IOC precision/recall have not been measured against a known-malware corpus. The v0.6.0 baseline covers eight benign files (seven small launcher executables and PuTTY) and measures false positives and indicator noise only; it cannot establish malware detection. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). After filtering, benign PuTTY still produces 1 URL, 4 email-like strings, 4 domains and 18 filenames. These are indicators from a benign program, not evidence of malware.
+- **Accuracy is not established.** Detection rate and IOC precision/recall have not been measured against a known-malware corpus. The baseline (measured for 0.6.0 and unchanged in 0.7.0) covers eight benign files (seven small launcher executables and PuTTY) and measures false positives and indicator noise only; it cannot establish malware detection. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). After filtering, benign PuTTY still produces 1 URL, 4 email-like strings, 4 domains and 18 filenames. These are indicators from a benign program, not evidence of malware.
 - **Pseudo-C is weak.** Strict structuring (a `goto` does not count as structure) fully structures 54.3% of PuTTY functions (1473 of 2715, measured 2026-12-14; 36.1% was the 0.5.0 figure). No type recovery. Code that does not fit a known shape stays as `goto` or assembly comments. The second sample quoted in earlier versions of this file is not in the repository, so that figure cannot be reproduced; see [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md).
-- **Graph labels are partial.** Labels come from a fixed table of 333 Windows API names, matched exactly (A/W/Ex suffix normalisation widens matching, not the table). 87% of API calls in the unknown PE (166 of 190) and 76% in PuTTY (704 of 931) map to a behavior. Calls through registers are counted but never named (96 in the unknown PE, 1457 in PuTTY), and most calls between functions inside a sample are unnamed. In a self-check on 5 functions per sample, only 2 of 5 got a concrete purpose. No non-expert has tested whether the graph is understandable on its own.
+- **Graph labels say how they were established, and they are still partial.** Every call records how its target was found (`iat`, `thunk`, `register-inferred`), and a label can never be stronger than the weakest call under it. Blocks that claimed `observed` while holding a call nothing resolved statically went from 817 to 0 on the benign corpus and PuTTY 0.85; five invariants are checked by `scripts/label_invariants.py`, run by hand against a CFG artifact, with the result recorded in `docs/baseline/label-invariants.json`. Function ownership now comes from reachability instead of address proximity (491 of 57,808 blocks moved on PuTTY). What has not changed: the behavior table is 333 Windows API names matched exactly, 87% of API calls in the unknown PE (166 of 190) and 76% in PuTTY (704 of 931) map to a behavior, calls through registers are counted but never named (96 and 1457), and most calls between functions inside a sample are unnamed. In a self-check on 5 functions per sample, only 2 of 5 got a concrete purpose. No non-expert has tested whether the graph is understandable on its own.
 - **A behavior label shows capability, not intent.** A benign program that calls a debugger-check API gets the same label as malware.
+- **The call graph is bounded; the Listing is not.** The graph view loads a summary, one selection of functions, and one block's instructions when you open it: 582 KB + 6 KB + 2 KB on the Notepad++ 8.9.9.1 sample, against a 184 MB artifact. The whole recovered call graph (11,735 functions, 30,240 calls) is 3.3 MB and is offered as an option. The Listing pane is not bounded: opening it still loads the entire CFG artifact, 181,908,391 bytes on that sample. That is the next thing to fix, not something this release solved.
 - **Dynamic analysis is untested on a real VM.** The Frida-based collection, isolation checks and artifact fetch are covered by tests with fakes and have never run against a real Windows guest.
-- **The Windows installer is unsigned and has never been launched by the author.** CI builds it. SmartScreen will warn. The GUI was checked as a web page in headless Chrome (1200x800 and 1280x800 for the v0.5.0 look), not as the installed app.
-- **The v0.5.0 visual identity is lightly tested.** The new look (design tokens, light default, dark alternate, launch animation) was checked in the web build only. The light theme's accent colours are the author's own darkened derivation of a dark-first brand kit. The Runtime Analysis, Control Flow and Call graph tabs were not inspected in the light theme. The wolf mark is still the earlier smooth artwork, not the kit's faceted wolf. The exported report HTML is still dark.
+- **There is no 0.7.0 installer.** The Tauri shell was not compiled for this release, so v0.7.0 ships source only. The newest binary is the 0.6.0 installer, which is unsigned, has never been launched by the author, and predates the graph and interface changes below. CI builds it. SmartScreen will warn. The GUI was checked as a web page in headless Chrome, in both themes, not as the installed app.
+- **The interface is tested in the browser, not in the app.** The 0.7.0 look comes from a supplied visual pack: 25 icons on the workspace tabs and toolbar, six evidence badges at 16/20/24 px replacing the old chips, and the pack's motion (two loops, two one-shot trail states, a launch sequence) wired where those states occur, with `prefers-reduced-motion` honoured. All of it was checked in the web build in headless Chrome, light and dark. The screenshots in this file predate it. Two defects in the pack are worked around in code rather than fixed in the pack: its reduced-motion Lottie files render as nothing, and `cancel` and `error` were the same glyph, so `error` keeps the pack's mark and `cancel` is a bare cross. The app has seven evidence states and the pack has six: `needs_investigation` used to be drawn as PROPOSED and now takes the unknown channel with its own label.
 - **No known-sample corpus.** No malware is stored in this repository, so there is no regression suite against real families.
 - **Function boundaries are heuristic.** Packed samples show the packer, not the payload.
 
 ## Screenshots
 
-All images are the web build of the real GUI (v0.5.0 look), loaded with real MALHOUND output for the unknown PE above and captured in headless Chrome at 1200x800. Nothing is mocked and nothing was produced by the installed desktop app. Light is the default theme; the title bar has a toggle.
+These images are the v0.5.0 look and predate the 0.7.0 visual pack: the workspace tabs, toolbar and evidence chips now use the pack's icons and badges, so the screenshots are out of date on appearance but not on data. All are the web build of the real GUI, loaded with real MALHOUND output for the unknown PE above and captured in headless Chrome at 1200x800. Nothing is mocked and nothing was produced by the installed desktop app. Light is the default theme; the title bar has a toggle.
 
 | | |
 |---|---|
@@ -70,13 +72,25 @@ Checked by tests in this repository, on Linux, unless marked otherwise.
 - **Strings and IOC candidates**, including some encoded strings. Candidates only.
 - **Recursive disassembly** (Capstone) with a CFG, function boundaries, jump tables and a coverage figure.
 - **Pseudo-C lifting** with `if/else`, `while`, `do-while`, early returns, `&&`/`||` contraction and labelled `goto`.
-- **Readable graphs**: plain titles with observed/inferred/unknown chips and an evidence panel, overview mode for functions over 25 blocks, routed edges (seeded geometry test shows no forward edge passes behind a node), minimap, legend, and a call-graph tab where behaviors reached through callees are shown separately as "via".
+- **Readable graphs**: plain titles with observed/inferred/unknown badges and an evidence panel, overview mode for functions over 25 blocks, routed edges (seeded geometry test shows no forward edge passes behind a node), minimap and legend. An unresolved call is drawn on the node itself rather than only in the panel.
+- **A call graph you choose the size of**: the selected function, its callers and its callees, behaviour-bearing callees first, at 4 to 100 functions (default 12), with a caption that states what was left out. An opt-in Entire graph shows every recovered function and every resolved direct call. Instructions arrive per node when you open it, never with the graph.
 - **Rules**: a small YARA-like and capa-like rule engine with default rules in [`orchestrator/malhound/rules/`](orchestrator/malhound/rules). A match is an indicator.
 - **Decode-stub emulation** with Unicorn (capped, analyst-triggered; see [Safety](#safety)).
 - **ELF and `.deb` inspection** (EXPERIMENTAL, off by default - enable with `MALHOUND_EXPERIMENTAL_ELF=1`): partial, outside the v1.0 Windows-PE scope, excluded from release gates, tested on crafted files and benign system binaries only.
-- **Interface**: brand design tokens (light default, dark alternate, toggle in the title bar, choice kept in the browser's localStorage), IBM Plex Sans and Mono bundled, five evidence states drawn with colour, border style and glyph, and a launch animation of about 2.2 s (skippable with a click, Esc, Space or Enter, not shown when the OS asks for reduced motion). Checked in the web build only.
+- **Interface**: brand design tokens (light default, dark alternate, toggle in the title bar, choice kept in the browser's localStorage), IBM Plex Sans and Mono bundled, icons and six evidence badges from the visual pack, each badge carrying colour, border pattern and glyph so it survives greyscale, and a launch sequence of about 2 s (skippable, skipped entirely when the OS asks for reduced motion). Checked in the web build only.
 - **Investigations, annotations, hypotheses and reports** stored in SQLite.
 - **Dynamic analysis** with Frida in a VM you provide: implemented, untested on a real VM.
+
+## What 0.7.0 changed
+
+The numbers below are measured on the benign corpus and PuTTY 0.85, and on Notepad++ 8.9.9.1 x64 (8,594,928 bytes, 11,735 functions, 186,369 blocks) as a large real-world sample. None of it is an accuracy claim.
+
+- **Labels carry their basis.** A label is never stronger than the calls under it. 817 blocks labelled `observed` while holding an unresolved call became 0, and five invariants now report 0 violations on the corpus and PuTTY. On PuTTY, 30 blocks that mix a resolved API call with an unresolved one keep their true title and are marked `completeness: partial`.
+- **Ownership comes from reachability**, not from the nearest function start: 491 of 57,808 PuTTY blocks moved. `docs/baseline/ownership-vs-pdata.json` compares the result against the x64 `.pdata` table as a second opinion, and says why agreement there would not have proved anything either way.
+- **Signed and unsigned comparisons are distinguishable.** `jb/jbe/ja/jae` render with a `/* unsigned */` marker; 5,045 PuTTY comparisons carry it.
+- **The graph opens instead of dying.** On the Notepad++ sample the viewer used to be handed a 184 MB artifact and the preview was killed. It now loads a 582 KB summary, a 6 KB selection at 12 functions, and a 2 KB block detail when a node is opened. The selection and the detail each carry a 40,000,000-byte cap, the three together are held to one 40,000,000-byte budget, and over it the answer is an explicit refusal that names each part's size rather than a truncation. The whole recovered call graph is 3.3 MB and is an option.
+- **The interface came from the visual pack**, described under [Status and limitations](#status-and-limitations-read-this-first).
+- **An ordinal-only import crashed the rule scanner** on a real binary; that is fixed and covered by a test.
 
 ## Architecture
 
@@ -136,6 +150,9 @@ pytest orchestrator/tests
 cd gui && npm ci && npm run build
 npm run test:layout && npm run test:timeline && npm run test:graphlabel \
   && npm run test:graphgroup && npm run test:jobs && npm run test:callgraph
+npx tsc src/lib/evidence.ts --rootDir src --outDir .test-build \
+  --module es2022 --target es2022 --moduleResolution bundler --skipLibCheck
+node --test tests/evidence.test.mjs
 ```
 
 Analyse a sample from the command line. Data goes to `MALHOUND_DATA`, not your home folder:
@@ -149,7 +166,7 @@ python -m malhound.cli call run_recursive_disasm '{"sample_id":1}'
 
 Not verified here: `npm run tauri dev` (needs a Rust toolchain and the Tauri platform libraries) and the Windows installer. Every push to main runs the full Python test suite (with capstone and unicorn installed, so nothing skips) and the C core ctest suite on Linux and Windows, plus a Linux ASan/UBSan ctest build and the serve-mode smoke test, in [ci.yml](.github/workflows/ci.yml). The Windows installer build and packaging live in [windows-build.yml](.github/workflows/windows-build.yml). The `core-c` Debug build enables ASan and UBSan; the default build type is Release.
 
-Installer: a `MALHOUND_0.6.0_x64-setup.exe` is attached to the [v0.6.0 release](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.6.0). It is unsigned (SmartScreen will warn) and has not been launched on a clean Windows machine by the author. Full third-party license notices are bundled inside the install.
+Installer: v0.7.0 has no binary attached, because the Tauri shell was not compiled for it. The newest installer is `MALHOUND_0.6.0_x64-setup.exe` on the [v0.6.0 release](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.6.0): unsigned, so SmartScreen will warn, never launched on a clean Windows machine by the author, and older than everything in [What 0.7.0 changed](#what-070-changed). Build from source for 0.7.0. Full third-party license notices are bundled inside the install.
 
 ## Configuration
 
