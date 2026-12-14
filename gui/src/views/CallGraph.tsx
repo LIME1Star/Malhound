@@ -42,9 +42,11 @@ export interface GraphView {
     callers_outside_view: number;
     node_cap: number;
   };
-  criteria: string;
+  criteria?: string;
   complete: boolean;
   note: string;
+  mode?: string;
+  payload_bytes?: number;
 }
 
 export function CallGraph({
