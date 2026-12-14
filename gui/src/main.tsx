@@ -10,6 +10,8 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "./tokens.css";
 import "./app.css";
 import "./brand.css";
+import "./badge.css";
+import "./motion.css";
 import "./splash.css";
 import { applyTheme, getTheme } from "./lib/theme";
 

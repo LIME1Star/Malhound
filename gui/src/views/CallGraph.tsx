@@ -3,6 +3,9 @@ import { layoutCfg, edgePoints, edgeSvgPath } from "../lib/cfglayout";
 import { apiLeaves, buildCallGraph, neighbourhood, rollup, FnSemIn, Neighbourhood } from "../lib/callgraph";
 import { CAT_COLOR } from "../lib/graphlabel";
 import { wrapTitle } from "../lib/graphlabel";
+import { EvidenceBadgeSvg } from "../badges";
+import { confidenceBadge } from "../lib/evidence";
+import { Activity, LottieMotion } from "../motion";
 
 const W = 230, H = 92, LH = 30;
 
@@ -291,8 +294,11 @@ export function CallGraph({
               title="Fetch this block's instructions (not part of the graph payload)"
               onClick={() => openDetail(focus)}
             >
-              {detailLoading ? "Loading…" : "Instructions"}
+              {detailLoading ? "Fetching…" : "Instructions"}
             </button>
+          )}
+          {detailLoading && (
+            <Activity name="casting" label="Probing for instructions" width={96} height={32} />
           )}
         </span>
       </div>
@@ -372,7 +378,10 @@ export function CallGraph({
                 <rect width={W} height={H} rx={2} className="grect" />
                 <text x={9} y={15} className="ghead mono">{nameOf(va)}</text>
                 {sm && (
-                  <text x={W - 7} y={15} textAnchor="end" className={"gconf " + sm.confidence}>{sm.confidence}</text>
+                  <>
+                    <text x={W - 28} y={15} textAnchor="end" className={"gconf " + sm.confidence}>{sm.confidence}</text>
+                    <EvidenceBadgeSvg state={confidenceBadge(sm.confidence)} x={W - 23} y={3} />
+                  </>
                 )}
                 {own(va).map((c, j) => (
                   <circle key={c} cx={14 + j * 14} cy={28} r={5} fill={CAT_COLOR[c] ?? "#7a8fa6"}>
@@ -399,13 +408,25 @@ export function CallGraph({
       {detailFor && (
         <div className="blockdetail" data-detail-for={detail?.block?.start ?? ""}
           style={{ padding: "6px 14px", maxHeight: 260, overflow: "auto" }}>
-          <div className="note">
+          <div className="note" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {detail && (
+              <LottieMotion
+                name={detail.available === false ? "trail-lost" : "trail-found"}
+                label={detail.available === false ? "trail lost: no instructions" : "trail found: instructions resolved"}
+                width={72}
+                height={24}
+                loop={false}
+                replayKey={detailFor}
+              />
+            )}
+            <span>
             Instructions for {nameOf(detailFor)}
             {detail?.block?.instruction_count != null &&
               ` — ${detail.block.instruction_count} instruction(s)`}
             {detail?.payload_bytes != null &&
               `, ${detail.payload_bytes.toLocaleString()} bytes fetched on demand`}
             {detail?.available === false && ` — ${detail.note}`}
+            </span>
           </div>
           <pre className="mono" style={{ margin: 0, fontSize: 11.5 }}>
             {(detail?.block?.instructions ?? []).map((i: any) => (

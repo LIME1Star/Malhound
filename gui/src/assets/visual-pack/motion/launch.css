@@ -1,0 +1,6 @@
+/* Optional launch composition wrapper; background is owned by the active theme. */
+.mh-launch { --mh-launch-ground: #e4e8eb; background: var(--mh-launch-ground); color: #0d1014; overflow: hidden; }
+[data-theme="dark"] .mh-launch { --mh-launch-ground: #0d1014; color: #e4e8eb; }
+.mh-launch__wordmark { font: 600 16px/1 "IBM Plex Sans", sans-serif; letter-spacing: .12em; }
+.mh-launch__field, .mh-launch__wordmark, .mh-launch__trail { will-change: opacity, clip-path, stroke-dasharray; }
+@media (prefers-reduced-motion: reduce) { .mh-launch__field, .mh-launch__wordmark, .mh-launch__trail { animation: none !important; clip-path: none; opacity: 1; } }

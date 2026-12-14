@@ -1,0 +1,85 @@
+/* ==========================================================================
+   MALHOUND motion primitives (visual asset pack, motion/).
+   The five supplied compositions play through lottie-web (see motion.tsx);
+   these are the pack's in-place CSS primitives for the states that belong to
+   an existing SVG or to a container: node focus, panel change, theme
+   interpolation, and the launch sequence in the splash.
+
+   Rules from the pack, kept here: one activity animation at a time; the
+   launch runs once per session and never on a workspace change; nothing
+   bounces, pulses or shimmers; reduced motion gets stable end states, never
+   a different animation.
+   ========================================================================== */
+:root {
+  --mh-motion-amber: var(--mh-amber);
+  --mh-motion-dim: var(--mh-text-dim);
+  --mh-motion-curve: cubic-bezier(.22, .61, .36, 1);
+}
+
+/* container for a Lottie composition (motion.tsx) */
+.mh-motion { display: inline-block; flex: none; line-height: 0; }
+.mh-motion svg { display: block; }
+
+/* activity pill: the running composition plus what is running */
+.mh-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.mh-activity__label { color: inherit; }
+
+/* Node focus is opacity-only, 120ms. */
+.mh-node-focus { animation: mh-node-focus 120ms var(--mh-motion-curve) both; }
+@keyframes mh-node-focus { from { opacity: .45; } to { opacity: 1; } }
+
+/* Workspace panel changes affect only the work area, never rail or status bar. */
+.mh-panel-change { animation: mh-panel-change 140ms var(--mh-motion-curve) both; }
+@keyframes mh-panel-change { from { opacity: .35; } to { opacity: 1; } }
+
+/* Theme interpolation: colour properties only, and only while switching. */
+.mh-theme-transition,
+.mh-theme-transition * {
+  transition: color 200ms linear, background-color 200ms linear,
+    border-color 200ms linear, fill 200ms linear, stroke 200ms linear;
+}
+
+/* Launch sequence: field, wordmark, scent trail. Runs once, in the splash. */
+.mh-launch-field { animation: mh-launch-field 240ms linear both; }
+.mh-launch__wordmark {
+  clip-path: inset(0 100% 0 0);
+  animation: mh-launch-wordmark 660ms var(--mh-motion-curve) 240ms both;
+  font: 600 16px/1 var(--font-ui);
+  letter-spacing: .12em;
+}
+.mh-launch-trail {
+  stroke: var(--mh-motion-amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 1 220;
+  animation: mh-launch-cross 800ms var(--mh-motion-curve) 900ms both;
+}
+.mh-launch__field, .mh-launch__wordmark, .mh-launch__trail {
+  will-change: opacity, clip-path, stroke-dasharray;
+}
+@keyframes mh-launch-field { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mh-launch-wordmark {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes mh-launch-cross { from { stroke-dasharray: 1 220; } to { stroke-dasharray: 220 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mh-node-focus, .mh-panel-change,
+  .mh-launch-field, .mh-launch__wordmark, .mh-launch-trail {
+    animation: none !important;
+    transition: none !important;
+  }
+  .mh-theme-transition, .mh-theme-transition * { transition: none !important; }
+  .mh-launch-field, .mh-launch__wordmark { opacity: 1; clip-path: none; }
+  .mh-launch-trail { stroke-dasharray: 220 0; }
+}

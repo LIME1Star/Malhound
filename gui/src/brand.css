@@ -38,8 +38,11 @@ h1, h2, h3, .col-h, .ws-section-head h3, .pane-title, th {
 .cb-status.done { color: var(--mh-green); border-color: #579a7966;
   background: var(--mh-green-tint); }
 .tabstrip { background: var(--mh-graphite); border-bottom: 1px solid var(--mh-border); }
-.wstab { border-right: 0; padding: 8px 16px 7px; font-size: var(--fs-sm);
-  letter-spacing: .03em; border-bottom: 2px solid transparent; }
+.wstab { border-right: 0; padding: 8px 14px 7px; font-size: var(--fs-sm);
+  letter-spacing: .03em; border-bottom: 2px solid transparent;
+  display: inline-flex; align-items: center; gap: 6px; }
+.wstab svg { flex: none; opacity: .85; }
+.wstab.active svg { opacity: 1; }
 .wstab:hover { background: var(--mh-surface); }
 .wstab.active { background: var(--mh-obsidian); color: var(--mh-paper);
   box-shadow: none; border-bottom-color: var(--mh-amber); }
@@ -102,43 +105,14 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .chev { color: var(--mh-text-faint); }
 .finding-json { background: var(--mh-obsidian); border-color: var(--mh-border); }
 
-/* ---- evidence states (observed / inferred / confirmed / proposed / rejected)
-   distinct by colour AND border style AND glyph. ------------------------------ */
-.ev { display: inline-flex; align-items: center; gap: 6px;
-  font-size: var(--fs-xs); font-weight: 600; letter-spacing: .06em;
-  text-transform: uppercase; padding: 1px 9px 1px 8px; line-height: 1.6;
-  border-radius: var(--radius); border: 1px solid; white-space: nowrap; }
-.ev::before { content: ""; width: 8px; height: 8px; flex: none;
-  display: inline-block; box-sizing: border-box; }
-.ev-observed  { color: var(--ev-observed);  background: var(--ev-observed-bg);
-  border: 1px solid #6397c588; }
-.ev-observed::before { border-radius: 50%; background: currentColor; }
-.ev-inferred  { color: var(--ev-inferred);  background: var(--ev-inferred-bg);
-  border: 1px dotted var(--ev-inferred); }
-.ev-inferred::before { border-radius: 50%; border: 1px solid currentColor;
-  background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
-.ev-confirmed { color: var(--ev-confirmed); background: var(--ev-confirmed-bg);
-  border: 1px solid var(--ev-confirmed); }
-.ev-confirmed::before { width: 5px; height: 9px; margin: 0 2px 2px 1px;
-  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(40deg); }
-.ev-proposed  { color: var(--ev-proposed);  background: var(--ev-proposed-bg);
-  border: 1px dashed var(--text-dim); }
-.ev-proposed::before { border: 1.5px solid currentColor; transform: rotate(45deg);
-  width: 7px; height: 7px; }
-.ev-rejected  { color: var(--ev-rejected);  background: var(--ev-rejected-bg);
-  border: 1px solid var(--ev-rejected); text-decoration: line-through;
-  text-decoration-thickness: 1px; }
-.ev-rejected::before { background:
-  linear-gradient(45deg, transparent 43%, currentColor 43% 57%, transparent 57%),
-  linear-gradient(-45deg, transparent 43%, currentColor 43% 57%, transparent 57%); }
-/* graph / summary confidence labels reuse the same hues */
+/* ---- evidence states ---------------------------------------------------------
+   The badge component itself lives in badge.css (visual asset pack): colour,
+   border pattern and glyph together, in a labelled pill. Here only the graph
+   confidence text label keeps the pack's hues. ------------------------------- */
 .gconf.observed { fill: var(--ev-observed); color: var(--ev-observed); }
 .gconf.inferred { fill: var(--ev-inferred); color: var(--ev-inferred); }
-.gconf.unknown  { fill: var(--mh-text-dim); color: var(--mh-text-dim); }
-.gsum .ev, .gwhy .ev { margin-left: 10px; text-transform: uppercase; }
-.ev-unknown { color: var(--mh-text-dim); background: var(--mh-paper-tint);
-  border: 1px solid var(--mh-border); }
-.ev-unknown::before { border-radius: 50%; border: 1px solid currentColor; }
+.gconf.unknown  { fill: var(--ev-unknown); color: var(--ev-unknown); }
+.gsum .mh-badge, .gwhy .mh-badge { margin-left: 10px; }
 
 /* ---- textures: subtle, decorative, never behind dense data --------------------- */
 .brand-band { position: relative; display: flex; align-items: center; gap: 18px;
@@ -179,9 +153,9 @@ input:focus, select:focus { border-color: var(--mh-amber);
 .gnode.sel .grect { stroke: var(--mh-paper); }
 .gminiv { fill: #c28d4322; stroke: var(--mh-amber); }
 .hypcard { border-left: 2px solid var(--mh-border); }
-.hypcard:has(.ev-confirmed) { border-left-color: var(--mh-green); }
-.hypcard:has(.ev-rejected) { border-left-color: var(--mh-red); opacity: .8; }
-.hypcard:has(.ev-proposed) { border-left: 2px dashed var(--text-faint); }
+.hypcard:has(.mh-badge--confirmed) { border-left-color: var(--mh-green); }
+.hypcard:has(.mh-badge--rejected) { border-left-color: var(--mh-red); opacity: .8; }
+.hypcard:has(.mh-badge--proposed) { border-left: 2px dashed var(--text-faint); }
 td .mono, td.mono { color: var(--mh-blue); }
 
 /* ---- responsive ------------------------------------------------------------------ */

@@ -8,6 +8,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api } from "../lib/bridge";
 import { Sample } from "../lib/types";
 import { AnalysisActions } from "../ui";
+import { EvidenceBadge, EvidenceBadgeSvg } from "../badges";
+import { confidenceBadge } from "../lib/evidence";
 
 // Disassembly workspace, modeled on IDA Pro's disassembly view: a dense
 // functions window, a linear listing with segment:address lines, byte
@@ -955,9 +957,10 @@ export function CodeWorkspace({
           {fn && cfg?.semantics?.functions?.[fn.va] && (
             <div className="gsum">
               <b>{cfg!.semantics.functions[fn.va].summary}</b>
-              <span className={"gconf ev ev-" + cfg!.semantics.functions[fn.va].confidence}>
-                {cfg!.semantics.functions[fn.va].confidence}
-              </span>
+              <EvidenceBadge
+                state={confidenceBadge(cfg!.semantics.functions[fn.va].confidence)}
+                label={cfg!.semantics.functions[fn.va].confidence}
+              />
             </div>
           )}
           {fn && cfg?.semantics && fn.blocks && (
@@ -1104,10 +1107,17 @@ export function CodeWorkspace({
                         {locName(start)}
                       </text>
                       {sem && (
-                        <text x={NODE_W - 7} y={15} textAnchor="end"
-                          className={"gconf " + gn.confidence}>
-                          {gn.confidence}
-                        </text>
+                        <>
+                          <text x={NODE_W - 28} y={15} textAnchor="end"
+                            className={"gconf " + gn.confidence}>
+                            {gn.confidence}
+                          </text>
+                          <EvidenceBadgeSvg
+                            state={confidenceBadge(gn.confidence)}
+                            x={NODE_W - 23}
+                            y={3}
+                          />
+                        </>
                       )}
                       {title && wrapTitle(title, TITLE_CH, 2).map((ln, j) => (
                         <text key={"t" + j} x={9} y={HEAD_H + 10 + j * TITLE_LH}
@@ -1175,9 +1185,11 @@ export function CodeWorkspace({
           {blkSel && cfg?.semantics?.blocks?.[blkSel] && (
             <div className="gwhy">
               <div><b>{cfg!.semantics.blocks[blkSel].title}</b>
-                <span className={"gconf ev ev-" + cfg!.semantics.blocks[blkSel].confidence}>
-                  {cfg!.semantics.blocks[blkSel].confidence}
-                </span></div>
+                <EvidenceBadge
+                  state={confidenceBadge(cfg!.semantics.blocks[blkSel].confidence)}
+                  label={cfg!.semantics.blocks[blkSel].confidence}
+                />
+              </div>
               {evidenceLines(cfg!.semantics.blocks[blkSel]).map((l, i) => (
                 <div key={i} className="gwhyl">{l}</div>
               ))}

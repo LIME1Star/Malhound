@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FIXTURE } from "./lib/fixture";
 import { api } from "./lib/bridge";
 import { Finding, Sample } from "./lib/types";
@@ -12,23 +12,45 @@ import { BehavioralView } from "./views/BehavioralView";
 import { EvidenceView } from "./views/EvidenceView";
 import { Splash } from "./views/Splash";
 import { InvestigationHome } from "./views/InvestigationHome";
-import { IconName } from "./icons";
+import { Icon, IconName } from "./icons";
 import { applyTheme, getTheme, Theme } from "./lib/theme";
 import logoMark from "./assets/logo-mark-t.png";
 
 // The eight PRD workspaces, in investigation order. Each is a thin view
 // over the orchestrator bridge; analysis logic lives in the C core and
-// Python orchestration layers.
+// Python orchestration layers. The icons are the visual pack's workspace
+// set, one per workspace, shown on the workspace tabs.
 const WORKSPACES: { title: string; icon: IconName }[] = [
-  { title: "Investigation Home", icon: "home" },
-  { title: "Binary Explorer", icon: "binary" },
-  { title: "Disassembly", icon: "disasm" },
-  { title: "Control Flow", icon: "graph" },
-  { title: "Runtime Analysis", icon: "runtime" },
-  { title: "Behavioral Analysis", icon: "behavior" },
-  { title: "Evidence Explorer", icon: "evidence" },
-  { title: "Report Viewer", icon: "report" },
+  { title: "Investigation Home", icon: "investigation-home" },
+  { title: "Binary Explorer", icon: "binary-explorer" },
+  { title: "Disassembly", icon: "disassembly" },
+  { title: "Control Flow", icon: "control-flow" },
+  { title: "Runtime Analysis", icon: "runtime-analysis" },
+  { title: "Behavioral Analysis", icon: "behavioural-analysis" },
+  { title: "Evidence Explorer", icon: "evidence-explorer" },
+  { title: "Report Viewer", icon: "report-viewer" },
 ];
+
+// A class that is on for a moment after a value changes: it re-applies a CSS
+// animation (panel change, theme interpolation) without remounting anything.
+function useTransient(dep: unknown, ms: number): boolean {
+  const [on, setOn] = useState(false);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setOn(false);
+    const t = window.setTimeout(() => setOn(true), 0);
+    const off = window.setTimeout(() => setOn(false), ms);
+    return () => {
+      window.clearTimeout(t);
+      window.clearTimeout(off);
+    };
+  }, [dep, ms]);
+  return on;
+}
 
 export default function App() {
   // Fixture mode (static previews/tests) may seed the initial view.
@@ -90,8 +112,13 @@ export default function App() {
 
   useEffect(refresh, [refresh]);
 
+  // Panel change cross-fades the work area only (140ms); the theme switch
+  // interpolates colour for 200ms and nothing else moves.
+  const panelChange = useTransient(ws, 160);
+  const themeChange = useTransient(theme, 220);
+
   return (
-    <div className="shell ida">
+    <div className={"shell ida" + (themeChange ? " mh-theme-transition" : "")}>
       <Splash />
       <div className="titleline">
         <img src={logoMark} alt="" className="tl-logo" />
@@ -109,16 +136,7 @@ export default function App() {
           title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
           aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
         >
-          {theme === "light" ? (
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-              <path d="M13 9.5A5.5 5.5 0 1 1 6.5 3 4.5 4.5 0 0 0 13 9.5z" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-              <circle cx="8" cy="8" r="3" />
-              <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" />
-            </svg>
-          )}
+          <Icon name="theme" size={14} />
           {theme === "light" ? "Dark" : "Light"}
         </button>
       </div>
@@ -131,7 +149,7 @@ export default function App() {
       />
       <NavBand findings={findings} />
       <TabStrip workspaces={WORKSPACES} ws={ws} onNav={setWs} />
-      <main className="workspace">
+      <main className={"workspace" + (panelChange ? " mh-panel-change" : "")}>
         {error && <div className="banner warn">orchestrator: {error}</div>}
         {ws === "Investigation Home" && (
           <InvestigationHome
