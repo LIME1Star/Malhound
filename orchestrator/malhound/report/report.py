@@ -289,17 +289,23 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
             for c in s["coverage"]:
                 cls = {"present": "ok", "missing": "bad"}.get(
                     c["state"], "warn")
+                cell = _esc(c["state"])
+                if c.get("note"):
+                    cell += f"<br><small>{_esc(c['note'])}</small>"
                 p.append(f"<tr><td>{_esc(c['label'])}</td>"
-                         f"<td class='{cls}'>{_esc(c['state'])}</td></tr>")
+                         f"<td class='{cls}'>{cell}</td></tr>")
             p.append("</table>")
             if s.get("coverage_ratio") is not None:
                 uns = s.get("unsupported_stage_count", 0)
+                exp = s.get("experimental_stage_count", 0)
                 p.append(
                     f"<p>Coverage: <b>{s.get('present_stages')}/"
                     f"{s.get('scored_stages')}</b> scored stages present"
                     + (f"; <b>{uns}</b> more stage(s) have no implementation "
                        "for this file type and are not scored, so a full "
                        "ratio does not mean fully analysed" if uns else "")
+                    + (f"; <b>{exp}</b> stage(s) are experimental for this "
+                       "file type and are not scored either" if exp else "")
                     + ".</p>")
             p.append(f"<p>Dynamic evidence: "
                      f"<b>{_esc(s['dynamic_evidence'])}</b></p>")

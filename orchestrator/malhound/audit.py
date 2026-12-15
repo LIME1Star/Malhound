@@ -52,7 +52,18 @@ GENERIC_STAGES = [
 ]
 # Stages with no implementation for that file type: shown, never scored.
 UNSUPPORTED = {
-    "elf": [("pseudoc", "pseudo-C lifting")],
+    "unknown": [],
+}
+# Stages that exist for a file type but are not at parity with the PE path.
+# Shown with their real state and a reason; never scored as present (which
+# would overstate them) and never scored as absent (which would hide them).
+EXPERIMENTAL = {
+    "elf": [(
+        "pseudoc", "pseudo-C lifting (heuristic)",
+        "Lifts the linear listing. Function boundaries come from call "
+        "targets, not from a recursive CFG, so a lifted function can mix "
+        "blocks, stop early or leave blocks unassigned. Experimental: not "
+        "PE parity, and not a reconstruction of the original source.")],
     "unknown": [],
 }
 DECLINE_KINDS = {"unsupported_file"}
@@ -115,6 +126,10 @@ def _coverage(s, findings, present, kinds):
     for stage, label in UNSUPPORTED.get(ftype, []):
         out.append({"stage": stage, "label": label,
                     "state": "unsupported_for_type"})
+    for stage, label, note in EXPERIMENTAL.get(ftype, []):
+        out.append({"stage": stage, "label": label,
+                    "state": "experimental_for_type",
+                    "ran": stage in kinds, "note": note})
     return out
 
 
@@ -152,10 +167,13 @@ def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
             states[h["state"]] = states.get(h["state"], 0) + 1
 
         present_n = sum(1 for c in coverage if c["state"] == "present")
-        # Declined and not-attempted stages stay in the denominator: a
-        # stage that ran but produced nothing is not coverage.
+        # Declined, not-attempted, unsupported and experimental stages stay
+        # out of the denominator: a stage that ran but produced nothing is
+        # not coverage, a stage with no implementation is not a gap the
+        # sample caused, and an experimental stage is neither.
         applicable_n = sum(1 for c in coverage
-                           if c["state"] != "unsupported_for_type")
+                           if c["state"] not in ("unsupported_for_type",
+                                                 "experimental_for_type"))
         samples.append({
             "sample_id": sid,
             "file_name": s["file_name"],
@@ -165,6 +183,8 @@ def audit_investigation(store: Store, inv_id: int) -> dict[str, Any]:
             "present_stages": present_n,
             "unsupported_stage_count": sum(
                 1 for c in coverage if c["state"] == "unsupported_for_type"),
+            "experimental_stage_count": sum(
+                1 for c in coverage if c["state"] == "experimental_for_type"),
             "coverage_ratio": round(present_n / applicable_n, 3)
                               if applicable_n else None,
             "dynamic_evidence": dynamic_state,
