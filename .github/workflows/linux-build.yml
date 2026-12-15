@@ -155,6 +155,16 @@ jobs:
           npm run test:callgraph
           npm run test:evidence
 
+      - name: License gate + generate installer notices (BLD-004)
+        run: |
+          # Full Rust graph via cargo metadata plus the npm tree; fails on
+          # any license outside the allowlist. Emits the notices file the
+          # bundle ships as a resource (tauri.conf.json resources), so this
+          # has to run before the bundle step or Tauri fails on the
+          # missing file. Same gate as windows-build.yml.
+          .venv/bin/python scripts/license_report.py --emit \
+            gui/src-tauri/THIRD-PARTY-NOTICES.txt
+
       - name: Build the Linux bundles (deb, AppImage)
         run: |
           npm --prefix gui run tauri build -- \
