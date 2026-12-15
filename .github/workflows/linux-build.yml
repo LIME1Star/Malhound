@@ -165,19 +165,34 @@ jobs:
           .venv/bin/python scripts/license_report.py --emit \
             gui/src-tauri/THIRD-PARTY-NOTICES.txt
 
-      - name: Build the Linux bundles (deb, AppImage)
+      - name: Build the Debian package (required gate)
         run: |
           npm --prefix gui run tauri build -- \
-            --bundles deb,appimage --config src-tauri/tauri.linux.conf.json
+            --bundles deb --config src-tauri/tauri.linux.conf.json
 
-      - name: Upload the Linux bundles
+      - name: Build the AppImage (best effort)
+        # linuxdeploy is itself an AppImage and needs FUSE, which container
+        # and sandbox environments do not provide, so this bundle can fail
+        # for reasons that say nothing about the Debian package. It stays
+        # non-blocking: the deb step above is the gate.
+        continue-on-error: true
+        run: |
+          npm --prefix gui run tauri build -- \
+            --bundles appimage --config src-tauri/tauri.linux.conf.json
+
+      - name: Upload the Debian package
         uses: actions/upload-artifact@v4
         with:
-          name: malhound-linux-bundles
-          path: |
-            gui/src-tauri/target/release/bundle/deb/*.deb
-            gui/src-tauri/target/release/bundle/appimage/*.AppImage
+          name: malhound-linux-deb
+          path: gui/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
+
+      - name: Upload the AppImage (if it built)
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-linux-appimage
+          path: gui/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: ignore
 
       - name: Record what was built
         run: |
