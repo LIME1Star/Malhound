@@ -449,13 +449,29 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
     attribution["plt"] = len(plt)
     # Symbol-derived boundaries. A defined STT_FUNC symbol is an exact
     # boundary the binary declares about itself, so it outranks a call-target
-    # guess and carries the name and size with it.
+    # guess and carries the name and size with it. Unwind metadata ranks
+    # between the two: the compiler emits an FDE per function, but not every
+    # function has one (PLT stubs and hand-written assembly usually do not).
+    eh = elf.get("eh_frame") or {}
+    for f in eh.get("fdes") or []:
+        va = int(f["start"])
+        if va not in addr_set:
+            continue
+        c = cands.setdefault(va, {"va": f"0x{va:x}", "called_from": []})
+        if c.get("kind") in (None, "call_target"):
+            c["kind"] = "eh_frame"
+            c["note"] = ("Function boundary from the .eh_frame unwind "
+                          "table (FDE). The compiler emits one per "
+                          "function that has unwind info; the size is the "
+                          "FDE's address range.")
+        c["candidate"] = False
+        c["size"] = int(f["size"])
     for s in elf.get("function_symbols") or []:
         va = int(s["addr"], 16)
         if va not in addr_set:
             continue
         c = cands.setdefault(va, {"va": f"0x{va:x}", "called_from": []})
-        if c.get("kind") in (None, "call_target"):
+        if c.get("kind") in (None, "call_target", "eh_frame"):
             c["kind"] = "symbol"
             c["note"] = ("Function boundary and name from " +
                           str(s.get("source")) + ".")
@@ -475,11 +491,11 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
             "not be attributed to an imported name: the target is in a "
             "register, computed, or a GOT slot with no named relocation. "
             "They are counted and left unnamed rather than guessed.")
-    if not sources.get("symbol"):
+    if not sources.get("symbol") and not sources.get("eh_frame"):
         out["limitations"].append(
-            "No defined function symbols: every boundary here is a call "
-            "target or a PLT stub, which is a heuristic and can miss "
-            "functions that are never called directly.")
+            "No function symbols and no usable .eh_frame: every boundary "
+            "here is a call target or a PLT stub, which is a heuristic and "
+            "can miss functions that are never called directly.")
     for ins in insns:
         if _is_branch(ins["mnemonic"]):
             t = _target(ins["operands"])

@@ -355,6 +355,91 @@ def test_defined_function_symbols_give_real_boundaries(tmp_path):
     assert helper["blocks"]
 
 
+@pytest.mark.skipif(not os.path.exists("/bin/ls") or
+                    not shutil.which("readelf"), reason="no /bin/ls/readelf")
+def test_eh_frame_matches_readelf_on_a_real_binary():
+    """The FDE walk must agree with readelf about how many unwind ranges
+    exist and where they start, not just produce plausible-looking ones."""
+    import re
+    import subprocess as sp
+    out = sp.run(["readelf", "--debug-dump=frames", "/bin/ls"],
+                 capture_output=True, text=True).stdout
+    truth = {int(a, 16): int(b, 16) - int(a, 16) for a, b in
+             re.findall(r"pc=([0-9a-f]+)\.\.([0-9a-f]+)", out)}
+    if not truth:
+        pytest.skip("readelf printed no frames for this binary")
+    mine = {f["start"]: f["size"]
+            for f in parse_elf(open("/bin/ls", "rb").read())
+            ["eh_frame"]["fdes"]}
+    assert set(mine) == set(truth)
+    assert all(mine[k] == truth[k] for k in truth)
+
+
+@pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("strip"),
+                    reason="no gcc or strip")
+def test_stripped_binary_gets_boundaries_from_unwind_metadata(tmp_path):
+    from malhound.disasm import disassemble_elf
+    src = tmp_path / "s.c"
+    src.write_text("static int helper(int x){return x+1;}\n"
+                   "int main(void){return helper(2);}\n")
+    exe = tmp_path / "s-elf"
+    subprocess.run(["gcc", "-O0", "-g", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    nm = subprocess.run(["nm", "--defined-only", str(exe)],
+                        capture_output=True, text=True).stdout
+    main_addr = None
+    for ln in nm.splitlines():
+        parts = ln.split()
+        if len(parts) >= 3 and parts[-1] == "main":
+            main_addr = int(parts[0], 16)
+    assert main_addr
+    subprocess.run(["strip", str(exe)], check=True, capture_output=True)
+    data = exe.read_bytes()
+    elf = parse_elf(data)
+    assert elf["eh_frame"]["status"] == "ok"
+    assert any(f["start"] == main_addr for f in elf["eh_frame"]["fdes"])
+    out = disassemble_elf(data)
+    assert out["function_sources"].get("eh_frame", 0) > 0
+    fn = [f for f in out["functions"]
+          if int(f["va"], 16) == main_addr][0]
+    assert fn["kind"] == "eh_frame" and fn.get("size", 0) > 0
+    assert not any("No function symbols and no usable .eh_frame" in x
+                   for x in out["limitations"])
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_malformed_eh_frame_is_bounded_and_reported(tmp_path):
+    """Corrupt unwind metadata must not raise, must not invent a boundary,
+    and must say what it could not read."""
+    from malhound.disasm import disassemble_elf
+    src = tmp_path / "m.c"
+    src.write_text("int main(void){return 0;}\n")
+    exe = tmp_path / "m-elf"
+    subprocess.run(["gcc", "-O0", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    data = bytearray(exe.read_bytes())
+    sec = next(s for s in parse_elf(bytes(data))["sections"]
+               if s["name"] == ".eh_frame")
+    off = int(sec["offset"], 16)
+    # A 64-bit length marker the parser does not implement, at the first
+    # record after the CIE.
+    struct.pack_into("<I", data, off + 24, 0xFFFFFFFF)
+    elf = parse_elf(bytes(data))
+    eh = elf["eh_frame"]
+    assert eh["status"] == "partial"
+    assert eh["limitations"]
+    assert all(isinstance(f["start"], int) for f in eh["fdes"])
+    out = disassemble_elf(bytes(data))
+    assert out["functions"]
+
+
+def test_missing_eh_frame_is_stated_not_assumed():
+    elf = parse_elf(make_elf32_arm())
+    assert elf["eh_frame"]["status"] == "absent"
+    assert elf["eh_frame"]["fdes"] == []
+    assert elf["eh_frame"]["limitations"]
+
+
 def test_got_slot_attribution_needs_an_exact_named_relocation():
     """A PLT-less call is named only when the computed slot matches a named
     dynamic relocation; anything else is counted, never guessed."""
@@ -407,7 +492,10 @@ def test_plt_less_binary_names_its_calls_and_counts_the_rest(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("strip"),
                     reason="no gcc or strip")
-def test_stripped_elf_says_boundaries_are_heuristic(tmp_path):
+def test_stripped_elf_falls_back_to_unwind_metadata_not_just_guesses(tmp_path):
+    """Stripping removes symbols, not .eh_frame: the boundaries that remain
+    come from the unwind table, and the heuristic limitation is not claimed
+    when it does not apply."""
     from malhound.disasm import disassemble_elf
     src = tmp_path / "t.c"
     src.write_text("int main(void){return 0;}\n")
@@ -417,5 +505,14 @@ def test_stripped_elf_says_boundaries_are_heuristic(tmp_path):
     subprocess.run(["strip", str(exe)], check=True, capture_output=True)
     out = disassemble_elf(exe.read_bytes())
     assert out["function_sources"].get("symbol", 0) == 0
+    assert out["function_sources"].get("eh_frame", 0) > 0
+    assert not any("call target or a PLT stub" in x
+                   for x in out["limitations"])
+
+
+def test_without_symbols_or_unwind_metadata_the_heuristic_is_stated():
+    from malhound.disasm import disassemble_elf
+    out = disassemble_elf(make_elf32_arm())
+    assert out["function_sources"].get("eh_frame", 0) == 0
     assert any("call target or a PLT stub" in x
                for x in out["limitations"])
