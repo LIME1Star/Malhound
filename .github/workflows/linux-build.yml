@@ -2,9 +2,12 @@
 #
 # Scope, honestly:
 #   linux-test    builds the C17 core and runs the full Python suite on the
-#                 distribution targets. The C core and the Python suite were
-#                 verified by hand on Ubuntu 22.04 (x86_64, Python 3.10.12,
-#                 GCC 11): 432 passed, ctest green.
+#                 distribution targets. The C core, ctest and the Python suite
+#                 were verified by hand in a clean Debian 12 (bookworm) root
+#                 filesystem: gcc 12.2.0, CMake, Python 3.11.2, 428 passed and
+#                 6 skipped (3 need node for the Frida script check, 2 need a
+#                 zip binary, 1 needs a .plt.sec in the system /bin/ls). On
+#                 Ubuntu 22.04 (gcc 11.4.0, Python 3.10.12): 434 passed.
 #   linux-package freezes the orchestrator sidecar with PyInstaller, runs
 #                 scripts/smoke_test.py against the frozen binary, then builds
 #                 the Tauri desktop bundle for .deb and AppImage. The freeze
@@ -42,6 +45,20 @@ jobs:
     container:
       image: ${{ matrix.image }}
     steps:
+      # actions/checkout runs inside the container image, and none of these
+      # images ship git, so it has to be installed before checkout or the
+      # job dies before it starts. This is the one step that has to come
+      # first.
+      - name: Install git inside the distro image (Debian family)
+        if: matrix.name != 'arch-latest'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+
+      - name: Install git inside the distro image (Arch)
+        if: matrix.name == 'arch-latest'
+        run: pacman -Sy --noconfirm --needed git ca-certificates
+
       - uses: actions/checkout@v4
 
       - name: Install build dependencies (Debian family)
