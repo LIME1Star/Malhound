@@ -320,6 +320,43 @@ def parse_elf(data: bytes) -> dict[str, Any]:
                 "got": r_off, "sym": sym,
                 "name": dyn_names[sym] if sym < len(dyn_names) else ""})
     out["plt_relocs"] = plt_relocs
+    # Dynamic relocations that name a symbol. These are the only sound way to
+    # attribute a call that goes straight through the GOT (PLT-less binaries,
+    # -fno-plt, hand-written stubs) without guessing at the target.
+    got_relocs: list[dict[str, Any]] = []
+    got_types = {
+        "x86_64": {6: "GLOB_DAT", 7: "JUMP_SLOT"},
+        "x86": {6: "GLOB_DAT", 7: "JUMP_SLOT"},
+        "aarch64": {1025: "GLOB_DAT", 1026: "JUMP_SLOT"},
+        "arm": {21: "GLOB_DAT", 22: "JUMP_SLOT"},
+        "mips": {126: "GLOB_DAT", 127: "JUMP_SLOT"},
+    }.get(out.get("machine"), {})
+    for i, (n, t, fl, addr, off, sz, link) in enumerate(raw_secs):
+        if t not in (4, 9):
+            continue
+        nm = sections[i]["name"] if i < len(sections) else ""
+        if nm not in (".rel.dyn", ".rela.dyn"):
+            continue
+        rela = t == 4
+        esz = (24 if rela else 16) if is64 else (12 if rela else 8)
+        for k in range(min(sz // esz, MAX_SYMBOLS)):
+            o = off + k * esz
+            if o + esz > len(data):
+                anomaly("warning", "Dynamic relocation table runs past end "
+                        "of file.", o)
+                break
+            if is64:
+                r_off, r_info = struct.unpack_from(e + "QQ", data, o)
+                r_type, sym = r_info & 0xFFFFFFFF, r_info >> 32
+            else:
+                r_off, r_info = struct.unpack_from(e + "II", data, o)
+                r_type, sym = r_info & 0xFF, r_info >> 8
+            kind = got_types.get(r_type)
+            if not kind or sym >= len(dyn_names) or not dyn_names[sym]:
+                continue
+            got_relocs.append({"offset": hex(r_off), "type": kind,
+                               "name": dyn_names[sym]})
+    out["got_relocs"] = got_relocs
     out["imports"] = imports
     out["exports"] = exports
     out["symtab_symbols"] = local_syms

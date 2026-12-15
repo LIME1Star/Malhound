@@ -101,7 +101,13 @@ What works (tested on crafted files and on real benign system ELFs, not yet on a
 
 Known limits:
 - ARM Thumb code is decoded as ARM and shows as garbage or gaps. MIPS delay slots are not modelled.
-- ELF has no recursive CFG and no pseudo-C quality of the PE path. The graph shown for ELF is built from the linear sweep: function membership is address-range based, indirect branches and PLT stubs have no edges.
+- ELF has no recursive CFG and no pseudo-C quality of the PE path. The graph shown for ELF is built
+  from the linear sweep: a function's blocks are the ones inside its declared symbol size when it has
+  one, otherwise the range up to the next function start. Indirect branches have no edges. Calls are
+  named where the metadata proves the target: PLT stubs from the PLT relocation table, and PLT-less
+  calls (`-fno-plt`, hand-written stubs) only when the computed GOT slot matches a named dynamic
+  relocation exactly. Anything else is counted as an unresolved indirect call and left unnamed;
+  calls to an import with no body in the file are listed on their block as external calls.
 - Stripped binaries have no local function names. Function boundaries and names come from
 defined function symbols (`.symtab`, or exported `.dynsym` entries) when the binary has them;
 otherwise they come from call targets and PLT stubs, which is a heuristic and can miss

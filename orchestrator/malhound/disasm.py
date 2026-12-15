@@ -7,6 +7,7 @@ is explicit: heuristic function boundaries are never presented as guaranteed.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import capstone
@@ -239,6 +240,52 @@ def _elf_capstone(elf: dict[str, Any]):
 
 _CALLS = {"call", "bl", "blx", "jal", "jalr", "bal"}
 
+# A call through the GOT is written by the compiler as a call to a
+# rip-relative slot, e.g. `call qword ptr [rip + 0x2f8b]` on x86-64. Only
+# that exact form is attributed, and only when the computed slot matches a
+# named dynamic relocation; anything else stays unnamed.
+_RIP_SLOT = re.compile(r"\[rip ([+-]) 0x([0-9a-fA-F]+)\]")
+
+
+def attribute_got_calls(insns: list[dict[str, Any]],
+                        elf: dict[str, Any]) -> dict[str, int]:
+    """Name PLT-less calls from the dynamic relocation table.
+
+    Defensive rules: the slot address must be computed from the instruction
+    itself (va + size + displacement), it must match a relocation offset
+    exactly, and that relocation must carry a symbol name. A call through a
+    register, a computed target, or a slot with no named relocation is
+    counted as unresolved and left unnamed.
+    """
+    slots: dict[int, str] = {}
+    for r in elf.get("got_relocs") or []:
+        try:
+            slots[int(r["offset"], 16)] = r["name"]
+        except (KeyError, TypeError, ValueError):
+            continue
+    resolved = unresolved = 0
+    for ins in insns:
+        if ins.get("mnemonic") not in _CALLS:
+            continue
+        if ins.get("callee"):
+            continue
+        ops = str(ins.get("operands") or "")
+        m = _RIP_SLOT.search(ops)
+        if not m:
+            if "[" in ops or "*" in ops or ops.startswith("r"):
+                unresolved += 1
+            continue
+        disp = int(m.group(2), 16) * (1 if m.group(1) == "+" else -1)
+        slot = int(ins["va"], 16) + int(ins["size"]) + disp
+        name = slots.get(slot)
+        if name:
+            ins["callee"] = name
+            ins["callee_source"] = "got"
+            resolved += 1
+        else:
+            unresolved += 1
+    return {"got": resolved, "unresolved_indirect": unresolved}
+
 
 def _target(ops: str) -> int | None:
     last = ops.split(",")[-1].strip().lstrip("#").strip()
@@ -388,6 +435,9 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
             t = _target(ins["operands"])
             if t in plt:
                 ins["callee"] = plt[t] + "@plt"
+                ins["callee_source"] = "plt"
+    attribution = attribute_got_calls(insns, elf)
+    attribution["plt"] = len(plt)
     # Symbol-derived boundaries. A defined STT_FUNC symbol is an exact
     # boundary the binary declares about itself, so it outranks a call-target
     # guess and carries the name and size with it.
@@ -409,6 +459,13 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
     for c in out["functions"]:
         sources[c["kind"]] = sources.get(c["kind"], 0) + 1
     out["function_sources"] = sources
+    out["call_attribution"] = attribution
+    if attribution.get("unresolved_indirect"):
+        out["limitations"].append(
+            f"{attribution['unresolved_indirect']} indirect call(s) could "
+            "not be attributed to an imported name: the target is in a "
+            "register, computed, or a GOT slot with no named relocation. "
+            "They are counted and left unnamed rather than guessed.")
     if not sources.get("symbol"):
         out["limitations"].append(
             "No defined function symbols: every boundary here is a call "
@@ -493,7 +550,9 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                               "mnemonic": x["mnemonic"],
                               "operands": x["operands"],
                               **({"callee": x["callee"]}
-                                 if "callee" in x else {})}
+                                 if "callee" in x else {}),
+                              **({"callee_source": x["callee_source"]}
+                                 if "callee_source" in x else {})}
                              for x in body]}
     edges: list[dict[str, str]] = []
     starts = sorted(blocks)
@@ -506,12 +565,15 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                       nxt == int(last["va"], 16) + len(bytes.fromhex(
                           last["bytes"])))
 
-        def e(to, kind):
-            edges.append({"from": f"0x{st:x}", "to": f"0x{to:x}",
-                          "type": kind})
+        def e(to, kind, label=None):
+            row = {"from": f"0x{st:x}", "to": f"0x{to:x}",
+                   "type": kind}
+            if label:
+                row["callee"] = label
+            edges.append(row)
         if mn in _CALLS:
             if tgt in blocks:
-                e(tgt, "call")
+                e(tgt, "call", last.get("callee"))
             if contiguous:
                 e(nxt, "fallthrough")
         elif mn in _UNCOND:
@@ -526,6 +588,29 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                 e(nxt, "cond_false")
         elif contiguous:
             e(nxt, "fallthrough")
+    # A call that names an import has no body in this file, so there is no
+    # block to draw an edge to. Listing it on the block keeps the fact
+    # visible instead of dropping it between an edge and a limitation.
+    for st, b in blocks.items():
+        ext = []
+        for x in b["instructions"]:
+            name = x.get("callee")
+            if not name:
+                continue
+            t = _target(x.get("operands") or "")
+            if t is not None and t in blocks:
+                continue
+            ext.append({"name": name,
+                        "source": x.get("callee_source", "direct"),
+                        "va": x["va"]})
+        if ext:
+            b["external_calls"] = ext
+    n_ext = sum(len(b.get("external_calls") or []) for b in blocks.values())
+    if n_ext:
+        limits.append(
+            f"{n_ext} call(s) resolve to an imported name that has no body "
+            "in this file; they are listed on their block as external "
+            "calls rather than drawn as edges.")
     funcs = sorted(lin["functions"], key=lambda f: int(f["va"], 16))
     fstarts = [int(f["va"], 16) for f in funcs]
     out_funcs = []

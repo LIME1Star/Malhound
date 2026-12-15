@@ -309,6 +309,56 @@ def test_defined_function_symbols_give_real_boundaries(tmp_path):
     assert helper["blocks"]
 
 
+def test_got_slot_attribution_needs_an_exact_named_relocation():
+    """A PLT-less call is named only when the computed slot matches a named
+    dynamic relocation; anything else is counted, never guessed."""
+    from malhound.disasm import attribute_got_calls
+    insn = {"va": "0x1000", "size": 6, "mnemonic": "call",
+            "operands": "qword ptr [rip + 0x10]"}
+    hit = dict(insn)
+    attribute_got_calls([hit], {"got_relocs": [
+        {"offset": "0x1016", "name": "puts", "type": "GLOB_DAT"}]})
+    assert hit["callee"] == "puts" and hit["callee_source"] == "got"
+
+    miss = dict(insn)
+    counts = attribute_got_calls([miss], {"got_relocs": [
+        {"offset": "0x9999", "name": "puts", "type": "GLOB_DAT"}]})
+    assert "callee" not in miss
+    assert counts == {"got": 0, "unresolved_indirect": 1}
+
+    bare = dict(insn)
+    assert attribute_got_calls([bare], {}) == {"got": 0,
+                                               "unresolved_indirect": 1}
+    assert "callee" not in bare
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_plt_less_binary_names_its_calls_and_counts_the_rest(tmp_path):
+    from malhound.disasm import disassemble_elf, elf_cfg
+    src = tmp_path / "g.c"
+    src.write_text("#include <stdio.h>\n"
+                   "int f(int (*p)(const char*)){return p(\"x\");}\n"
+                   "int main(void){puts(\"hi\"); return f(puts);}\n")
+    exe = tmp_path / "g-elf"
+    subprocess.run(["gcc", "-O2", "-fno-plt", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    data = exe.read_bytes()
+    out = disassemble_elf(data)
+    calls = [i for i in out["_instructions"]
+             if i["mnemonic"].startswith("call")]
+    got = [i for i in calls if i.get("callee_source") == "got"]
+    assert got and any(i["callee"] == "puts" for i in got)
+    reg = [i for i in calls if i["operands"] == "rax"]
+    assert reg and all("callee" not in i for i in reg)
+    assert out["call_attribution"]["unresolved_indirect"] >= 1
+    assert any("could not be attributed" in x for x in out["limitations"])
+
+    cfg = elf_cfg(data)
+    ext = [c for b in cfg["blocks"] for c in (b.get("external_calls") or [])]
+    assert any(c["name"] == "puts" and c["source"] == "got" for c in ext)
+    assert any("no body in this file" in x for x in cfg["limitations"])
+
+
 @pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("strip"),
                     reason="no gcc or strip")
 def test_stripped_elf_says_boundaries_are_heuristic(tmp_path):
