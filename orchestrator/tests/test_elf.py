@@ -248,9 +248,6 @@ def _run_elf_static(tmp_path, monkeypatch, data: bytes):
 
 def test_elf_static_run_records_the_work_it_actually_did(tmp_path,
                                                         monkeypatch):
-    """An ELF run used to write "skipped" for all seven stages while the
-    pipeline did the work under those same names, so the run row and the
-    audit table told a reader nothing ran (MH1-STA-004)."""
     states, details = _run_elf_static(tmp_path, monkeypatch,
                                       make_elf32_arm())
     assert states["structure"] == "completed"
@@ -262,6 +259,55 @@ def test_elf_static_run_records_the_work_it_actually_did(tmp_path,
     assert states["decode"] in ("completed", "completed_empty")
     assert "skipped" not in states.values()
     assert "ELF32 arm" in details["structure"]
+
+
+def test_capability_matrix_states_every_feature_with_a_reason(tmp_path,
+                                                             monkeypatch):
+    """What this build can do for this exact ELF is recorded once, with a
+    reason per feature, instead of being inferred by each reader."""
+    import threading
+
+    from malhound.analysis.static_analysis import run_static_analysis
+    from malhound.db import Store
+    from malhound.jobs import JobContext
+    from malhound.samples import import_sample
+
+    monkeypatch.setenv("MALHOUND_EXPERIMENTAL_ELF", "1")
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("m")
+    f = tmp_path / "m.elf"
+    f.write_bytes(make_elf32_arm())
+    sid = import_sample(store, inv, f)
+    ctx = JobContext(store, store.job_create("static", "sample", sid),
+                     threading.Event())
+    run_static_analysis(store, ctx, sid)
+    row = [x for x in store.findings_for(sid)
+           if x["kind"] == "capability_matrix"]
+    assert len(row) == 1
+    m = row[0]["data"]
+    assert (m["format"], m["machine"], m["class"]) == ("elf", "arm", 32)
+    states = {r["feature"]: r["state"] for r in m["features"]}
+    assert states["disassembly"] == "supported"
+    assert states["control-flow graph"] == "experimental"
+    assert states["behaviour labels"] == "unsupported"
+    assert states["dynamic analysis"] == "unsupported"
+    assert all(r["note"] for r in m["features"])
+    store.close()
+
+
+def test_capability_matrix_marks_an_undecoded_architecture_unsupported():
+    """A RISC-V ELF has structure support and no decoder; the matrix says
+    so rather than leaving a reader to discover it from an empty listing."""
+    from malhound.analysis.elf_analysis import _capability_matrix
+    d = bytearray(make_elf32_arm())
+    struct.pack_into("<H", d, 18, 243)  # e_machine = EM_RISCV
+    m = _capability_matrix(parse_elf(bytes(d)))
+    states = {r["feature"]: r["state"] for r in m["features"]}
+    assert m["machine"] == "riscv" or states["disassembly"] == "unsupported"
+    assert states["disassembly"] == "unsupported"
+    note = [r["note"] for r in m["features"]
+            if r["feature"] == "disassembly"][0]
+    assert "not supported" in note or "decoder" in note
 
 
 def test_malformed_elf_names_the_stages_it_could_not_do(tmp_path,

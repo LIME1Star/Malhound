@@ -240,6 +240,15 @@ def _elf_capstone(elf: dict[str, Any]):
 
 _CALLS = {"call", "bl", "blx", "jal", "jalr", "bal"}
 
+
+def elf_disassembly_support(elf: dict[str, Any]) -> tuple[bool, str | None]:
+    """Whether this ELF's architecture has a decoder wired in, and why not.
+
+    Public wrapper so the capability report and the disassembler cannot
+    disagree about which architectures are supported."""
+    cs, why = _elf_capstone(elf)
+    return (cs is not None, why)
+
 # A call through the GOT is written by the compiler as a call to a
 # rip-relative slot, e.g. `call qword ptr [rip + 0x2f8b]` on x86-64. Only
 # that exact form is attributed, and only when the computed slot matches a
