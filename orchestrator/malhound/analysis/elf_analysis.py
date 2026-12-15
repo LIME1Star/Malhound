@@ -22,8 +22,29 @@ IOC_NOTE = ("extracted from static strings; a string that looks like an "
             "indicator is not evidence it was used at runtime")
 
 
+def _begin(stages, name: str) -> bool:
+    """Start a stage on the run row when the caller supplied one.
+
+    The ELF pipeline used to record every stage as "skipped" because the
+    run row only knew the PE vocabulary. It does the same work under the
+    same stage names, so it records them instead of leaving a reader to
+    believe nothing ran.
+    """
+    if stages is not None and name in stages.left:
+        stages.begin(name)
+        return True
+    return False
+
+
+def _end(stages, name: str, started: bool, status: str = "completed",
+         detail: str = "") -> None:
+    if started:
+        stages.end(status, detail)
+
+
 def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
-                      data: bytes) -> None:
+                      data: bytes, stages=None) -> None:
+    started = _begin(stages, "strings")
     ctx.progress(0.6, "extracting strings")
     strings = extract_strings(data)
     classified: dict[str, int] = {}
@@ -35,6 +56,9 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
                       {"artifact": art.name, "count": len(strings),
                        "by_classification": classified,
                        "note": STRINGS_NOTE})
+    _end(stages, "strings", started, "completed",
+         f"{len(strings)} strings")
+    started = _begin(stages, "iocs")
     filtered: list = []
     raw = extract_iocs([s.value for s in strings], filtered)
     store.add_finding(sid, "iocs", "static_iocs", {
@@ -43,7 +67,10 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
         "note": IOC_NOTE + "; loopback and wildcard/broadcast values are "
                            "listed under 'filtered', not dropped silently"})
     _notable_strings(store, sid, strings)
+    _end(stages, "iocs", started, "completed",
+         f"{sum(len(v) for v in raw.values())} indicators")
     ctx.check_canceled()
+    started = _begin(stages, "decode")
     ctx.progress(0.85, "encoded-string recovery")
     hits = xor_single_byte(data)
     store.add_finding(sid, "strings", "decoded_strings", {
@@ -62,6 +89,9 @@ def _strings_iocs_xor(store: Store, ctx: JobContext, sid: int,
     if hits:
         (store.root / "artifacts" / f"sample-{sid}-xor-strings.json"
          ).write_text(json.dumps(hits), encoding="utf-8")
+    _end(stages, "decode", started,
+         "completed" if hits else "completed_empty",
+         f"{len(hits)} single-byte XOR candidates")
 
 
 def run_elf_rules(store: Store, sid: int, data: bytes, elf: dict) -> dict:
@@ -97,8 +127,9 @@ def run_elf_rules(store: Store, sid: int, data: bytes, elf: dict) -> dict:
 
 
 def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
-                     data: bytes) -> None:
+                     data: bytes, stages=None) -> None:
     ctx.progress(0.2, "parsing ELF structure")
+    started = _begin(stages, "structure")
     elf = parse_elf(data)
     store.add_finding(sid, "structure", "elf_parse_status", {
         "status": elf["status"], "anomaly_count": len(elf["anomalies"])})
@@ -108,6 +139,16 @@ def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
             "status": elf["status"], "anomalies": elf["anomalies"],
             "note": "ELF header unreadable; structure was not analysed. "
                     "Generic string/IOC stages still ran."})
+        _end(stages, "structure", started, "completed",
+             f"ELF header unreadable ({elf['status']}); structure not "
+             "analysed")
+        # Name the stages that had nothing to work on instead of letting
+        # them read as "not run" with no reason.
+        for name, why in (
+                ("imports", "no ELF header: no dynamic symbols to index"),
+                ("exports", "no ELF header: no exported symbols"),
+                ("entropy", "no ELF header: no section layout to score")):
+            _end(stages, name, _begin(stages, name), "skipped", why)
     else:
         art = store.root / "artifacts" / f"sample-{sid}-structure.json"
         art.write_text(json.dumps(elf, indent=1), encoding="utf-8")
@@ -122,11 +163,25 @@ def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
             "imports": len(elf["imports"]),
             "exports": len(elf["exports"]),
             "needed": elf["needed"]})
+        _end(stages, "structure", started, "completed",
+             f"ELF{elf.get('class')} {elf.get('machine')}: "
+             f"{len(elf['sections'])} sections, {len(elf['segments'])} "
+             "segments")
         ctx.progress(0.4, "indexing dynamic symbols")
+        started_i = _begin(stages, "imports")
         for imp in elf["imports"]:
             store.add_finding(sid, "imports", "imported_symbol", imp)
+        _end(stages, "imports", started_i,
+             "completed" if elf["imports"] else "completed_empty",
+             f"{len(elf['imports'])} dynamic imports from "
+             f"{len(elf['needed'])} needed libraries")
+        started_e = _begin(stages, "exports")
         for exp in elf["exports"]:
             store.add_finding(sid, "exports", "exported_symbol", exp)
+        _end(stages, "exports", started_e,
+             "completed" if elf["exports"] else "completed_empty",
+             f"{len(elf['exports'])} exported symbols")
+        started_n = _begin(stages, "entropy")
         store.add_finding(sid, "entropy", "entropy_summary", {
             "file_entropy": elf.get("file_entropy"),
             "sections": [{"name": s["name"], "size": s["size"],
@@ -136,8 +191,10 @@ def run_elf_analysis(store: Store, ctx: JobContext, sid: int,
             "explanation": "Shannon entropy per section; high values "
                            "suggest compression or encryption but are "
                            "an indicator, not proof of packing."})
+        _end(stages, "entropy", started_n, "completed",
+             f"file entropy {elf.get('file_entropy')}")
     ctx.check_canceled()
-    _strings_iocs_xor(store, ctx, sid, data)
+    _strings_iocs_xor(store, ctx, sid, data, stages)
     if "class" in elf:
         run_elf_rules(store, sid, data, elf)
     ok = elf["status"] == "ok"

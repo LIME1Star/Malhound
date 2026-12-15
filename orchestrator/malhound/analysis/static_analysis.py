@@ -98,9 +98,7 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
                          "is disabled (see the structure finding)")
             return
         from .elf_analysis import run_elf_analysis
-        st.skip_rest("ELF file: handled by the ELF pipeline, whose stages "
-                     "are not yet individually instrumented")
-        run_elf_analysis(store, ctx, sample_id, data)
+        run_elf_analysis(store, ctx, sample_id, data, st)
         store.add_finding(sample_id, "structure", "experimental_notice",
                           {"experimental": True,
                            "note": "ELF analysis is experimental: outside "

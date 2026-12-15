@@ -217,3 +217,60 @@ def test_elf_cfg_coverage_has_real_fraction_not_zero_default():
     assert c["executable_bytes"] > 0 and c["reached_bytes"] > 0
     assert 0 < c["reached_fraction"] <= 1
     assert "not recursive reachability" in c["note"]
+
+
+def _run_elf_static(tmp_path, monkeypatch, data: bytes):
+    import threading
+
+    from malhound.analysis.static_analysis import run_static_analysis
+    from malhound.db import Store
+    from malhound.jobs import JobContext
+    from malhound.samples import import_sample
+
+    monkeypatch.setenv("MALHOUND_EXPERIMENTAL_ELF", "1")
+    store = Store(tmp_path / "data")
+    inv = store.create_investigation("elf")
+    f = tmp_path / "sample.bin"
+    f.write_bytes(data)
+    sid = import_sample(store, inv, f)
+    ctx = JobContext(store, store.job_create("static", "sample", sid),
+                     threading.Event())
+    run_static_analysis(store, ctx, sid)
+    rid = store.runs_for(sid, "static")[-1]["id"]
+    st = store.stage_statuses(rid)
+    states = {k: v["status"] for k, v in st.items()}
+    details = {k: v.get("detail", "") for k, v in st.items()}
+    store.close()
+    return states, details
+
+
+def test_elf_static_run_records_the_work_it_actually_did(tmp_path,
+                                                        monkeypatch):
+    """An ELF run used to write "skipped" for all seven stages while the
+    pipeline did the work under those same names, so the run row and the
+    audit table told a reader nothing ran (MH1-STA-004)."""
+    states, details = _run_elf_static(tmp_path, monkeypatch,
+                                      make_elf32_arm())
+    assert states["structure"] == "completed"
+    assert states["imports"] in ("completed", "completed_empty")
+    assert states["exports"] in ("completed", "completed_empty")
+    assert states["entropy"] == "completed"
+    assert states["strings"] == "completed"
+    assert states["iocs"] == "completed"
+    assert states["decode"] in ("completed", "completed_empty")
+    assert "skipped" not in states.values()
+    assert "ELF32 arm" in details["structure"]
+
+
+def test_malformed_elf_names_the_stages_it_could_not_do(tmp_path,
+                                                       monkeypatch):
+    """An unreadable header is a recorded outcome with a reason, not a
+    silent "not run" and not a crash."""
+    states, details = _run_elf_static(
+        tmp_path, monkeypatch, b"\x7fELF" + bytes([9, 9]) + b"\0" * 60)
+    assert states["structure"] == "completed"
+    assert states["imports"] == "skipped"
+    assert states["exports"] == "skipped"
+    assert states["entropy"] == "skipped"
+    assert "no ELF header" in details["imports"]
+    assert states["strings"] == "completed"
