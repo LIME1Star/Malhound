@@ -102,7 +102,10 @@ What works (tested on crafted files and on real benign system ELFs, not yet on a
 Known limits:
 - ARM Thumb code is decoded as ARM and shows as garbage or gaps. MIPS delay slots are not modelled.
 - ELF has no recursive CFG and no pseudo-C quality of the PE path. The graph shown for ELF is built from the linear sweep: function membership is address-range based, indirect branches and PLT stubs have no edges.
-- Stripped binaries have no local function names.
+- Stripped binaries have no local function names. Function boundaries and names come from
+defined function symbols (`.symtab`, or exported `.dynsym` entries) when the binary has them;
+otherwise they come from call targets and PLT stubs, which is a heuristic and can miss
+functions that are never called directly.
 - No YARA rules exist for ELF. Capability matching uses the 18 ELF indicator rules in
   `orchestrator/malhound/rules/capa/elf/indicators.yaml` (imports, strings, stripped/UPX markers).
 - `.deb` members compressed with zstd are listed but not analysed (reported as such).

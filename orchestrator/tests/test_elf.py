@@ -1,7 +1,9 @@
 """ELF reader: crafted files, real system ELFs, and hostile mutations."""
 import os
 import random
+import shutil
 import struct
+import subprocess
 
 import pytest
 
@@ -264,8 +266,6 @@ def test_elf_static_run_records_the_work_it_actually_did(tmp_path,
 
 def test_malformed_elf_names_the_stages_it_could_not_do(tmp_path,
                                                        monkeypatch):
-    """An unreadable header is a recorded outcome with a reason, not a
-    silent "not run" and not a crash."""
     states, details = _run_elf_static(
         tmp_path, monkeypatch, b"\x7fELF" + bytes([9, 9]) + b"\0" * 60)
     assert states["structure"] == "completed"
@@ -274,3 +274,52 @@ def test_malformed_elf_names_the_stages_it_could_not_do(tmp_path,
     assert states["entropy"] == "skipped"
     assert "no ELF header" in details["imports"]
     assert states["strings"] == "completed"
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_defined_function_symbols_give_real_boundaries(tmp_path):
+    """A defined STT_FUNC symbol is an exact boundary the binary declares
+    about itself, and it outranks a call-target guess."""
+    from malhound.disasm import disassemble_elf, elf_cfg
+    src = tmp_path / "t.c"
+    src.write_text("static int helper(int x){return x*3+1;}\n"
+                   "int main(void){return helper(4);}\n")
+    exe = tmp_path / "t-elf"
+    subprocess.run(["gcc", "-O0", "-g", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    data = exe.read_bytes()
+
+    syms = {s["name"]: s for s in parse_elf(data)["function_symbols"]}
+    assert {"main", "helper"} <= set(syms)
+    assert int(syms["helper"]["size"]) > 0
+
+    out = disassemble_elf(data)
+    named = {f.get("name"): f for f in out["functions"] if f.get("name")}
+    assert "main" in named and "helper" in named
+    assert named["helper"]["kind"] == "symbol"
+    assert named["helper"]["candidate"] is False
+    assert out["function_sources"]["symbol"] >= 2
+    # The address the symbol table gives is the address we report.
+    assert int(named["main"]["va"], 16) == int(syms["main"]["addr"], 16)
+
+    cfg = elf_cfg(data)
+    helper = [f for f in cfg["functions"]
+              if f.get("name") == "helper"][0]
+    assert helper["boundary"] == "symbol_size"
+    assert helper["blocks"]
+
+
+@pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("strip"),
+                    reason="no gcc or strip")
+def test_stripped_elf_says_boundaries_are_heuristic(tmp_path):
+    from malhound.disasm import disassemble_elf
+    src = tmp_path / "t.c"
+    src.write_text("int main(void){return 0;}\n")
+    exe = tmp_path / "t-elf"
+    subprocess.run(["gcc", "-O0", "-g", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    subprocess.run(["strip", str(exe)], check=True, capture_output=True)
+    out = disassemble_elf(exe.read_bytes())
+    assert out["function_sources"].get("symbol", 0) == 0
+    assert any("call target or a PLT stub" in x
+               for x in out["limitations"])

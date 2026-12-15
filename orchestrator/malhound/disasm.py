@@ -388,7 +388,32 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
             t = _target(ins["operands"])
             if t in plt:
                 ins["callee"] = plt[t] + "@plt"
+    # Symbol-derived boundaries. A defined STT_FUNC symbol is an exact
+    # boundary the binary declares about itself, so it outranks a call-target
+    # guess and carries the name and size with it.
+    for s in elf.get("function_symbols") or []:
+        va = int(s["addr"], 16)
+        if va not in addr_set:
+            continue
+        c = cands.setdefault(va, {"va": f"0x{va:x}", "called_from": []})
+        if c.get("kind") in (None, "call_target"):
+            c["kind"] = "symbol"
+            c["note"] = ("Function boundary and name from " +
+                          str(s.get("source")) + ".")
+        c["candidate"] = False
+        c["name"] = c.get("name") or s["name"]
+        if s.get("size"):
+            c["size"] = s["size"]
     out["functions"] = [cands[k] for k in sorted(cands)]
+    sources: dict[str, int] = {}
+    for c in out["functions"]:
+        sources[c["kind"]] = sources.get(c["kind"], 0) + 1
+    out["function_sources"] = sources
+    if not sources.get("symbol"):
+        out["limitations"].append(
+            "No defined function symbols: every boundary here is a call "
+            "target or a PLT stub, which is a heuristic and can miss "
+            "functions that are never called directly.")
     for ins in insns:
         if _is_branch(ins["mnemonic"]):
             t = _target(ins["operands"])
@@ -425,8 +450,8 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
         "Linear sweep with branch-target leaders; indirect branches and "
         "PLT/GOT calls are unresolved. Exploration support, not a CFG. "
         "No recursive disassembly: pseudo-C lifts this listing at stage 2, "
-        "but its function boundaries come from call targets, not from a "
-        "recursive CFG.")
+        "but its function boundaries come from declared function symbols "
+        "where the binary has them and from call targets otherwise.")
     out["_instructions"] = insns
     return out
 
@@ -507,12 +532,30 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
     for k, f in enumerate(funcs):
         lo = fstarts[k]
         hi = fstarts[k + 1] if k + 1 < len(funcs) else 1 << 64
+        boundary = "next_function_start"
+        size = int(f.get("size") or 0)
+        if size > 0 and lo + size <= hi:
+            # A declared symbol size is the binary's own statement about
+            # where this function ends; prefer it over the next start.
+            hi = lo + size
+            boundary = "symbol_size"
         out_funcs.append({
-            **f, "blocks": [f"0x{s:x}" for s in starts if lo <= s < hi]})
+            **f, "boundary": boundary,
+            "blocks": [f"0x{s:x}" for s in starts if lo <= s < hi]})
+    covered = {b for f in out_funcs for b in f["blocks"]}
+    orphans = [s for s in starts if f"0x{s:x}" not in covered]
+    if orphans:
+        limits.append(
+            f"{len(orphans)} basic block(s) sit outside every function "
+            "boundary (padding, data decoded as code, or code reachable "
+            "only through an indirect branch). They are kept in the block "
+            "list and are not attributed to a function.")
     limits.append(
-        "GUI graph for ELF is built from the linear sweep: function "
-        "membership is address-range based and indirect branches, PLT "
-        "stubs and returns have no out-edges. Not a recursive CFG.")
+        "GUI graph for ELF is built from the linear sweep: a function's "
+        "blocks are the ones inside its declared symbol size when it has "
+        "one, otherwise the range up to the next function start; indirect "
+        "branches, PLT stubs and returns have no out-edges. Not a "
+        "recursive CFG.")
     return {"blocks": [blocks[s] for s in starts], "edges": edges,
             "functions": out_funcs, "jump_tables": [],
             "coverage": _linear_coverage(data, insns),

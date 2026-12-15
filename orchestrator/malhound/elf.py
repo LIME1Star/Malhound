@@ -37,6 +37,7 @@ PT = {1: "LOAD", 2: "DYNAMIC", 3: "INTERP", 4: "NOTE", 6: "PHDR",
 MAX_SECTIONS = 4096
 MAX_SEGMENTS = 4096
 MAX_SYMBOLS = 20000
+MAX_FUNCTION_SYMBOLS = 20000
 
 
 def _entropy(b: bytes) -> float:
@@ -242,6 +243,7 @@ def parse_elf(data: bytes) -> dict[str, Any]:
     imports: list[dict[str, Any]] = []
     exports: list[dict[str, Any]] = []
     local_syms = 0
+    func_symbols: list[dict[str, Any]] = []
     dyn_names: list[str] = []
     for (n, t, fl, addr, off, sz, link) in raw_secs:
         if t not in (11, 2):
@@ -281,6 +283,15 @@ def parse_elf(data: bytes) -> dict[str, Any]:
                 (imports if shndx == 0 else exports).append(row)
             else:
                 local_syms += 1
+            # Defined function symbols carry the only exact function
+            # boundaries an ELF offers without heuristics. Kept with their
+            # sizes so the disassembler can bound a function by its symbol
+            # instead of guessing from the next call target.
+            if stype == 2 and shndx != 0 and val:
+                if len(func_symbols) < MAX_FUNCTION_SYMBOLS:
+                    func_symbols.append({
+                        "name": name, "addr": hex(val), "size": size,
+                        "source": ".dynsym" if t == 11 else ".symtab"})
     # PLT relocations: ordered (GOT slot, symbol name) pairs. Used to name
     # PLT stubs; the order of these entries is the order of the stubs for
     # the standard layouts (see plt_map in disasm).
@@ -312,6 +323,11 @@ def parse_elf(data: bytes) -> dict[str, Any]:
     out["imports"] = imports
     out["exports"] = exports
     out["symtab_symbols"] = local_syms
+    out["function_symbols"] = func_symbols
+    if len(func_symbols) >= MAX_FUNCTION_SYMBOLS:
+        out["limitations"].append(
+            f"Function symbol list capped at {MAX_FUNCTION_SYMBOLS} "
+            "entries; later symbols are not listed.")
     out["stripped"] = local_syms == 0
     if out["stripped"]:
         out["limitations"].append(
