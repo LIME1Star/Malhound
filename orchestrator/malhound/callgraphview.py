@@ -319,6 +319,7 @@ def summarize(cfg: dict[str, Any]) -> dict[str, Any]:
         "external_call_count": len(ext),
         "unresolved_control_flow_blocks": cfg.get(
             "unresolved_control_flow_blocks"),
+        "reachability": cfg.get("reachability") or {},
         "coverage": cfg.get("coverage") or {},
         "ownership": cfg.get("ownership") or {},
         "limitations": cfg.get("limitations") or [],

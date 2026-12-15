@@ -473,6 +473,9 @@ def test_pseudocode_and_report_carry_the_disassembly_evidence(tmp_path,
     assert cov["mode"] == "linear_sweep"
     assert "not recursive reachability" in cov["note"]
     assert "Coverage mode" in html and "linear_sweep" in html
+    assert "Reachability:" in html
+    assert "direct edges only" in html
+    assert "From the file's declared function entry points" in html
     assert "not reachability" in html
     # Named external targets and unresolved control flow are both explicit.
     assert "no body in this file" in html
@@ -540,6 +543,68 @@ def test_block_attribution_only_from_metadata(tmp_path):
     if orphans:
         assert any("no unwind range covers them" in x
                    for x in cfg["limitations"])
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_entry_reachability_is_a_separate_measure_from_decoding(tmp_path):
+    """Reached is not decoded: a dynamically linked executable's entry point
+    reaches only the startup path, and both figures are reported."""
+    from malhound.disasm import elf_cfg
+    src = tmp_path / "r.c"
+    src.write_text("static int helper(int x){return x*5;}\n"
+                   "int main(void){return helper(6);}\n")
+    exe = tmp_path / "r-elf"
+    subprocess.run(["gcc", "-O2", "-g", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    cfg = elf_cfg(exe.read_bytes())
+    r = cfg["reachability"]
+    assert r["mode"] == "direct_edges"
+    assert 0 < r["reached_blocks"] < r["decoded_blocks"]
+    assert (0 < r["reached_instruction_bytes"]
+            <= r["decoded_instruction_bytes"])
+    assert "different measure" in r["note"]
+    fn = r["from_declared_functions"]
+    assert fn["reached_blocks"] >= r["reached_blocks"]
+    assert fn["mode"] == "direct_edges_from_declared_functions"
+    assert "not reachability from the program entry point" in fn["note"]
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_shared_object_is_not_walked_as_an_executable(tmp_path):
+    from malhound.disasm import elf_cfg
+    src = tmp_path / "s.c"
+    src.write_text("int add(int a,int b){return a+b;}\n"
+                   "int sub2(int a,int b){return a-b;}\n")
+    so = tmp_path / "libs.so"
+    subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-o", str(so),
+                    str(src)], check=True, capture_output=True)
+    cfg = elf_cfg(so.read_bytes())
+    r = cfg["reachability"]
+    assert r["mode"] == "not_applicable"
+    assert r["reached_blocks"] is None
+    assert "no entry point" in r["reason"]
+    assert any("shared object is not walked" in x for x in cfg["limitations"])
+    fn = r["from_declared_functions"]
+    assert fn["reached_blocks"] > 0
+    assert fn["mode"] == "direct_edges_from_declared_functions"
+
+
+def test_reachability_stays_inside_the_block_list_and_reports_its_cap():
+    from malhound.disasm import direct_reachability
+    blocks = [{"start": "0x10", "instructions": [{"bytes": "9090"}]},
+              {"start": "0x12", "instructions": [{"bytes": "90"}]},
+              {"start": "0x13", "instructions": [{"bytes": "90"}]}]
+    edges = [{"from": "0x10", "to": "0x12", "type": "jump"},
+             {"from": "0x12", "to": "0x13", "type": "jump"},
+             {"from": "0x13", "to": "0xdead", "type": "call"}]
+    r = direct_reachability(blocks, edges, ["0x10"])
+    assert r["reached_blocks"] == 3          # 0xdead is not a block
+    assert r["reached_instruction_bytes"] == 4
+    assert r["truncated"] is False
+    capped = direct_reachability(blocks, edges, ["0x10"], cap=1)
+    assert capped["truncated"] is True
+    assert capped["reached_blocks"] == 1
+    assert direct_reachability(blocks, edges, ["0x99"])["reached_blocks"] == 0
 
 
 def test_unresolved_control_flow_is_marked_not_guessed(tmp_path):

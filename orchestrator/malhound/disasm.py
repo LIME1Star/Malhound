@@ -715,15 +715,128 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
         "one, otherwise the range up to the next function start; indirect "
         "branches, PLT stubs and returns have no out-edges. Not a "
         "recursive CFG.")
+    # Reachability is a separate measure from the sweep, and only runs from
+    # a root the file declares. A shared object declares no entry point, so
+    # there is nothing defensible to walk from and it says so.
+    from .elf import parse_elf as _parse_elf2
+    _elf = _parse_elf2(data)
+    entry_va = int(_elf.get("entry") or "0x0", 16)
+    if not entry_va:
+        reach: dict[str, Any] = {
+            "mode": "not_applicable",
+            "reason": ("the ELF declares no entry point (shared object or "
+                       "relocatable object), so there is no root to walk "
+                       "from"),
+            "reached_blocks": None,
+            "decoded_blocks": len(blocks),
+            "note": ("Reachability is not reported for a file with no "
+                     "entry point. The decoded figures above still apply."),
+        }
+        limits.append(
+            "No entry point: reachability was not measured, only decoding. "
+            "A shared object is not walked as if it were an executable.")
+    else:
+        reach = direct_reachability([blocks[s] for s in starts], edges,
+                                    [f"0x{entry_va:x}"])
+        if reach["reached_blocks"] == 0:
+            reach["reason"] = ("the declared entry point is not the start "
+                               "of a decoded block")
+            limits.append(
+                "The entry point is not a decoded block start, so "
+                "reachability could not be measured from it.")
+        elif reach["frontier_unresolved_blocks"]:
+            limits.append(
+                f"{reach['frontier_unresolved_blocks']} reached block(s) "
+                "end in an unresolved branch or call: whatever lies beyond "
+                "them is neither reached nor decoded here, and is not "
+                "counted as reached.")
+    # Second, separately labelled measure: what is reachable from the entry
+    # points the file declares for its own functions. A dynamically linked
+    # executable's _start reaches almost nothing by direct edges, because the
+    # loader calls main; this measure answers the other fair question without
+    # pretending it is reachability from the entry point.
+    fn_roots = [f["va"] for f in out_funcs][:5000]
+    if fn_roots:
+        reach_fn = direct_reachability([blocks[s] for s in starts], edges,
+                                       fn_roots)
+        reach_fn["mode"] = "direct_edges_from_declared_functions"
+        reach_fn["note"] = (
+            "Reachability over direct edges from the entry points this file "
+            "declares for its own functions (symbols and unwind ranges). It "
+            "is not reachability from the program entry point, and it does "
+            "not follow anything through an unresolved branch.")
+        if reach["mode"] == "direct_edges":
+            reach["from_declared_functions"] = reach_fn
+        else:
+            reach["from_declared_functions"] = reach_fn
     return {"blocks": [blocks[s] for s in starts], "edges": edges,
             "functions": out_funcs, "jump_tables": [],
             "unresolved_control_flow_blocks": unresolved,
             "coverage": _linear_coverage(data, insns),
+            "reachability": reach,
             "seeding": {"entry": lin.get("arch")},
             "limitations": limits}
 
 
+def direct_reachability(blocks: list[dict[str, Any]],
+                        edges: list[dict[str, Any]],
+                        roots: list[str], cap: int = 200_000
+                        ) -> dict[str, Any]:
+    """Blocks reachable from the roots over direct edges only.
+
+    A separate measure from the linear sweep: the sweep says what was
+    decoded, this says what a walk from the declared entry point actually
+    reaches. It never leaves the block list, never follows an unresolved
+    branch, and stops at a cap it reports. A root that is not a decoded
+    block yields no traversal rather than a nearest guess.
+    """
+    index = {b["start"]: b for b in blocks}
+    succ: dict[str, list[str]] = {}
+    for e in edges:
+        succ.setdefault(e["from"], []).append(e["to"])
+    seen: set[str] = set()
+    stack = [r for r in roots if r in index]
+    truncated = False
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        if len(seen) >= cap:
+            truncated = True
+            break
+        seen.add(cur)
+        for nxt in succ.get(cur, ()):
+            if nxt in index and nxt not in seen:
+                stack.append(nxt)
+
+    def _insn_bytes(block: dict[str, Any]) -> int:
+        return sum(len(bytes.fromhex(str(i.get("bytes") or "")))
+                   for i in block.get("instructions") or [])
+
+    decoded_insn_bytes = sum(_insn_bytes(b) for b in blocks)
+    reached_insn_bytes = sum(_insn_bytes(index[s]) for s in seen)
+    frontier = [s for s in seen if index[s].get("unresolved_control_flow")]
+    return {
+        "mode": "direct_edges",
+        "roots": roots,
+        "reached_blocks": len(seen),
+        "decoded_blocks": len(blocks),
+        "reached_instruction_bytes": reached_insn_bytes,
+        "decoded_instruction_bytes": decoded_insn_bytes,
+        "frontier_unresolved_blocks": len(frontier),
+        "truncated": truncated,
+        "note": ("Reachability over direct edges only, rooted at the "
+                 "declared entry point. Blocks behind an indirect branch "
+                 "are not reached and are counted on the frontier, not "
+                 "guessed. Decoded bytes come from the linear sweep and are "
+                 "a different measure."),
+    }
+
+
 def _linear_coverage(data: bytes, insns: list) -> dict[str, Any]:
+    """Decoded fraction of executable-section bytes. Linear sweep decodes
+    everything it can, so this is NOT reachability: data inside code
+    sections is counted as decoded."""
     """Decoded fraction of executable-section bytes. Linear sweep decodes
     everything it can, so this is NOT reachability: data inside code
     sections is counted as decoded."""

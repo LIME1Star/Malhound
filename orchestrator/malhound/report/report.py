@@ -225,6 +225,8 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
             sm["disasm_limitations"] = limits
         if dis and dis["data"].get("call_attribution"):
             sm["call_attribution"] = dis["data"]["call_attribution"]
+        if cfg and cfg["data"].get("reachability"):
+            sm["reachability"] = cfg["data"]["reachability"]
         if cfg and (cfg["data"].get("coverage") or {}).get("mode"):
             sm["coverage_mode"] = cfg["data"]["coverage"]["mode"]
             sm["unresolved_control_flow_blocks"] = cfg["data"].get(
@@ -363,6 +365,35 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                     "</b> block(s) end in a branch or call whose target was "
                     "not resolved statically; they carry no edge rather "
                     "than a guessed one.</p>")
+            r = s.get("reachability") or {}
+            if r:
+                if r.get("mode") == "direct_edges":
+                    p.append(
+                        "<p>Reachability: <b>"
+                        f"{r.get('reached_blocks')}/{r.get('decoded_blocks')}"
+                        "</b> decoded blocks ("
+                        f"{r.get('reached_instruction_bytes')}/"
+                        f"{r.get('decoded_instruction_bytes')}"
+                        " instruction bytes) from the declared entry point, "
+                        "over direct edges only.</p>")
+                    if r.get("frontier_unresolved_blocks"):
+                        p.append(
+                            "<p class='warn'>"
+                            f"{r['frontier_unresolved_blocks']} reached "
+                            "block(s) end in an unresolved branch or call: "
+                            "what lies beyond them is not counted as "
+                            "reached.</p>")
+                elif r.get("mode") == "not_applicable":
+                    p.append("<p>Reachability: <b>not measured</b> - "
+                             + _esc(r.get("reason", "")) + ".</p>")
+                fn = r.get("from_declared_functions") or {}
+                if fn.get("reached_blocks") is not None:
+                    p.append(
+                        "<p>From the file's declared function entry points: "
+                        f"<b>{fn.get('reached_blocks')}/"
+                        f"{fn.get('decoded_blocks')}</b> decoded blocks. This "
+                        "is a separate measure, not reachability from the "
+                        "program entry point.</p>")
             if s.get("coverage_ratio") is not None:
                 uns = s.get("unsupported_stage_count", 0)
                 exp = s.get("experimental_stage_count", 0)
