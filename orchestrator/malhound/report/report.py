@@ -204,6 +204,27 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                       "unsupported_stage_count"):
                 sm[k] = a[k]
             sm["dynamic_evidence"] = a["dynamic_evidence"]
+        # What the tool can do for this file, and what it could not analyse.
+        # Both come from findings so the report repeats the analysis rather
+        # than deciding anything of its own.
+        fnd = store.findings_for(sm["sample_id"])
+        cap = next((f for f in fnd if f["kind"] == "capability_matrix"),
+                   None)
+        if cap:
+            sm["capability"] = cap["data"]
+        dis = next((f for f in fnd
+                    if f["kind"] == "disassembly_summary"), None)
+        cfg = next((f for f in fnd if f["kind"] == "cfg_summary"), None)
+        limits = []
+        for f in (dis, cfg):
+            if f and f["data"].get("limitations"):
+                for lim in f["data"]["limitations"]:
+                    if lim not in limits:
+                        limits.append(lim)
+        if limits:
+            sm["disasm_limitations"] = limits
+        if dis and dis["data"].get("call_attribution"):
+            sm["call_attribution"] = dis["data"]["call_attribution"]
     return {
         "tool": "MALHOUND",
         "report_kind": "investigation",
@@ -282,6 +303,35 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                  f"<td><code>{_esc(i['md5'])}</code></td>"
                  f"<td><code>{_esc(i['sha1'])}</code></td>"
                  f"<td>{i['size']}</td><td>{_esc(i['analysis_status'])}</td></tr></table>")
+
+        if s.get("capability"):
+            cap = s["capability"]
+            p.append("<h3>Analysis capability for this file</h3>"
+                     "<table><tr><th>Feature</th><th>State</th>"
+                     "<th>What that means</th></tr>")
+            for row in cap.get("features", []):
+                cls = {"supported": "ok",
+                       "unsupported": "bad"}.get(row["state"], "warn")
+                p.append(f"<tr><td>{_esc(row['feature'])}</td>"
+                         f"<td class='{cls}'>{_esc(row['state'])}</td>"
+                         f"<td>{_esc(row['note'])}</td></tr>")
+            p.append("</table>")
+            p.append(f"<p class='warn'>{_esc(cap.get('note', ''))}</p>")
+
+        if s.get("call_attribution"):
+            ca = s["call_attribution"]
+            p.append("<p>Calls named from metadata: "
+                     f"<b>{ca.get('plt', 0)}</b> PLT stub(s), "
+                     f"<b>{ca.get('got', 0)}</b> through a named GOT slot; "
+                     f"<b>{ca.get('unresolved_indirect', 0)}</b> indirect "
+                     "call(s) could not be attributed and are left "
+                     "unnamed.</p>")
+
+        if s.get("disasm_limitations"):
+            p.append("<h3 class='warn'>Disassembly limitations</h3><ul>")
+            for lim in s["disasm_limitations"]:
+                p.append(f"<li class='warn'>{_esc(lim)}</li>")
+            p.append("</ul>")
 
         if s.get("coverage"):
             p.append("<h3>Analysis coverage (measured)</h3><table>"

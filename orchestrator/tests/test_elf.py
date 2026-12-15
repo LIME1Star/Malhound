@@ -409,8 +409,6 @@ def test_stripped_binary_gets_boundaries_from_unwind_metadata(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
 def test_malformed_eh_frame_is_bounded_and_reported(tmp_path):
-    """Corrupt unwind metadata must not raise, must not invent a boundary,
-    and must say what it could not read."""
     from malhound.disasm import disassemble_elf
     src = tmp_path / "m.c"
     src.write_text("int main(void){return 0;}\n")
@@ -431,6 +429,43 @@ def test_malformed_eh_frame_is_bounded_and_reported(tmp_path):
     assert all(isinstance(f["start"], int) for f in eh["fdes"])
     out = disassemble_elf(bytes(data))
     assert out["functions"]
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_pseudocode_and_report_carry_the_disassembly_evidence(tmp_path,
+                                                             monkeypatch):
+    """The lifted code and the HTML report must repeat the names and the
+    limitations the listing established, not a separate opinion."""
+    from malhound.cli import dispatch
+    monkeypatch.setenv("MALHOUND_EXPERIMENTAL_ELF", "1")
+    src = tmp_path / "p.c"
+    src.write_text("#include <stdio.h>\n"
+                   "int f(int (*p)(const char*)){return p(\"x\");}\n"
+                   "int main(void){puts(\"hi\"); return f(puts);}\n")
+    exe = tmp_path / "p-elf"
+    subprocess.run(["gcc", "-O2", "-fno-plt", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    d = str(tmp_path / "data")
+    inv = dispatch("create_investigation", {"name": "p", "data_dir": d})["id"]
+    sid = dispatch("import_sample", {"investigation_id": inv,
+                                    "path": str(exe),
+                                    "data_dir": d})["sample_id"]
+    dispatch("run_static_analysis", {"sample_id": sid, "data_dir": d})
+    dispatch("run_disassembly", {"sample_id": sid, "data_dir": d})
+    dispatch("run_recursive_disasm", {"sample_id": sid, "data_dir": d})
+    pc = dispatch("run_pseudoc", {"sample_id": sid, "data_dir": d})
+    text = "\n".join((pc.get("pseudocode") or {}).values())
+    assert "puts();  /* imported: GOT slot, named relocation */" in text
+    assert "target not resolvable statically" in text  # the pointer call
+
+    dest = str(tmp_path / "report.html")
+    dispatch("export_report", {"investigation_id": inv, "dest": dest,
+                               "data_dir": d})
+    html = open(dest, encoding="utf-8").read()
+    assert "Analysis capability for this file" in html
+    assert "GOT slot" in html or "PLT stub" in html
+    assert "Disassembly limitations" in html
+    assert "could not be attributed" in html
 
 
 def test_missing_eh_frame_is_stated_not_assumed():
