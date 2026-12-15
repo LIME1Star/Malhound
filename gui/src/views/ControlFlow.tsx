@@ -62,7 +62,16 @@ export function ControlFlow({
           <tr><td>jump tables</td>
             <td>{summary.jump_tables?.length ?? 0}</td></tr>
         </tbody></table>
-        {model.decoded || model.reached || model.functions ? (
+        {model.legacy && (cov.total_bytes != null || cov.executable_bytes != null) ? (
+          <div style={{ marginTop: ".5rem" }}>
+            {model.legacyLine}
+            <div className="covbar">
+              <div style={{ width: `${(cov.reached_fraction ?? 0) * 100}%` }} />
+            </div>
+            <div className="note">{model.legacyNote}</div>
+          </div>
+        ) : null}
+        {!model.legacy && (model.decoded || model.reached || model.functions) ? (
           <div style={{ marginTop: ".5rem" }}>
             {[model.decoded, model.reached, model.functions]
               .filter(Boolean)

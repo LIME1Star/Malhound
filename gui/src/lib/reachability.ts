@@ -19,6 +19,11 @@ export type ReachLine = {
 };
 
 export type CoverageModel = {
+  // true when the summary is not the ELF linear-sweep summary: those views
+  // keep their existing single coverage line and get no reachability rows.
+  legacy: boolean;
+  legacyLine: string;
+  legacyNote: string;
   decoded: ReachLine | null;
   reached: ReachLine | null;
   functions: ReachLine | null;
@@ -34,6 +39,26 @@ export function coverageModel(summary: any): CoverageModel {
   const cov = s.coverage ?? {};
   const decodedBytes = cov.reached_bytes ?? cov.decoded_bytes;
   const executable = cov.executable_bytes ?? cov.total_bytes;
+
+  // Only the ELF linear-sweep summary carries the decoded/reached split.
+  // Anything else (the PE recursive-descent summary has no coverage_mode and
+  // no reachability field) keeps its own wording untouched.
+  const isElfSweep =
+    s.coverage_mode === "linear_sweep" ||
+    Object.prototype.hasOwnProperty.call(s, "reachability");
+
+  if (!isElfSweep) {
+    return {
+      legacy: true,
+      legacyLine:
+        `reached ${decodedBytes ?? 0} / ${executable ?? 0} executable bytes (` +
+        `${pct(decodedBytes ?? 0, executable ?? 0)})`,
+      legacyNote: cov.note ?? "",
+      decoded: null,
+      reached: null,
+      functions: null,
+    };
+  }
 
   const decoded: ReachLine | null =
     decodedBytes == null && executable == null
@@ -123,5 +148,5 @@ export function coverageModel(summary: any): CoverageModel {
         }
       : null;
 
-  return { decoded, reached, functions };
+  return { legacy: false, legacyLine: "", legacyNote: "", decoded, reached, functions };
 }
