@@ -676,12 +676,39 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
             "blocks": [f"0x{s:x}" for s in starts if lo <= s < hi]})
     covered = {b for f in out_funcs for b in f["blocks"]}
     orphans = [s for s in starts if f"0x{s:x}" not in covered]
+    # A block outside every boundary is only ever re-attributed on metadata:
+    # exactly one .eh_frame range must cover it. No guessing from proximity.
+    if orphans:
+        from .elf import parse_elf as _parse_elf
+        eh = _parse_elf(data).get("eh_frame") or {}
+        fdes = [(int(f["start"]), int(f["size"]))
+                for f in eh.get("fdes") or []]
+        by_va = {int(f["va"], 16): f for f in out_funcs}
+        moved = 0
+        still = []
+        for s in orphans:
+            covers = [(a, n) for a, n in fdes if a <= s < a + n]
+            fn = by_va.get(covers[0][0]) if len(covers) == 1 else None
+            if fn is not None:
+                fn["blocks"].append(f"0x{s:x}")
+                fn["boundary"] = "eh_frame_range"
+                moved += 1
+            else:
+                still.append(s)
+        orphans = still
+        if moved:
+            limits.append(
+                f"{moved} block(s) outside every function boundary were "
+                "attributed using the single .eh_frame range that covers "
+                "them. Blocks covered by no range, or by more than one, "
+                "stay unattributed.")
     if orphans:
         limits.append(
             f"{len(orphans)} basic block(s) sit outside every function "
-            "boundary (padding, data decoded as code, or code reachable "
-            "only through an indirect branch). They are kept in the block "
-            "list and are not attributed to a function.")
+            "boundary and no unwind range covers them (padding, data "
+            "decoded as code, or code reachable only through an indirect "
+            "branch). They are kept in the block list and are not "
+            "attributed to a function.")
     limits.append(
         "GUI graph for ELF is built from the linear sweep: a function's "
         "blocks are the ones inside its declared symbol size when it has "

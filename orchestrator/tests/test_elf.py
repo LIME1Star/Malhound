@@ -489,6 +489,59 @@ def test_missing_eh_frame_is_stated_not_assumed():
     assert elf["eh_frame"]["limitations"]
 
 
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_external_calls_are_inspectable_and_never_become_nodes(tmp_path):
+    """A named call with no body in the file is listed for inspection, and
+    the graph never gains a node or an edge that would imply an internal
+    destination."""
+    from malhound.callgraphview import summarize
+    from malhound.disasm import elf_cfg
+    src = tmp_path / "x.c"
+    src.write_text("#include <stdio.h>\n"
+                   "int main(void){puts(\"hi\"); return 0;}\n")
+    exe = tmp_path / "x-elf"
+    subprocess.run(["gcc", "-O2", "-fno-plt", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    cfg = elf_cfg(exe.read_bytes())
+    s = summarize(cfg)
+    assert s["external_call_count"] >= 1
+    assert "puts" in {e["name"] for e in s["external_calls"]}
+    assert all(e["block"] in {b["start"] for b in cfg["blocks"]}
+               for e in s["external_calls"])
+    starts = {b["start"] for b in cfg["blocks"]}
+    for e in cfg["edges"]:
+        assert e["from"] in starts and e["to"] in starts
+    assert "never drawn as nodes" in s["note"]
+    assert "not reachability" in s["note"]
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+def test_block_attribution_only_from_metadata(tmp_path):
+    """Every block a function claims must lie inside the boundary that
+    function declares, and anything left over is reported, not absorbed."""
+    from malhound.disasm import elf_cfg
+    src = tmp_path / "b.c"
+    src.write_text("static int helper(int x){return x*7;}\n"
+                   "int main(void){return helper(3);}\n")
+    exe = tmp_path / "b-elf"
+    subprocess.run(["gcc", "-O2", "-g", "-o", str(exe), str(src)],
+                   check=True, capture_output=True)
+    cfg = elf_cfg(exe.read_bytes())
+    for f in cfg["functions"]:
+        if not f.get("size"):
+            continue
+        lo = int(f["va"], 16)
+        hi = lo + int(f["size"])
+        for b in f["blocks"]:
+            assert lo <= int(b, 16) < hi, (f["va"], b, f["boundary"])
+    covered = {b for f in cfg["functions"] for b in f["blocks"]}
+    orphans = [b["start"] for b in cfg["blocks"]
+               if b["start"] not in covered]
+    if orphans:
+        assert any("no unwind range covers them" in x
+                   for x in cfg["limitations"])
+
+
 def test_unresolved_control_flow_is_marked_not_guessed(tmp_path):
     """A block that ends in a branch or call with no static target carries no
     edge and is marked, so "no edge" and "unresolved" are distinguishable."""
