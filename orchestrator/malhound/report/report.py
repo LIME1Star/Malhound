@@ -225,6 +225,10 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
             sm["disasm_limitations"] = limits
         if dis and dis["data"].get("call_attribution"):
             sm["call_attribution"] = dis["data"]["call_attribution"]
+        if cfg and (cfg["data"].get("coverage") or {}).get("mode"):
+            sm["coverage_mode"] = cfg["data"]["coverage"]["mode"]
+            sm["unresolved_control_flow_blocks"] = cfg["data"].get(
+                "unresolved_control_flow_blocks")
     return {
         "tool": "MALHOUND",
         "report_kind": "investigation",
@@ -345,6 +349,20 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                 p.append(f"<tr><td>{_esc(c['label'])}</td>"
                          f"<td class='{cls}'>{cell}</td></tr>")
             p.append("</table>")
+            if s.get("coverage_mode"):
+                mode = s["coverage_mode"]
+                p.append(
+                    "<p>Coverage mode: <b>" + _esc(mode) + "</b>"
+                    + (" - decoded bytes in executable sections, which is "
+                       "not reachability and counts data embedded in code "
+                       "as decoded" if mode == "linear_sweep" else "")
+                    + ".</p>")
+            if s.get("unresolved_control_flow_blocks"):
+                p.append(
+                    f"<p class='warn'><b>{s['unresolved_control_flow_blocks']}"
+                    "</b> block(s) end in a branch or call whose target was "
+                    "not resolved statically; they carry no edge rather "
+                    "than a guessed one.</p>")
             if s.get("coverage_ratio") is not None:
                 uns = s.get("unsupported_stage_count", 0)
                 exp = s.get("experimental_stage_count", 0)

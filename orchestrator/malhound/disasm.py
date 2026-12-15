@@ -636,6 +636,28 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
             f"{n_ext} call(s) resolve to an imported name that has no body "
             "in this file; they are listed on their block as external "
             "calls rather than drawn as edges.")
+    # Control flow that is not resolved statically gets no edge and is
+    # marked on the block, so a reader can tell "no edge" apart from "edge
+    # we could not work out" without opening the evidence panel.
+    out_from = {e["from"] for e in edges}
+    unresolved = 0
+    for st, b in blocks.items():
+        last = b["instructions"][-1]
+        mn = last["mnemonic"]
+        if mn.startswith("ret") or mn in _TERMINAL or mn == "nop":
+            continue
+        if mn not in _CALLS and not _is_branch(mn):
+            continue
+        if f"0x{st:x}" in out_from:
+            continue
+        b["unresolved_control_flow"] = True
+        unresolved += 1
+    if unresolved:
+        limits.append(
+            f"{unresolved} block(s) end in a branch or call whose target is "
+            "not resolved statically (indirect, computed, or outside the "
+            "decoded sections). Each is marked unresolved_control_flow and "
+            "carries no edge rather than a guessed one.")
     funcs = sorted(lin["functions"], key=lambda f: int(f["va"], 16))
     fstarts = [int(f["va"], 16) for f in funcs]
     out_funcs = []
@@ -668,6 +690,7 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
         "recursive CFG.")
     return {"blocks": [blocks[s] for s in starts], "edges": edges,
             "functions": out_funcs, "jump_tables": [],
+            "unresolved_control_flow_blocks": unresolved,
             "coverage": _linear_coverage(data, insns),
             "seeding": {"entry": lin.get("arch")},
             "limitations": limits}

@@ -320,7 +320,9 @@ export function NavBand({ findings }: { findings: Finding[] }) {
           style={{ width: `${cov.reached_fraction * 100}%` }}
           title={`disassembly coverage ${(cov.reached_fraction * 100).toFixed(
             1
-          )}% of executable bytes (cfg_summary finding)`}
+          )}% of executable bytes (${cov.mode === "linear_sweep"
+            ? "linear sweep: decoded bytes, not reachability"
+            : cov.mode ?? "cfg_summary finding"})`}
         />
       )}
     </div>

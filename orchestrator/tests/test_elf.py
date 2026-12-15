@@ -466,6 +466,20 @@ def test_pseudocode_and_report_carry_the_disassembly_evidence(tmp_path,
     assert "GOT slot" in html or "PLT stub" in html
     assert "Disassembly limitations" in html
     assert "could not be attributed" in html
+    # Linear sweep is never presented as reachability, in the graph summary
+    # the UI reads or in the report.
+    cov = dispatch("get_cfg_summary", {"sample_id": sid, "data_dir": d})
+    cov = cov.get("coverage") or cov
+    assert cov["mode"] == "linear_sweep"
+    assert "not recursive reachability" in cov["note"]
+    assert "Coverage mode" in html and "linear_sweep" in html
+    assert "not reachability" in html
+    # Named external targets and unresolved control flow are both explicit.
+    assert "no body in this file" in html
+    blocks = dispatch("get_cfg", {"sample_id": sid, "data_dir": d})
+    assert blocks.get("available") is True
+    assert blocks["functions"] and blocks["blocks"]
+    assert any(b.get("external_calls") for b in blocks["blocks"])
 
 
 def test_missing_eh_frame_is_stated_not_assumed():
@@ -475,7 +489,27 @@ def test_missing_eh_frame_is_stated_not_assumed():
     assert elf["eh_frame"]["limitations"]
 
 
-def test_got_slot_attribution_needs_an_exact_named_relocation():
+def test_unresolved_control_flow_is_marked_not_guessed(tmp_path):
+    """A block that ends in a branch or call with no static target carries no
+    edge and is marked, so "no edge" and "unresolved" are distinguishable."""
+    from malhound.disasm import elf_cfg
+    import subprocess as sp
+    if not shutil.which("gcc"):
+        pytest.skip("no gcc")
+    src = tmp_path / "u.c"
+    src.write_text("int f(int (*p)(void)){return p();}\n"
+                   "int main(void){return f(main);}\n")
+    exe = tmp_path / "u-elf"
+    sp.run(["gcc", "-O2", "-o", str(exe), str(src)], check=True,
+           capture_output=True)
+    cfg = elf_cfg(exe.read_bytes())
+    marked = [b for b in cfg["blocks"] if b.get("unresolved_control_flow")]
+    assert marked, "an indirect call should leave a marked block"
+    assert cfg["unresolved_control_flow_blocks"] == len(marked)
+    assert any("unresolved_control_flow" in x for x in cfg["limitations"])
+    # A marked block has no outgoing edge of any kind.
+    starts = {b["start"] for b in marked}
+    assert not [e for e in cfg["edges"] if e["from"] in starts]
     """A PLT-less call is named only when the computed slot matches a named
     dynamic relocation; anything else is counted, never guessed."""
     from malhound.disasm import attribute_got_calls
