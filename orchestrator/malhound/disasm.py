@@ -747,9 +747,10 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
         elif reach["frontier_unresolved_blocks"]:
             limits.append(
                 f"{reach['frontier_unresolved_blocks']} reached block(s) "
-                "end in an unresolved branch or call: whatever lies beyond "
-                "them is neither reached nor decoded here, and is not "
-                "counted as reached.")
+                "end in an unresolved branch or call: reachability past "
+                "them is undecided. The linear sweep may still decode "
+                "those bytes, and decoding is reported separately from "
+                "reaching.")
     # Second, separately labelled measure: what is reachable from the entry
     # points the file declares for its own functions. A dynamically linked
     # executable's _start reaches almost nothing by direct edges, because the

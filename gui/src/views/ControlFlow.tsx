@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/bridge";
 import { Finding, Sample } from "../lib/types";
+import { coverageModel } from "../lib/reachability";
 
 function latest(findings: Finding[], kind: string) {
   const f = findings.filter((x) => x.kind === kind);
@@ -36,6 +37,7 @@ export function ControlFlow({
     );
 
   const cov = summary.coverage ?? {};
+  const model = coverageModel(summary);
   const blocks = cfg?.blocks ?? [];
   const edges = cfg?.edges ?? [];
   const selFn = (cfg?.functions ?? []).find((f: any) => f.va === fnSel);
@@ -60,19 +62,18 @@ export function ControlFlow({
           <tr><td>jump tables</td>
             <td>{summary.jump_tables?.length ?? 0}</td></tr>
         </tbody></table>
-        {cov.total_bytes != null || cov.executable_bytes != null ? (
+        {model.decoded || model.reached || model.functions ? (
           <div style={{ marginTop: ".5rem" }}>
-            reached {cov.reached_bytes ?? 0} /{" "}
-            {cov.executable_bytes ?? cov.total_bytes} executable bytes (
-            {Math.round((cov.reached_fraction ?? 0) * 1000) / 10}%)
-            <div className="covbar">
-              <div
-                style={{
-                  width: `${(cov.reached_fraction ?? 0) * 100}%`,
-                }}
-              />
-            </div>
-            <div className="note">{cov.note}</div>
+            {[model.decoded, model.reached, model.functions]
+              .filter(Boolean)
+              .map((line: any) => (
+                <div key={line.label} style={{ marginBottom: ".45rem" }}>
+                  <div className={line.tone === "warn" ? "warn" : "note"}>
+                    <b>{line.label}:</b> {line.value}
+                  </div>
+                  <div className="note">{line.detail}</div>
+                </div>
+              ))}
           </div>
         ) : null}
       </div>
