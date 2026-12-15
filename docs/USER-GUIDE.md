@@ -103,13 +103,14 @@ Known limits:
 - ARM Thumb code is decoded as ARM and shows as garbage or gaps. MIPS delay slots are not modelled.
 - ELF has no recursive CFG and no pseudo-C quality of the PE path. The graph shown for ELF is built from the linear sweep: function membership is address-range based, indirect branches and PLT stubs have no edges.
 - Stripped binaries have no local function names.
-- No YARA/capability rules for ELF yet.
+- No YARA rules exist for ELF. Capability matching uses the 18 ELF indicator rules in
+  `orchestrator/malhound/rules/capa/elf/indicators.yaml` (imports, strings, stripped/UPX markers).
 - `.deb` members compressed with zstd are listed but not analysed (reported as such).
 - Script indicators are pattern matches, not proof of intent.
 
 ### ELF rule matching
 
-With the experimental flag on, ELF files are matched against `rules/capa/elf/indicators.yaml` (imports,
+With the experimental flag on, ELF files are matched against `orchestrator/malhound/rules/capa/elf/indicators.yaml` (imports,
 strings, stripped/UPX markers). Results are **indicators**: they show what
 a binary can do. Ordinary tools such as ssh, bash or wget also trigger
 several (network client, process creation), so read them together with

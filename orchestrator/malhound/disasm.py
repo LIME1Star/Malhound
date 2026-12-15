@@ -424,7 +424,9 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
     out["limitations"].append(
         "Linear sweep with branch-target leaders; indirect branches and "
         "PLT/GOT calls are unresolved. Exploration support, not a CFG. "
-        "No recursive disassembly or pseudo-C for ELF yet.")
+        "No recursive disassembly: pseudo-C lifts this listing at stage 2, "
+        "but its function boundaries come from call targets, not from a "
+        "recursive CFG.")
     out["_instructions"] = insns
     return out
 
