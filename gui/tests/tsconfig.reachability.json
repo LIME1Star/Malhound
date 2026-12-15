@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "outDir": "../.test-build",
+    "module": "es2022",
+    "target": "es2022",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true,
+    "rootDir": "../src/lib"
+  },
+  "files": [
+    "../src/lib/reachability.ts"
+  ]
+}
