@@ -1,0 +1,57 @@
+# Arch package recipe for MALHOUND (milestone: full Linux support).
+# Builds everything from source: the C17 core, the PyInstaller sidecar,
+# the React frontend and the Tauri shell.
+pkgname=malhound
+pkgver=0.7.0
+pkgrel=1
+pkgdesc="Static reverse engineering and behavioural analysis workbench for PE and ELF"
+arch=('x86_64')
+url="https://github.com/LIME1Star/Malhound"
+license=('GPL-2.0-only')
+depends=('webkit2gtk-4.1' 'gtk3' 'librsvg')
+makedepends=('base-devel' 'cmake' 'rust' 'nodejs' 'npm' 'python')
+options=('!strip')  # the sidecar is a PyInstaller archive; strip corrupts it
+source=("malhound-$pkgver.tar.gz")
+# CI stages this tarball with git archive; for a local build, create it with
+#   git archive --format=tar.gz --prefix=malhound-0.7.0/ -o malhound-0.7.0.tar.gz HEAD
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/malhound-$pkgver"
+  cmake -S core-c -B core-c/build -DCMAKE_BUILD_TYPE=Release
+  cmake --build core-c/build -j"$(nproc)"
+  python -m venv .venv
+  .venv/bin/pip install -q -e "orchestrator[dev]" pyinstaller
+  .venv/bin/pyinstaller scripts/malhound-orchestrator.spec \
+    --distpath dist-sidecar --workpath build-sidecar --noconfirm
+  mkdir -p gui/src-tauri/binaries/core
+  cp dist-sidecar/malhound-orchestrator \
+     gui/src-tauri/binaries/malhound-orchestrator-x86_64-unknown-linux-gnu
+  cp core-c/build/libmalhoundcore.so gui/src-tauri/binaries/core/
+  .venv/bin/python scripts/license_report.py --emit \
+    gui/src-tauri/THIRD-PARTY-NOTICES.txt
+  ( cd gui && npm ci && npm run build )
+  ( cd gui && npm run tauri build -- --no-bundle \
+      --config src-tauri/tauri.linux.conf.json )
+}
+
+package() {
+  cd "$srcdir/malhound-$pkgver"
+  install -Dm755 gui/src-tauri/target/release/malhound "$pkgdir/usr/bin/malhound"
+  install -Dm755 dist-sidecar/malhound-orchestrator "$pkgdir/usr/bin/malhound-orchestrator"
+  install -Dm755 core-c/build/libmalhoundcore.so "$pkgdir/usr/lib/malhound/core/libmalhoundcore.so"
+  install -Dm644 gui/src-tauri/THIRD-PARTY-NOTICES.txt "$pkgdir/usr/lib/malhound/THIRD-PARTY-NOTICES.txt"
+  install -Dm644 gui/src-tauri/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/malhound.png"
+  install -Dm644 gui/src-tauri/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/malhound.png"
+  install -d "$pkgdir/usr/share/applications"
+  cat > "$pkgdir/usr/share/applications/malhound.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=MALHOUND
+Comment=Static reverse engineering and behavioural analysis workbench
+Exec=malhound
+Icon=malhound
+Categories=Development;Security;
+Terminal=false
+DESK
+}

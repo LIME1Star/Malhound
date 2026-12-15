@@ -1,0 +1,58 @@
+# Arch package: build the PKGBUILD with makepkg as a non-root user, install
+# the result and smoke test the installed payload.
+#
+# This is the check that promotes packaging/malhound/PKGBUILD from unverified:
+# makepkg refuses to run as root, and the sandbox used for hand verification
+# could not provide a non-root identity with working device nodes or fakeroot.
+name: arch-package
+
+on:
+  push:
+    branches: [main, "milestone/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  makepkg:
+    name: makepkg + install + smoke (arch)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build tools and dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git sudo \
+            cmake rust nodejs npm python webkit2gtk-4.1 gtk3 librsvg
+
+      - uses: actions/checkout@v4
+
+      - name: Create a non-root build user
+        run: |
+          useradd -m builder
+          printf 'builder ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/builder
+
+      - name: Stage the source tarball the PKGBUILD expects
+        run: |
+          git archive --format=tar.gz --prefix=malhound-0.7.0/ \
+            -o packaging/malhound/malhound-0.7.0.tar.gz HEAD
+
+      - name: Build the package with makepkg as the build user
+        run: |
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -s /bin/bash -c \
+            "cd '$GITHUB_WORKSPACE/packaging/malhound' && makepkg -f --noconfirm --nodeps"
+
+      - name: Install the built package
+        run: pacman -U --noconfirm packaging/malhound/malhound-*.pkg.tar.zst
+
+      - name: Smoke test the installed payload
+        run: |
+          MH_CORE_LIB=/usr/lib/malhound/core/libmalhoundcore.so \
+            python3 scripts/smoke_test.py /usr/bin/malhound-orchestrator
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-arch-package
+          path: packaging/malhound/malhound-*.pkg.tar.zst
+          if-no-files-found: error
