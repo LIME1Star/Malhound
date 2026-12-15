@@ -49,3 +49,13 @@ def test_no_lib_dir_is_harmless(tmp_path, monkeypatch):
     _frozen_at(tmp_path, monkeypatch, with_lib=False)
     cands = core._lib_candidates()
     assert cands, "the loader still has the repo build fallbacks"
+
+
+def test_other_product_dirs_are_not_searched(tmp_path, monkeypatch):
+    """Only the application's own resource directory is trusted."""
+    bin_dir = _frozen_at(tmp_path, monkeypatch, with_lib=True)
+    other = tmp_path / "lib" / "SOMEOTHERAPP" / "core"
+    other.mkdir(parents=True)
+    (other / "libmalhoundcore.so").write_text("")
+    cands = [c.resolve() for c in core._lib_candidates()]
+    assert (other / "libmalhoundcore.so").resolve() not in cands
