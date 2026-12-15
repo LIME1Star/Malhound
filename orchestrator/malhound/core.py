@@ -33,6 +33,15 @@ def _lib_candidates() -> list[Path]:
             out.append(exe_dir / "core" / name)
         for name in names:
             out.append(exe_dir / name)
+        # Linux packages keep the sidecar in /usr/bin and the resources in
+        # /usr/lib/<Product>/, so the core ships in a core/ directory one
+        # level under lib/. Without this the installed app imports samples
+        # but every analysis job dies with "libmalhoundcore not found".
+        lib_root = exe_dir.parent / "lib"
+        if lib_root.is_dir():
+            for core_dir in sorted(lib_root.glob("*/core")):
+                for name in names:
+                    out.append(core_dir / name)
     for cfg in ("build", "build/Debug", "build/Release"):
         for name in names:
             out.append(repo / "core-c" / cfg / name)
