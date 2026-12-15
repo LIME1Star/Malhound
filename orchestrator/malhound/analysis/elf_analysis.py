@@ -151,6 +151,10 @@ def _capability_matrix(elf: dict[str, Any]) -> dict[str, Any]:
          "note": "Built from the linear sweep, not recursive: indirect "
                  "branches have no edges and blocks outside a declared "
                  "symbol are not attributed to a function."},
+        {"feature": "reachability", "state": "experimental",
+         "note": "Direct edges only, from the entry point the file "
+                 "declares, reported separately from decoded bytes. A "
+                 "shared object has no entry point and is not walked."},
         {"feature": "function boundaries",
          "state": "supported" if elf.get("function_symbols")
          else "experimental",
