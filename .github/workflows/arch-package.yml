@@ -39,6 +39,9 @@ jobs:
 
       - name: Stage the source tarball the PKGBUILD expects
         run: |
+          # In a container job the workspace is owned by the runner's uid, not
+          # root, so git refuses to read the repo until it is marked safe.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git archive --format=tar.gz --prefix=malhound-0.7.0/ \
             -o packaging/malhound/malhound-0.7.0.tar.gz HEAD
 
