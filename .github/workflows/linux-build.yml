@@ -103,7 +103,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake pkg-config libssl-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
-            libayatana-appindicator3-dev patchelf file
+            libayatana-appindicator3-dev patchelf file \
+            libfuse2 xvfb xdotool imagemagick dbus-x11
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -170,15 +171,39 @@ jobs:
           npm --prefix gui run tauri build -- \
             --bundles deb --config src-tauri/tauri.linux.conf.json
 
-      - name: Build the AppImage (best effort)
-        # linuxdeploy is itself an AppImage and needs FUSE, which container
-        # and sandbox environments do not provide, so this bundle can fail
-        # for reasons that say nothing about the Debian package. It stays
-        # non-blocking: the deb step above is the gate.
-        continue-on-error: true
+      - name: Build the AppImage (required gate)
+        # linuxdeploy is itself an AppImage and needs FUSE. The sandbox this
+        # milestone was built in had no FUSE, which is exactly why this job
+        # exists; a GitHub-hosted runner does have it, so a failure here is a
+        # real failure of the bundle and now fails the job instead of passing
+        # quietly.
         run: |
           npm --prefix gui run tauri build -- \
             --bundles appimage --config src-tauri/tauri.linux.conf.json
+
+      - name: Record the AppImage
+        run: |
+          APP=$(ls gui/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          ls -l "$APP"
+          sha256sum "$APP" | tee appimage.sha256
+
+      - name: Verify the AppImage launches (headless X)
+        run: |
+          APP=$(ls gui/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          chmod +x "$APP"
+          LAUNCH_SCREENSHOT="$PWD/appimage-launch.png" \
+            LAUNCH_LOG="$PWD/appimage-launch.log" \
+            ./scripts/verify_linux_launch.sh "$APP"
+
+      - name: Upload the AppImage launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-appimage-launch
+          path: |
+            appimage-launch.png
+            appimage-launch.log
+          if-no-files-found: warn
 
       - name: Upload the Debian package
         uses: actions/upload-artifact@v4

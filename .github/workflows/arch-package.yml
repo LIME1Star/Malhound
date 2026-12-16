@@ -21,8 +21,14 @@ jobs:
     steps:
       - name: Install build tools and dependencies
         run: |
+          # The container image can ship a stale keyring; refresh it before
+          # the full upgrade or every signature check fails.
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Sy --noconfirm --needed archlinux-keyring
           pacman -Syu --noconfirm --needed base-devel git sudo \
-            cmake rust nodejs npm python webkit2gtk-4.1 gtk3 librsvg
+            cmake rust nodejs npm python webkit2gtk-4.1 gtk3 librsvg \
+            xorg-server-xvfb xdotool imagemagick dbus
 
       - uses: actions/checkout@v4
 
@@ -50,9 +56,32 @@ jobs:
           MH_CORE_LIB=/usr/lib/malhound/core/libmalhoundcore.so \
             python3 scripts/smoke_test.py /usr/bin/malhound-orchestrator
 
+      - name: Record the package
+        run: |
+          ls -l packaging/malhound/malhound-*.pkg.tar.zst
+          sha256sum packaging/malhound/malhound-*.pkg.tar.zst | tee arch-package.sha256
+
+      - name: Launch the installed GUI (headless X)
+        run: |
+          LAUNCH_SCREENSHOT="$PWD/arch-launch.png" \
+            LAUNCH_LOG="$PWD/arch-launch.log" \
+            ./scripts/verify_linux_launch.sh /usr/bin/malhound
+
       - name: Upload the package
         uses: actions/upload-artifact@v4
         with:
           name: malhound-arch-package
-          path: packaging/malhound/malhound-*.pkg.tar.zst
+          path: |
+            packaging/malhound/malhound-*.pkg.tar.zst
+            arch-package.sha256
           if-no-files-found: error
+
+      - name: Upload the launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-arch-launch
+          path: |
+            arch-launch.png
+            arch-launch.log
+          if-no-files-found: warn
