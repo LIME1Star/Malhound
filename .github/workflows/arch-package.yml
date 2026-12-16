@@ -28,7 +28,7 @@ jobs:
           pacman -Sy --noconfirm --needed archlinux-keyring
           pacman -Syu --noconfirm --needed base-devel git sudo \
             cmake rust nodejs npm python webkit2gtk-4.1 gtk3 librsvg \
-            xorg-server-xvfb xdotool imagemagick dbus
+            xorg-server-xvfb xdotool imagemagick scrot dbus
 
       - uses: actions/checkout@v4
 
