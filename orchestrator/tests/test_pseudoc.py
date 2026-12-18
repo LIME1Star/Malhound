@@ -990,3 +990,45 @@ def test_setcc_carries_the_signedness_marker():
         {"va": "0x3", "mnemonic": "setb", "operands": "cl", "bytes": "0f92c1"},
     ])
     assert "cl = (eax < ecx /* unsigned */) ? 1 : 0;" in out
+
+
+def test_whole_sample_pseudoc_lift_is_capped_and_says_so(tmp_path, monkeypatch):
+    """Lifting every function of a big binary did not finish (1.4 MB bash,
+    2,272 functions, still lifting after two minutes). A whole-sample lift
+    now stops at the limit and states how many it lifted out of how many;
+    one function at a time is never capped."""
+    import json
+    from malhound.cli import dispatch
+    from malhound.db import Store
+    from malhound.samples import import_sample
+    from tests.test_orchestrator import make_min_pe
+    store = Store(tmp_path / "data")
+    pe = make_min_pe(tmp_path / "s.exe")
+    inv = store.create_investigation("c")
+    sid = import_sample(store, inv, pe)
+    monkeypatch.setenv("MALHOUND_DATA", str(store.root))
+    dispatch("run_disassembly", {"sample_id": sid})
+    (store.root / "artifacts").mkdir(parents=True, exist_ok=True)
+    fns = [{"va": va, "kind": "call_target", "candidate": True, "note": "",
+            "blocks": WHILE_FN}
+           for va in ("0x1000", "0x2000", "0x3000")]
+    (store.root / "artifacts" / f"sample-{sid}-cfg.json").write_text(
+        json.dumps({"blocks": WHILE_BLOCKS, "edges": WHILE_EDGES,
+                    "functions": fns}))
+
+    capped = dispatch("run_pseudoc", {"sample_id": sid, "limit": 1})
+    assert capped["stage"] == 2
+    assert capped["capped"] is True
+    assert capped["lifted"] == 1 and capped["total"] == 3
+    assert len(capped["pseudocode"]) == 1
+    assert any("lifted 1 of 3 functions" in l for l in capped["limitations"])
+    fnd = [f for f in store.findings_for(sid, "disasm")
+           if f["kind"] == "pseudoc"][-1]["data"]
+    assert fnd["capped"] is True and fnd["lifted"] == 1 and fnd["total"] == 3
+
+    one = dispatch("run_pseudoc", {"sample_id": sid, "function_va": "0x2000"})
+    assert one["capped"] is False
+    assert one["lifted"] == 1
+    assert list(one["pseudocode"]) == ["sub_00002000"]
+
+    store.close()
