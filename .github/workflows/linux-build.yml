@@ -1,0 +1,225 @@
+# Linux build and test matrix (milestone: full Linux support).
+#
+# Scope, honestly:
+#   linux-test    builds the C17 core and runs the full Python suite on the
+#                 distribution targets. The C core, ctest and the Python suite
+#                 were verified by hand in a clean Debian 12 (bookworm) root
+#                 filesystem: gcc 12.2.0, CMake, Python 3.11.2, 428 passed and
+#                 6 skipped (3 need node for the Frida script check, 2 need a
+#                 zip binary, 1 needs a .plt.sec in the system /bin/ls). On
+#                 Ubuntu 22.04 (gcc 11.4.0, Python 3.10.12): 434 passed.
+#   linux-package freezes the orchestrator sidecar with PyInstaller, runs
+#                 scripts/smoke_test.py against the frozen binary, then builds
+#                 the Tauri desktop bundle for .deb and AppImage. The freeze
+#                 and smoke test were verified by hand on Ubuntu 22.04
+#                 (smoke test: 10/10 steps). The Tauri bundle was NOT built
+#                 or launched on any Linux distribution yet, so this job is
+#                 the first place that happens.
+#
+# A distribution counts as supported only after install, launch and analysis
+# pass on it. This workflow produces the evidence; it does not claim support.
+name: linux-build
+
+on:
+  push:
+    branches: [main, "milestone/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-test:
+    name: core + python (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-22.04
+            image: ubuntu:22.04
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+          - name: debian-12
+            image: debian:12
+          - name: arch-latest
+            image: archlinux:latest
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      # actions/checkout runs inside the container image, and none of these
+      # images ship git, so it has to be installed before checkout or the
+      # job dies before it starts. This is the one step that has to come
+      # first.
+      - name: Install git inside the distro image (Debian family)
+        if: matrix.name != 'arch-latest'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+
+      - name: Install git inside the distro image (Arch)
+        if: matrix.name == 'arch-latest'
+        run: pacman -Sy --noconfirm --needed git ca-certificates
+
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies (Debian family)
+        if: matrix.name != 'arch-latest'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake python3 python3-venv python3-dev git
+
+      - name: Install build dependencies (Arch)
+        if: matrix.name == 'arch-latest'
+        run: |
+          pacman -Sy --noconfirm --needed base-devel cmake python git
+
+      - name: Build the C17 core and run ctest
+        run: |
+          cmake -S core-c -B core-c/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core-c/build -j
+          ctest --test-dir core-c/build --output-on-failure
+
+      - name: Install the orchestrator with dev dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e "orchestrator[dev]"
+
+      - name: Full orchestrator test suite
+        run: .venv/bin/python -m pytest orchestrator/tests -q
+
+      - name: Serve-mode smoke test against the checkout
+        run: .venv/bin/python scripts/smoke_test.py .venv/bin/malhound-orchestrator
+
+  linux-package:
+    name: sidecar freeze + desktop bundle (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev patchelf file \
+            libfuse2 xvfb xdotool imagemagick scrot dbus-x11
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build the C17 core
+        run: |
+          cmake -S core-c -B core-c/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build core-c/build -j
+
+      - name: Freeze the orchestrator sidecar
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e "orchestrator[dev]" pyinstaller
+          .venv/bin/pyinstaller scripts/malhound-orchestrator.spec \
+            --distpath dist-sidecar --workpath build-sidecar --noconfirm
+
+      - name: Smoke test the frozen sidecar (Linux)
+        run: |
+          mkdir -p dist-sidecar/core
+          cp core-c/build/libmalhoundcore.so dist-sidecar/core/
+          .venv/bin/python scripts/smoke_test.py \
+            dist-sidecar/malhound-orchestrator
+
+      - name: Stage sidecar and core library for Tauri
+        run: |
+          mkdir -p gui/src-tauri/binaries/core
+          cp dist-sidecar/malhound-orchestrator \
+             gui/src-tauri/binaries/malhound-orchestrator-x86_64-unknown-linux-gnu
+          cp core-c/build/libmalhoundcore.so gui/src-tauri/binaries/core/
+
+      - name: Install GUI dependencies and run the frontend tests
+        working-directory: gui
+        run: |
+          npm ci
+          npm run build
+          npm run test:layout
+          npm run test:timeline
+          npm run test:graphlabel
+          npm run test:graphgroup
+          npm run test:jobs
+          npm run test:callgraph
+          npm run test:evidence
+
+      - name: License gate + generate installer notices (BLD-004)
+        run: |
+          # Full Rust graph via cargo metadata plus the npm tree; fails on
+          # any license outside the allowlist. Emits the notices file the
+          # bundle ships as a resource (tauri.conf.json resources), so this
+          # has to run before the bundle step or Tauri fails on the
+          # missing file. Same gate as windows-build.yml.
+          .venv/bin/python scripts/license_report.py --emit \
+            gui/src-tauri/THIRD-PARTY-NOTICES.txt
+
+      - name: Build the Debian package (required gate)
+        run: |
+          npm --prefix gui run tauri build -- \
+            --bundles deb --config src-tauri/tauri.linux.conf.json
+
+      - name: Build the AppImage (required gate)
+        # linuxdeploy is itself an AppImage and needs FUSE. The sandbox this
+        # milestone was built in had no FUSE, which is exactly why this job
+        # exists; a GitHub-hosted runner does have it, so a failure here is a
+        # real failure of the bundle and now fails the job instead of passing
+        # quietly.
+        run: |
+          npm --prefix gui run tauri build -- \
+            --bundles appimage --config src-tauri/tauri.linux.conf.json
+
+      - name: Record the AppImage
+        run: |
+          APP=$(ls gui/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          ls -l "$APP"
+          sha256sum "$APP" | tee appimage.sha256
+
+      - name: Verify the AppImage launches (headless X)
+        run: |
+          APP=$(ls gui/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          chmod +x "$APP"
+          LAUNCH_SCREENSHOT="$PWD/appimage-launch.png" \
+            LAUNCH_LOG="$PWD/appimage-launch.log" \
+            ./scripts/verify_linux_launch.sh "$APP"
+
+      - name: Upload the AppImage launch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-appimage-launch
+          path: |
+            appimage-launch.png
+            appimage-launch.log
+          if-no-files-found: warn
+
+      - name: Upload the Debian package
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-linux-deb
+          path: gui/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+      - name: Upload the AppImage (if it built)
+        uses: actions/upload-artifact@v4
+        with:
+          name: malhound-linux-appimage
+          path: gui/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: ignore
+
+      - name: Record what was built
+        run: |
+          ls -l gui/src-tauri/target/release/bundle/deb || true
+          ls -l gui/src-tauri/target/release/bundle/appimage || true

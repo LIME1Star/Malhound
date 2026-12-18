@@ -33,6 +33,17 @@ def _lib_candidates() -> list[Path]:
             out.append(exe_dir / "core" / name)
         for name in names:
             out.append(exe_dir / name)
+        # Linux packages keep the sidecar in /usr/bin and the resources in
+        # /usr/lib/<Product>/, so the core ships in that product's core/
+        # directory. Only the application's own product directories are
+        # searched - never an arbitrary sibling under lib/ - so the loader
+        # cannot pick up another package's library. Without this the
+        # installed app imports samples and then every analysis job dies
+        # with "libmalhoundcore not found".
+        lib_root = exe_dir.parent / "lib"
+        for product in _PRODUCT_DIRS:
+            for name in names:
+                out.append(lib_root / product / "core" / name)
     for cfg in ("build", "build/Debug", "build/Release"):
         for name in names:
             out.append(repo / "core-c" / cfg / name)
@@ -67,6 +78,10 @@ def _load() -> ctypes.CDLL:
     lib.mh_pe_anomaly_count.argtypes = [ctypes.c_void_p]
     return lib
 
+
+# Product directory names the Linux packages install resources under
+# (tauri.conf.json productName, upper and lower case).
+_PRODUCT_DIRS = ("MALHOUND", "malhound")
 
 _LIB: ctypes.CDLL | None = None
 

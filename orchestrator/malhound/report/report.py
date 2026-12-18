@@ -204,6 +204,33 @@ def build_report_data(store: Store, inv_id: int) -> dict[str, Any]:
                       "unsupported_stage_count"):
                 sm[k] = a[k]
             sm["dynamic_evidence"] = a["dynamic_evidence"]
+        # What the tool can do for this file, and what it could not analyse.
+        # Both come from findings so the report repeats the analysis rather
+        # than deciding anything of its own.
+        fnd = store.findings_for(sm["sample_id"])
+        cap = next((f for f in fnd if f["kind"] == "capability_matrix"),
+                   None)
+        if cap:
+            sm["capability"] = cap["data"]
+        dis = next((f for f in fnd
+                    if f["kind"] == "disassembly_summary"), None)
+        cfg = next((f for f in fnd if f["kind"] == "cfg_summary"), None)
+        limits = []
+        for f in (dis, cfg):
+            if f and f["data"].get("limitations"):
+                for lim in f["data"]["limitations"]:
+                    if lim not in limits:
+                        limits.append(lim)
+        if limits:
+            sm["disasm_limitations"] = limits
+        if dis and dis["data"].get("call_attribution"):
+            sm["call_attribution"] = dis["data"]["call_attribution"]
+        if cfg and cfg["data"].get("reachability"):
+            sm["reachability"] = cfg["data"]["reachability"]
+        if cfg and (cfg["data"].get("coverage") or {}).get("mode"):
+            sm["coverage_mode"] = cfg["data"]["coverage"]["mode"]
+            sm["unresolved_control_flow_blocks"] = cfg["data"].get(
+                "unresolved_control_flow_blocks")
     return {
         "tool": "MALHOUND",
         "report_kind": "investigation",
@@ -283,23 +310,101 @@ def render_html(store: Store, inv_id: int, dest: str) -> str:
                  f"<td><code>{_esc(i['sha1'])}</code></td>"
                  f"<td>{i['size']}</td><td>{_esc(i['analysis_status'])}</td></tr></table>")
 
+        if s.get("capability"):
+            cap = s["capability"]
+            p.append("<h3>Analysis capability for this file</h3>"
+                     "<table><tr><th>Feature</th><th>State</th>"
+                     "<th>What that means</th></tr>")
+            for row in cap.get("features", []):
+                cls = {"supported": "ok",
+                       "unsupported": "bad"}.get(row["state"], "warn")
+                p.append(f"<tr><td>{_esc(row['feature'])}</td>"
+                         f"<td class='{cls}'>{_esc(row['state'])}</td>"
+                         f"<td>{_esc(row['note'])}</td></tr>")
+            p.append("</table>")
+            p.append(f"<p class='warn'>{_esc(cap.get('note', ''))}</p>")
+
+        if s.get("call_attribution"):
+            ca = s["call_attribution"]
+            p.append("<p>Calls named from metadata: "
+                     f"<b>{ca.get('plt', 0)}</b> PLT stub(s), "
+                     f"<b>{ca.get('got', 0)}</b> through a named GOT slot; "
+                     f"<b>{ca.get('unresolved_indirect', 0)}</b> indirect "
+                     "call(s) could not be attributed and are left "
+                     "unnamed.</p>")
+
+        if s.get("disasm_limitations"):
+            p.append("<h3 class='warn'>Disassembly limitations</h3><ul>")
+            for lim in s["disasm_limitations"]:
+                p.append(f"<li class='warn'>{_esc(lim)}</li>")
+            p.append("</ul>")
+
         if s.get("coverage"):
             p.append("<h3>Analysis coverage (measured)</h3><table>"
                      "<tr><th>Stage</th><th>State</th></tr>")
             for c in s["coverage"]:
                 cls = {"present": "ok", "missing": "bad"}.get(
                     c["state"], "warn")
+                cell = _esc(c["state"])
+                if c.get("note"):
+                    cell += f"<br><small>{_esc(c['note'])}</small>"
                 p.append(f"<tr><td>{_esc(c['label'])}</td>"
-                         f"<td class='{cls}'>{_esc(c['state'])}</td></tr>")
+                         f"<td class='{cls}'>{cell}</td></tr>")
             p.append("</table>")
+            if s.get("coverage_mode"):
+                mode = s["coverage_mode"]
+                p.append(
+                    "<p>Coverage mode: <b>" + _esc(mode) + "</b>"
+                    + (" - decoded bytes in executable sections, which is "
+                       "not reachability and counts data embedded in code "
+                       "as decoded" if mode == "linear_sweep" else "")
+                    + ".</p>")
+            if s.get("unresolved_control_flow_blocks"):
+                p.append(
+                    f"<p class='warn'><b>{s['unresolved_control_flow_blocks']}"
+                    "</b> block(s) end in a branch or call whose target was "
+                    "not resolved statically; they carry no edge rather "
+                    "than a guessed one.</p>")
+            r = s.get("reachability") or {}
+            if r:
+                if r.get("mode") == "direct_edges":
+                    p.append(
+                        "<p>Reachability: <b>"
+                        f"{r.get('reached_blocks')}/{r.get('decoded_blocks')}"
+                        "</b> decoded blocks ("
+                        f"{r.get('reached_instruction_bytes')}/"
+                        f"{r.get('decoded_instruction_bytes')}"
+                        " instruction bytes) from the declared entry point, "
+                        "over direct edges only.</p>")
+                    if r.get("frontier_unresolved_blocks"):
+                        p.append(
+                            "<p class='warn'>"
+                            f"{r['frontier_unresolved_blocks']} reached "
+                            "block(s) end in an unresolved branch or call: "
+                            "what lies beyond them is not counted as "
+                            "reached.</p>")
+                elif r.get("mode") == "not_applicable":
+                    p.append("<p>Reachability: <b>not measured</b> - "
+                             + _esc(r.get("reason", "")) + ".</p>")
+                fn = r.get("from_declared_functions") or {}
+                if fn.get("reached_blocks") is not None:
+                    p.append(
+                        "<p>From the file's declared function entry points: "
+                        f"<b>{fn.get('reached_blocks')}/"
+                        f"{fn.get('decoded_blocks')}</b> decoded blocks. This "
+                        "is a separate measure, not reachability from the "
+                        "program entry point.</p>")
             if s.get("coverage_ratio") is not None:
                 uns = s.get("unsupported_stage_count", 0)
+                exp = s.get("experimental_stage_count", 0)
                 p.append(
                     f"<p>Coverage: <b>{s.get('present_stages')}/"
                     f"{s.get('scored_stages')}</b> scored stages present"
                     + (f"; <b>{uns}</b> more stage(s) have no implementation "
                        "for this file type and are not scored, so a full "
                        "ratio does not mean fully analysed" if uns else "")
+                    + (f"; <b>{exp}</b> stage(s) are experimental for this "
+                       "file type and are not scored either" if exp else "")
                     + ".</p>")
             p.append(f"<p>Dynamic evidence: "
                      f"<b>{_esc(s['dynamic_evidence'])}</b></p>")

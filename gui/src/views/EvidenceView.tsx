@@ -54,7 +54,9 @@ function summarize(f: Finding): string {
     case "cfg_summary":
       return `coverage ${d.coverage?.reached_fraction != null
         ? (d.coverage.reached_fraction * 100).toFixed(1) + "%"
-        : "?"}, ${
+        : "?"}${d.coverage?.mode === "linear_sweep"
+        ? " (linear sweep, not reachability)"
+        : ""}, ${
         Array.isArray(d.jump_tables) ? d.jump_tables.length : d.jump_tables ?? 0
       } jump tables`;
     case "yara_matches":

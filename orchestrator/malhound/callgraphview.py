@@ -288,6 +288,17 @@ def summarize(cfg: dict[str, Any]) -> dict[str, Any]:
     blocks = cfg.get("blocks") or []
     edges = cfg.get("edges") or []
     semantics = cfg.get("semantics") or {}
+    # Named calls whose target has no body in this file. They are not edges
+    # and not reachability: the destination is outside the sample, so it is
+    # listed as a fact about the block rather than drawn as a node.
+    ext: list[dict[str, Any]] = []
+    for b in blocks:
+        for c in b.get("external_calls") or []:
+            if len(ext) < 500:
+                ext.append({"name": c.get("name"),
+                            "source": c.get("source"),
+                            "va": c.get("va"),
+                            "block": b.get("start")})
     return {
         "available": True,
         "summary": True,
@@ -304,6 +315,11 @@ def summarize(cfg: dict[str, Any]) -> dict[str, Any]:
             "instructions": sum(int(b.get("instruction_count") or 0)
                                 for b in blocks),
         },
+        "external_calls": ext,
+        "external_call_count": len(ext),
+        "unresolved_control_flow_blocks": cfg.get(
+            "unresolved_control_flow_blocks"),
+        "reachability": cfg.get("reachability") or {},
         "coverage": cfg.get("coverage") or {},
         "ownership": cfg.get("ownership") or {},
         "limitations": cfg.get("limitations") or [],
@@ -311,7 +327,9 @@ def summarize(cfg: dict[str, Any]) -> dict[str, Any]:
         "semantics": {"stats": semantics.get("stats") or {}},
         "note": ("summary only: the blocks and edges are not part of this "
                  "answer. Open the Listing or the graph view for the "
-                 "instructions themselves."),
+                 "instructions themselves. External calls are named imports "
+                 "with no body in this file: they are listed, never drawn as "
+                 "nodes, and they are not reachability."),
     }
 
 

@@ -226,6 +226,17 @@ def lift_instruction(ins: dict[str, Any],
         target = ops.strip()
         if target.startswith("0x"):
             return f"sub_{int(target, 16):08X}();"
+        # A call the disassembler attributed from validated metadata (PLT
+        # stub from the relocation table, or a GOT slot that matches a named
+        # relocation). Same evidence as the listing, so the two views agree.
+        attributed = ins.get("callee") if isinstance(ins, dict) else None
+        if attributed:
+            source = (ins.get("callee_source") or "import")
+            bare = attributed[:-4] if attributed.endswith("@plt") else \
+                attributed
+            how = {"plt": "PLT stub", "got": "GOT slot, named "
+                   "relocation"}.get(source, "import")
+            return f"{bare}();  /* imported: {how} */"
         ea = _rip_target(ins, target)
         if ea is not None and imports and ea in imports:
             dll, name = imports[ea]

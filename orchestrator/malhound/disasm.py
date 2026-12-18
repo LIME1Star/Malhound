@@ -7,6 +7,7 @@ is explicit: heuristic function boundaries are never presented as guaranteed.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import capstone
@@ -240,6 +241,61 @@ def _elf_capstone(elf: dict[str, Any]):
 _CALLS = {"call", "bl", "blx", "jal", "jalr", "bal"}
 
 
+def elf_disassembly_support(elf: dict[str, Any]) -> tuple[bool, str | None]:
+    """Whether this ELF's architecture has a decoder wired in, and why not.
+
+    Public wrapper so the capability report and the disassembler cannot
+    disagree about which architectures are supported."""
+    cs, why = _elf_capstone(elf)
+    return (cs is not None, why)
+
+# A call through the GOT is written by the compiler as a call to a
+# rip-relative slot, e.g. `call qword ptr [rip + 0x2f8b]` on x86-64. Only
+# that exact form is attributed, and only when the computed slot matches a
+# named dynamic relocation; anything else stays unnamed.
+_RIP_SLOT = re.compile(r"\[rip ([+-]) 0x([0-9a-fA-F]+)\]")
+
+
+def attribute_got_calls(insns: list[dict[str, Any]],
+                        elf: dict[str, Any]) -> dict[str, int]:
+    """Name PLT-less calls from the dynamic relocation table.
+
+    Defensive rules: the slot address must be computed from the instruction
+    itself (va + size + displacement), it must match a relocation offset
+    exactly, and that relocation must carry a symbol name. A call through a
+    register, a computed target, or a slot with no named relocation is
+    counted as unresolved and left unnamed.
+    """
+    slots: dict[int, str] = {}
+    for r in elf.get("got_relocs") or []:
+        try:
+            slots[int(r["offset"], 16)] = r["name"]
+        except (KeyError, TypeError, ValueError):
+            continue
+    resolved = unresolved = 0
+    for ins in insns:
+        if ins.get("mnemonic") not in _CALLS:
+            continue
+        if ins.get("callee"):
+            continue
+        ops = str(ins.get("operands") or "")
+        m = _RIP_SLOT.search(ops)
+        if not m:
+            if "[" in ops or "*" in ops or ops.startswith("r"):
+                unresolved += 1
+            continue
+        disp = int(m.group(2), 16) * (1 if m.group(1) == "+" else -1)
+        slot = int(ins["va"], 16) + int(ins["size"]) + disp
+        name = slots.get(slot)
+        if name:
+            ins["callee"] = name
+            ins["callee_source"] = "got"
+            resolved += 1
+        else:
+            unresolved += 1
+    return {"got": resolved, "unresolved_indirect": unresolved}
+
+
 def _target(ops: str) -> int | None:
     last = ops.split(",")[-1].strip().lstrip("#").strip()
     if last.startswith("0x"):
@@ -388,7 +444,58 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
             t = _target(ins["operands"])
             if t in plt:
                 ins["callee"] = plt[t] + "@plt"
+                ins["callee_source"] = "plt"
+    attribution = attribute_got_calls(insns, elf)
+    attribution["plt"] = len(plt)
+    # Symbol-derived boundaries. A defined STT_FUNC symbol is an exact
+    # boundary the binary declares about itself, so it outranks a call-target
+    # guess and carries the name and size with it. Unwind metadata ranks
+    # between the two: the compiler emits an FDE per function, but not every
+    # function has one (PLT stubs and hand-written assembly usually do not).
+    eh = elf.get("eh_frame") or {}
+    for f in eh.get("fdes") or []:
+        va = int(f["start"])
+        if va not in addr_set:
+            continue
+        c = cands.setdefault(va, {"va": f"0x{va:x}", "called_from": []})
+        if c.get("kind") in (None, "call_target"):
+            c["kind"] = "eh_frame"
+            c["note"] = ("Function boundary from the .eh_frame unwind "
+                          "table (FDE). The compiler emits one per "
+                          "function that has unwind info; the size is the "
+                          "FDE's address range.")
+        c["candidate"] = False
+        c["size"] = int(f["size"])
+    for s in elf.get("function_symbols") or []:
+        va = int(s["addr"], 16)
+        if va not in addr_set:
+            continue
+        c = cands.setdefault(va, {"va": f"0x{va:x}", "called_from": []})
+        if c.get("kind") in (None, "call_target", "eh_frame"):
+            c["kind"] = "symbol"
+            c["note"] = ("Function boundary and name from " +
+                          str(s.get("source")) + ".")
+        c["candidate"] = False
+        c["name"] = c.get("name") or s["name"]
+        if s.get("size"):
+            c["size"] = s["size"]
     out["functions"] = [cands[k] for k in sorted(cands)]
+    sources: dict[str, int] = {}
+    for c in out["functions"]:
+        sources[c["kind"]] = sources.get(c["kind"], 0) + 1
+    out["function_sources"] = sources
+    out["call_attribution"] = attribution
+    if attribution.get("unresolved_indirect"):
+        out["limitations"].append(
+            f"{attribution['unresolved_indirect']} indirect call(s) could "
+            "not be attributed to an imported name: the target is in a "
+            "register, computed, or a GOT slot with no named relocation. "
+            "They are counted and left unnamed rather than guessed.")
+    if not sources.get("symbol") and not sources.get("eh_frame"):
+        out["limitations"].append(
+            "No function symbols and no usable .eh_frame: every boundary "
+            "here is a call target or a PLT stub, which is a heuristic and "
+            "can miss functions that are never called directly.")
     for ins in insns:
         if _is_branch(ins["mnemonic"]):
             t = _target(ins["operands"])
@@ -424,7 +531,9 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
     out["limitations"].append(
         "Linear sweep with branch-target leaders; indirect branches and "
         "PLT/GOT calls are unresolved. Exploration support, not a CFG. "
-        "No recursive disassembly or pseudo-C for ELF yet.")
+        "No recursive disassembly: pseudo-C lifts this listing at stage 2, "
+        "but its function boundaries come from declared function symbols "
+        "where the binary has them and from call targets otherwise.")
     out["_instructions"] = insns
     return out
 
@@ -466,7 +575,9 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                               "mnemonic": x["mnemonic"],
                               "operands": x["operands"],
                               **({"callee": x["callee"]}
-                                 if "callee" in x else {})}
+                                 if "callee" in x else {}),
+                              **({"callee_source": x["callee_source"]}
+                                 if "callee_source" in x else {})}
                              for x in body]}
     edges: list[dict[str, str]] = []
     starts = sorted(blocks)
@@ -479,12 +590,15 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                       nxt == int(last["va"], 16) + len(bytes.fromhex(
                           last["bytes"])))
 
-        def e(to, kind):
-            edges.append({"from": f"0x{st:x}", "to": f"0x{to:x}",
-                          "type": kind})
+        def e(to, kind, label=None):
+            row = {"from": f"0x{st:x}", "to": f"0x{to:x}",
+                   "type": kind}
+            if label:
+                row["callee"] = label
+            edges.append(row)
         if mn in _CALLS:
             if tgt in blocks:
-                e(tgt, "call")
+                e(tgt, "call", last.get("callee"))
             if contiguous:
                 e(nxt, "fallthrough")
         elif mn in _UNCOND:
@@ -499,26 +613,231 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
                 e(nxt, "cond_false")
         elif contiguous:
             e(nxt, "fallthrough")
+    # A call that names an import has no body in this file, so there is no
+    # block to draw an edge to. Listing it on the block keeps the fact
+    # visible instead of dropping it between an edge and a limitation.
+    for st, b in blocks.items():
+        ext = []
+        for x in b["instructions"]:
+            name = x.get("callee")
+            if not name:
+                continue
+            t = _target(x.get("operands") or "")
+            if t is not None and t in blocks:
+                continue
+            ext.append({"name": name,
+                        "source": x.get("callee_source", "direct"),
+                        "va": x["va"]})
+        if ext:
+            b["external_calls"] = ext
+    n_ext = sum(len(b.get("external_calls") or []) for b in blocks.values())
+    if n_ext:
+        limits.append(
+            f"{n_ext} call(s) resolve to an imported name that has no body "
+            "in this file; they are listed on their block as external "
+            "calls rather than drawn as edges.")
+    # Control flow that is not resolved statically gets no edge and is
+    # marked on the block, so a reader can tell "no edge" apart from "edge
+    # we could not work out" without opening the evidence panel.
+    out_from = {e["from"] for e in edges}
+    unresolved = 0
+    for st, b in blocks.items():
+        last = b["instructions"][-1]
+        mn = last["mnemonic"]
+        if mn.startswith("ret") or mn in _TERMINAL or mn == "nop":
+            continue
+        if mn not in _CALLS and not _is_branch(mn):
+            continue
+        if f"0x{st:x}" in out_from:
+            continue
+        b["unresolved_control_flow"] = True
+        unresolved += 1
+    if unresolved:
+        limits.append(
+            f"{unresolved} block(s) end in a branch or call whose target is "
+            "not resolved statically (indirect, computed, or outside the "
+            "decoded sections). Each is marked unresolved_control_flow and "
+            "carries no edge rather than a guessed one.")
     funcs = sorted(lin["functions"], key=lambda f: int(f["va"], 16))
     fstarts = [int(f["va"], 16) for f in funcs]
     out_funcs = []
     for k, f in enumerate(funcs):
         lo = fstarts[k]
         hi = fstarts[k + 1] if k + 1 < len(funcs) else 1 << 64
+        boundary = "next_function_start"
+        size = int(f.get("size") or 0)
+        if size > 0 and lo + size <= hi:
+            # A declared symbol size is the binary's own statement about
+            # where this function ends; prefer it over the next start.
+            hi = lo + size
+            boundary = "symbol_size"
         out_funcs.append({
-            **f, "blocks": [f"0x{s:x}" for s in starts if lo <= s < hi]})
+            **f, "boundary": boundary,
+            "blocks": [f"0x{s:x}" for s in starts if lo <= s < hi]})
+    covered = {b for f in out_funcs for b in f["blocks"]}
+    orphans = [s for s in starts if f"0x{s:x}" not in covered]
+    # A block outside every boundary is only ever re-attributed on metadata:
+    # exactly one .eh_frame range must cover it. No guessing from proximity.
+    if orphans:
+        from .elf import parse_elf as _parse_elf
+        eh = _parse_elf(data).get("eh_frame") or {}
+        fdes = [(int(f["start"]), int(f["size"]))
+                for f in eh.get("fdes") or []]
+        by_va = {int(f["va"], 16): f for f in out_funcs}
+        moved = 0
+        still = []
+        for s in orphans:
+            covers = [(a, n) for a, n in fdes if a <= s < a + n]
+            fn = by_va.get(covers[0][0]) if len(covers) == 1 else None
+            if fn is not None:
+                fn["blocks"].append(f"0x{s:x}")
+                fn["boundary"] = "eh_frame_range"
+                moved += 1
+            else:
+                still.append(s)
+        orphans = still
+        if moved:
+            limits.append(
+                f"{moved} block(s) outside every function boundary were "
+                "attributed using the single .eh_frame range that covers "
+                "them. Blocks covered by no range, or by more than one, "
+                "stay unattributed.")
+    if orphans:
+        limits.append(
+            f"{len(orphans)} basic block(s) sit outside every function "
+            "boundary and no unwind range covers them (padding, data "
+            "decoded as code, or code reachable only through an indirect "
+            "branch). They are kept in the block list and are not "
+            "attributed to a function.")
     limits.append(
-        "GUI graph for ELF is built from the linear sweep: function "
-        "membership is address-range based and indirect branches, PLT "
-        "stubs and returns have no out-edges. Not a recursive CFG.")
+        "GUI graph for ELF is built from the linear sweep: a function's "
+        "blocks are the ones inside its declared symbol size when it has "
+        "one, otherwise the range up to the next function start; indirect "
+        "branches, PLT stubs and returns have no out-edges. Not a "
+        "recursive CFG.")
+    # Reachability is a separate measure from the sweep, and only runs from
+    # a root the file declares. A shared object declares no entry point, so
+    # there is nothing defensible to walk from and it says so.
+    from .elf import parse_elf as _parse_elf2
+    _elf = _parse_elf2(data)
+    entry_va = int(_elf.get("entry") or "0x0", 16)
+    if not entry_va:
+        reach: dict[str, Any] = {
+            "mode": "not_applicable",
+            "reason": ("the ELF declares no entry point (shared object or "
+                       "relocatable object), so there is no root to walk "
+                       "from"),
+            "reached_blocks": None,
+            "decoded_blocks": len(blocks),
+            "note": ("Reachability is not reported for a file with no "
+                     "entry point. The decoded figures above still apply."),
+        }
+        limits.append(
+            "No entry point: reachability was not measured, only decoding. "
+            "A shared object is not walked as if it were an executable.")
+    else:
+        reach = direct_reachability([blocks[s] for s in starts], edges,
+                                    [f"0x{entry_va:x}"])
+        if reach["reached_blocks"] == 0:
+            reach["reason"] = ("the declared entry point is not the start "
+                               "of a decoded block")
+            limits.append(
+                "The entry point is not a decoded block start, so "
+                "reachability could not be measured from it.")
+        elif reach["frontier_unresolved_blocks"]:
+            limits.append(
+                f"{reach['frontier_unresolved_blocks']} reached block(s) "
+                "end in an unresolved branch or call: reachability past "
+                "them is undecided. The linear sweep may still decode "
+                "those bytes, and decoding is reported separately from "
+                "reaching.")
+    # Second, separately labelled measure: what is reachable from the entry
+    # points the file declares for its own functions. A dynamically linked
+    # executable's _start reaches almost nothing by direct edges, because the
+    # loader calls main; this measure answers the other fair question without
+    # pretending it is reachability from the entry point.
+    fn_roots = [f["va"] for f in out_funcs][:5000]
+    if fn_roots:
+        reach_fn = direct_reachability([blocks[s] for s in starts], edges,
+                                       fn_roots)
+        reach_fn["mode"] = "direct_edges_from_declared_functions"
+        reach_fn["note"] = (
+            "Reachability over direct edges from the entry points this file "
+            "declares for its own functions (symbols and unwind ranges). It "
+            "is not reachability from the program entry point, and it does "
+            "not follow anything through an unresolved branch.")
+        if reach["mode"] == "direct_edges":
+            reach["from_declared_functions"] = reach_fn
+        else:
+            reach["from_declared_functions"] = reach_fn
     return {"blocks": [blocks[s] for s in starts], "edges": edges,
             "functions": out_funcs, "jump_tables": [],
+            "unresolved_control_flow_blocks": unresolved,
             "coverage": _linear_coverage(data, insns),
+            "reachability": reach,
             "seeding": {"entry": lin.get("arch")},
             "limitations": limits}
 
 
+def direct_reachability(blocks: list[dict[str, Any]],
+                        edges: list[dict[str, Any]],
+                        roots: list[str], cap: int = 200_000
+                        ) -> dict[str, Any]:
+    """Blocks reachable from the roots over direct edges only.
+
+    A separate measure from the linear sweep: the sweep says what was
+    decoded, this says what a walk from the declared entry point actually
+    reaches. It never leaves the block list, never follows an unresolved
+    branch, and stops at a cap it reports. A root that is not a decoded
+    block yields no traversal rather than a nearest guess.
+    """
+    index = {b["start"]: b for b in blocks}
+    succ: dict[str, list[str]] = {}
+    for e in edges:
+        succ.setdefault(e["from"], []).append(e["to"])
+    seen: set[str] = set()
+    stack = [r for r in roots if r in index]
+    truncated = False
+    while stack:
+        cur = stack.pop()
+        if cur in seen:
+            continue
+        if len(seen) >= cap:
+            truncated = True
+            break
+        seen.add(cur)
+        for nxt in succ.get(cur, ()):
+            if nxt in index and nxt not in seen:
+                stack.append(nxt)
+
+    def _insn_bytes(block: dict[str, Any]) -> int:
+        return sum(len(bytes.fromhex(str(i.get("bytes") or "")))
+                   for i in block.get("instructions") or [])
+
+    decoded_insn_bytes = sum(_insn_bytes(b) for b in blocks)
+    reached_insn_bytes = sum(_insn_bytes(index[s]) for s in seen)
+    frontier = [s for s in seen if index[s].get("unresolved_control_flow")]
+    return {
+        "mode": "direct_edges",
+        "roots": roots,
+        "reached_blocks": len(seen),
+        "decoded_blocks": len(blocks),
+        "reached_instruction_bytes": reached_insn_bytes,
+        "decoded_instruction_bytes": decoded_insn_bytes,
+        "frontier_unresolved_blocks": len(frontier),
+        "truncated": truncated,
+        "note": ("Reachability over direct edges only, rooted at the "
+                 "declared entry point. Blocks behind an indirect branch "
+                 "are not reached and are counted on the frontier, not "
+                 "guessed. Decoded bytes come from the linear sweep and are "
+                 "a different measure."),
+    }
+
+
 def _linear_coverage(data: bytes, insns: list) -> dict[str, Any]:
+    """Decoded fraction of executable-section bytes. Linear sweep decodes
+    everything it can, so this is NOT reachability: data inside code
+    sections is counted as decoded."""
     """Decoded fraction of executable-section bytes. Linear sweep decodes
     everything it can, so this is NOT reachability: data inside code
     sections is counted as decoded."""

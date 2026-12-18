@@ -37,6 +37,7 @@ PT = {1: "LOAD", 2: "DYNAMIC", 3: "INTERP", 4: "NOTE", 6: "PHDR",
 MAX_SECTIONS = 4096
 MAX_SEGMENTS = 4096
 MAX_SYMBOLS = 20000
+MAX_FUNCTION_SYMBOLS = 20000
 
 
 def _entropy(b: bytes) -> float:
@@ -66,6 +67,214 @@ def _flags(f: int) -> str:
 def _sflags(f: int) -> str:
     return "".join(c for bit, c in ((2, "A"), (1, "W"), (4, "X"))
                    if f & bit)
+
+
+# .eh_frame encodings. Only the formats a compiler actually emits are
+# decoded; anything else stops the walk with a stated reason instead of
+# producing a guessed address.
+_EH_FMT_SIZE = {0x00: None, 0x02: 2, 0x03: 4, 0x04: 8,
+                0x0A: 2, 0x0B: 4, 0x0C: 8}
+
+
+def _uleb(data: bytes, off: int, end: int) -> tuple[int | None, int]:
+    val = shift = 0
+    while off < end:
+        b = data[off]
+        off += 1
+        val |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return val, off
+        shift += 7
+        if shift > 63:
+            return None, off
+    return None, off
+
+
+def _eh_read(data: bytes, off: int, enc: int, is64: bool,
+             end: int) -> tuple[int | None, int]:
+    """Read one encoded pointer. Returns (None, off) for an encoding this
+    parser does not implement, so the caller can stop rather than guess."""
+    fmt = enc & 0x0F
+    if fmt == 0xFF:  # DW_EH_PE_omit
+        return None, off
+    size = _EH_FMT_SIZE.get(fmt, "?")
+    if size == "?":
+        return None, off
+    if size is None:
+        size = 8 if is64 else 4
+    if off + size > end:
+        return None, off
+    signed = fmt in (0x09, 0x0A, 0x0B, 0x0C)
+    val = int.from_bytes(data[off:off + size],
+                         "little" if True else "little", signed=signed)
+    field_off = off
+    off += size
+    if (enc & 0x70) == 0x10:  # DW_EH_PE_pcrel
+        val += field_off
+    elif (enc & 0x70) not in (0x00,):
+        return None, field_off  # datarel/textrel/funcrel/indirect: unsupported
+    return val, off
+
+
+def parse_eh_frame(data: bytes, sec: dict[str, Any], is64: bool,
+                   limit: int = 20000) -> dict[str, Any]:
+    """Function ranges from .eh_frame, defensively bounded.
+
+    A CIE/FDE walk over the section. Every read is bounds-checked, record
+    counts and lengths are capped, and any structure this parser does not
+    implement (64-bit lengths, unknown encodings, augmentation it cannot
+    skip) stops the walk with a stated reason and keeps what was already
+    read. It never raises and never invents an address: an FDE whose range
+    is zero or outside the file is dropped and counted.
+    """
+    out: dict[str, Any] = {"status": "ok", "fdes": [],
+                           "dropped": 0, "limitations": []}
+    off = int(sec["offset"], 16)
+    size = int(sec["size"])
+    end = min(off + size, len(data))
+    if off >= end:
+        out["status"] = "absent"
+        out["limitations"].append(".eh_frame section is empty.")
+        return out
+    cies: dict[int, int] = {}
+    pos = off
+    try:
+        while pos + 4 <= end:
+            if len(out["fdes"]) >= limit:
+                out["limitations"].append(
+                    f"Stopped at the {limit}-entry cap; later FDEs are not "
+                    "listed.")
+                out["status"] = "partial"
+                break
+            rec = pos
+            length = int.from_bytes(data[pos:pos + 4], "little")
+            if length == 0:
+                break  # terminator
+            if length == 0xFFFFFFFF:
+                out["limitations"].append(
+                    f"64-bit record length at offset {hex(rec)} is not "
+                    "supported; stopped there.")
+                out["status"] = "partial"
+                break
+            body = pos + 4
+            rec_end = body + length
+            if rec_end > end:
+                out["limitations"].append(
+                    f"Record at offset {hex(rec)} claims {length} bytes, "
+                    "which runs past the section; stopped there.")
+                out["status"] = "partial"
+                break
+            if body + 4 > rec_end:
+                out["limitations"].append(
+                    f"Record at offset {hex(rec)} is too short to hold a "
+                    "CIE pointer; stopped there.")
+                out["status"] = "partial"
+                break
+            cie_id = int.from_bytes(data[body:body + 4], "little")
+            if cie_id == 0:
+                # CIE: version, augmentation, alignments, return register,
+                # and (for 'z') the augmentation data holding the FDE
+                # pointer encoding.
+                p = body + 4
+                version = data[p] if p < rec_end else None
+                p += 1
+                aug_end = data.find(b"\0", p, rec_end)
+                aug = (data[p:aug_end].decode("latin-1")
+                       if aug_end >= 0 else "")
+                if aug_end < 0:
+                    out["limitations"].append(
+                        f"CIE at {hex(rec)} has no terminated augmentation "
+                        "string; stopped there.")
+                    out["status"] = "partial"
+                    break
+                p = aug_end + 1
+                _code_align, p = _uleb(data, p, rec_end)
+                _data_align, p = _uleb(data, p, rec_end)
+                if version == 1:
+                    p += 1  # return address register is a byte in v1
+                else:
+                    _ret, p = _uleb(data, p, rec_end)
+                enc = 0x00
+                if aug.startswith("z"):
+                    aug_len, p = _uleb(data, p, rec_end)
+                    aug_data_end = (p + aug_len) if aug_len is not None \
+                        else rec_end
+                    q = p
+                    for ch in aug[1:]:
+                        if ch == "R":
+                            if q < aug_data_end:
+                                enc = data[q]
+                                q += 1
+                        elif ch == "P":
+                            if q < aug_data_end:
+                                personality_enc = data[q]
+                                q += 1
+                                _v, q2 = _eh_read(data, q, personality_enc,
+                                                  is64, aug_data_end)
+                                if q2 == q:
+                                    out["limitations"].append(
+                                        "CIE personality encoding is not "
+                                        "supported; stopped there.")
+                                    out["status"] = "partial"
+                                    return out
+                                q = q2
+                        elif ch == "L":
+                            q += 1
+                        elif ch == "S":
+                            continue
+                        else:
+                            out["limitations"].append(
+                                f"CIE augmentation '{aug}' is not "
+                                "supported; stopped there.")
+                            out["status"] = "partial"
+                            return out
+                cies[rec] = enc
+                # Some producers make the FDE's CIE pointer relative to
+                # the CIE's id field rather than its length field. Accept
+                # both offsets for the same CIE instead of failing on a
+                # one-word difference.
+                cies[body] = enc
+            else:
+                cie_rec = (body + 4) - cie_id
+                if cie_rec not in cies:
+                    out["limitations"].append(
+                        f"FDE at {hex(rec)} points at a CIE "
+                        f"({hex(cie_rec)}) that was not read; stopped "
+                        "there.")
+                    out["status"] = "partial"
+                    break
+                p = body + 4
+                start, p2 = _eh_read(data, p, cies[cie_rec], is64, rec_end)
+                if start is None or p2 == p:
+                    out["limitations"].append(
+                        "FDE initial-location encoding is not supported; "
+                        "stopped there.")
+                    out["status"] = "partial"
+                    break
+                rng, p3 = _eh_read(data, p2, cies[cie_rec] & 0x0F,
+                                   is64, rec_end)
+                if rng is None or p3 == p2 or rng <= 0:
+                    out["dropped"] += 1
+                elif start < 0 or start >= len(data) + (1 << 32):
+                    out["dropped"] += 1
+                else:
+                    out["fdes"].append({"start": start, "size": rng})
+            pos = rec_end
+    except Exception as exc:  # never let malformed metadata escape
+        out["limitations"].append(
+            f"Stopped after an unexpected record shape: "
+            f"{type(exc).__name__}: {exc}")
+        out["status"] = "partial"
+    if not out["fdes"] and out["status"] == "ok":
+        out["status"] = "absent"
+        out["limitations"].append(
+            "No usable FDEs in .eh_frame; function boundaries are not "
+            "available from unwind metadata.")
+    if out["dropped"]:
+        out["limitations"].append(
+            f"{out['dropped']} FDE(s) had no usable range and were dropped "
+            "rather than used as a boundary.")
+    return out
 
 
 def parse_elf(data: bytes) -> dict[str, Any]:
@@ -242,6 +451,7 @@ def parse_elf(data: bytes) -> dict[str, Any]:
     imports: list[dict[str, Any]] = []
     exports: list[dict[str, Any]] = []
     local_syms = 0
+    func_symbols: list[dict[str, Any]] = []
     dyn_names: list[str] = []
     for (n, t, fl, addr, off, sz, link) in raw_secs:
         if t not in (11, 2):
@@ -281,6 +491,15 @@ def parse_elf(data: bytes) -> dict[str, Any]:
                 (imports if shndx == 0 else exports).append(row)
             else:
                 local_syms += 1
+            # Defined function symbols carry the only exact function
+            # boundaries an ELF offers without heuristics. Kept with their
+            # sizes so the disassembler can bound a function by its symbol
+            # instead of guessing from the next call target.
+            if stype == 2 and shndx != 0 and val:
+                if len(func_symbols) < MAX_FUNCTION_SYMBOLS:
+                    func_symbols.append({
+                        "name": name, "addr": hex(val), "size": size,
+                        "source": ".dynsym" if t == 11 else ".symtab"})
     # PLT relocations: ordered (GOT slot, symbol name) pairs. Used to name
     # PLT stubs; the order of these entries is the order of the stubs for
     # the standard layouts (see plt_map in disasm).
@@ -309,9 +528,60 @@ def parse_elf(data: bytes) -> dict[str, Any]:
                 "got": r_off, "sym": sym,
                 "name": dyn_names[sym] if sym < len(dyn_names) else ""})
     out["plt_relocs"] = plt_relocs
+    # Dynamic relocations that name a symbol. These are the only sound way to
+    # attribute a call that goes straight through the GOT (PLT-less binaries,
+    # -fno-plt, hand-written stubs) without guessing at the target.
+    got_relocs: list[dict[str, Any]] = []
+    got_types = {
+        "x86_64": {6: "GLOB_DAT", 7: "JUMP_SLOT"},
+        "x86": {6: "GLOB_DAT", 7: "JUMP_SLOT"},
+        "aarch64": {1025: "GLOB_DAT", 1026: "JUMP_SLOT"},
+        "arm": {21: "GLOB_DAT", 22: "JUMP_SLOT"},
+        "mips": {126: "GLOB_DAT", 127: "JUMP_SLOT"},
+    }.get(out.get("machine"), {})
+    for i, (n, t, fl, addr, off, sz, link) in enumerate(raw_secs):
+        if t not in (4, 9):
+            continue
+        nm = sections[i]["name"] if i < len(sections) else ""
+        if nm not in (".rel.dyn", ".rela.dyn"):
+            continue
+        rela = t == 4
+        esz = (24 if rela else 16) if is64 else (12 if rela else 8)
+        for k in range(min(sz // esz, MAX_SYMBOLS)):
+            o = off + k * esz
+            if o + esz > len(data):
+                anomaly("warning", "Dynamic relocation table runs past end "
+                        "of file.", o)
+                break
+            if is64:
+                r_off, r_info = struct.unpack_from(e + "QQ", data, o)
+                r_type, sym = r_info & 0xFFFFFFFF, r_info >> 32
+            else:
+                r_off, r_info = struct.unpack_from(e + "II", data, o)
+                r_type, sym = r_info & 0xFF, r_info >> 8
+            kind = got_types.get(r_type)
+            if not kind or sym >= len(dyn_names) or not dyn_names[sym]:
+                continue
+            got_relocs.append({"offset": hex(r_off), "type": kind,
+                               "name": dyn_names[sym]})
+    out["got_relocs"] = got_relocs
+    # Unwind metadata: the only boundary source a stripped binary still
+    # carries. Parsed defensively; see parse_eh_frame.
+    eh_sec = next((s for s in sections if s["name"] == ".eh_frame"), None)
+    if eh_sec is not None:
+        out["eh_frame"] = parse_eh_frame(data, eh_sec, is64)
+    else:
+        out["eh_frame"] = {"status": "absent", "fdes": [],
+                           "dropped": 0,
+                           "limitations": ["No .eh_frame section."]}
     out["imports"] = imports
     out["exports"] = exports
     out["symtab_symbols"] = local_syms
+    out["function_symbols"] = func_symbols
+    if len(func_symbols) >= MAX_FUNCTION_SYMBOLS:
+        out["limitations"].append(
+            f"Function symbol list capped at {MAX_FUNCTION_SYMBOLS} "
+            "entries; later symbols are not listed.")
     out["stripped"] = local_syms == 0
     if out["stripped"]:
         out["limitations"].append(

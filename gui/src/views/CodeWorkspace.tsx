@@ -689,8 +689,15 @@ export function CodeWorkspace({
             ))}
           </div>
           <div className="covbox">
-            coverage {Math.round((cov.reached_fraction ?? 0) * 1000) / 10}% (
+            decoded {Math.round((cov.reached_fraction ?? 0) * 1000) / 10}% (
             {cov.reached_bytes}/{cov.executable_bytes} bytes)
+            <span className="note">
+              {cov.mode === "linear_sweep"
+                ? " - decoded bytes from a linear sweep, not reachability"
+                : cov.mode
+                  ? " - " + cov.mode
+                  : ""}
+            </span>
             <div className="covbar">
               <div style={{ width: `${(cov.reached_fraction ?? 0) * 100}%` }} />
             </div>

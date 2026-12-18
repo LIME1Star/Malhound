@@ -70,7 +70,12 @@ def test_audit_elf_uses_elf_stages_and_flags_unsupported(tmp_path):
     assert cov["structure"] == "present" and cov["strings"] == "present"
     assert cov["disasm"] == "missing"          # not run yet, not assumed
     assert cov["rules"] == "present"
-    assert cov["pseudoc"] == "unsupported_for_type"
+    assert cov["pseudoc"] == "experimental_for_type"
+    pseudo = [c for c in sm["coverage"] if c["stage"] == "pseudoc"][0]
+    assert pseudo["note"].startswith("Lifts the linear listing")
+    assert sm["experimental_stage_count"] == 1
+    # An experimental stage is neither scored as present nor counted as a
+    # gap the sample caused.
     assert 0 < sm["coverage_ratio"] < 1
     store.close()
 

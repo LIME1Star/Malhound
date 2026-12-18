@@ -100,14 +100,19 @@ def test_unsafe_paths_and_links_are_recorded_never_written(tmp_path):
     assert all(w.parent == out for w in written)
 
 
-def test_zstd_member_is_reported_not_silently_skipped():
+def test_broken_zstd_member_is_reported_not_silently_skipped():
+    """A zstd member that will not decode is listed as not analysed with
+    the reason, and never quietly dropped (the old hard-coded "zstd is not
+    supported" is gone; a real Debian 12 .deb now opens - see
+    test_zstd.py)."""
     d = _ar([("debian-binary", b"2.0\n"),
              ("control.tar.zst", b"\x28\xb5\x2f\xfd" + b"\0" * 20),
              ("data.tar.zst", b"\x28\xb5\x2f\xfd" + b"\0" * 20)])
     r = unpack_bytes("z.deb", d, None)
     na = r["tree"]["deb"]["not_analysed"]
     assert len(na) == 2 and "zstd" in na[0]["reason"]
-    assert any("NOT analysed" in x for x in r["limitations"])
+    assert any("control.tar.zst" in x for x in r["limitations"])
+    assert any("data.tar.zst" in x for x in r["limitations"])
 
 
 def test_decompression_bomb_is_capped(monkeypatch):
