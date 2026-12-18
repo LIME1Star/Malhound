@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.0
+
+Linux support is the release. ELF and `.deb` analysis is on by default, the ELF control-flow graph is a real recursive-descent pass instead of a linear sweep, and the Linux app builds and packages as a Debian `.deb`, an Arch package and an AppImage.
+
+Measured on a Linux machine through the product's own pipeline, not with test doubles:
+
+- `/usr/bin/ls` (stripped PIE): 252 functions, 3,543 basic blocks and 6,149 edges from recursive descent, 81.3% of executable bytes reached from a function entry, graph in 0.6 s. The linear sweep reported 274 functions and 100% coverage because it counted data inside executable sections as code; the lower reach figure is the honest one.
+- `/bin/bash`: 2,408 functions, 43,937 blocks, 10.8 s for disassembly plus CFG. Pseudo-C lifts the first 300 of 2,272 functions and says so in the answer.
+- Ubuntu 26.04's `/bin/ls` (uutils coreutils, an 11.5 MB Rust multicall binary): parsed in about 15 s after the `.eh_frame` cap went from 20,000 to 100,000 entries.
+- A `.deb` built with `dpkg-deb`: control fields parsed, `postinst` flagged with download, persistence and encoded-exec indicators, and the ELF inside `data.tar.zst` analysed.
+
+What changed:
+
+- **ELF and `.deb` analysis is on by default.** It used to sit behind `MALHOUND_EXPERIMENTAL_ELF`, which nothing in the app ever set, so a packaged Linux build refused every Linux binary it was given. Opt out with `MALHOUND_EXPERIMENTAL_ELF=0`.
+- **The static pipeline honours the per-request ELF flag.** It ignored it while every other job honoured it, so a caller that explicitly asked for ELF analysis still got the refusal.
+- **`.deb` members compressed with zstd open** (the layout Debian 12 and Ubuntu 22.04+ ship), through the system libzstd via ctypes, with the size cap enforced mid-stream. No new dependency.
+- **A recursive-descent CFG for ELF x86 and x86-64**, reusing the PE path's own `CFGBuilder` over an ELF image. It is seeded from the entry point, the declared function symbols and the PLT stubs, then from the linear sweep's call targets that descent did not reach (labelled as heuristic). It carries the evidence the linear artifact had: symbol names, PLT names, named GOT/PLT calls on instructions and blocks, and both reachability measures the report prints. ARM and MIPS still use the linear sweep.
+- **Pseudo-C on large ELF files no longer hangs.** A whole-sample lift stops at 300 functions and reports `lifted` / `total` / `capped`; opening a single function is never capped. The stage-1 fallback stopped rescanning the whole listing once per function, which was quadratic.
+- **The Call graph tab no longer opens a Linux binary on its entry thunk.** An ELF artifact's first function is the file's entry thunk, which has no call edges, so every Linux binary opened on one node. The view anchors on the function with the most resolved call edges and reports which rule it used.
+- **Tests**: 476 Python tests (was 455), the C core `ctest` suite, the serve-mode smoke test and 50 GUI tests. A new test file pins the recursive ELF pass, the pseudo-C cap and the call-graph focus rule.
+
+Not verified in this release: the desktop window has never been launched on a Linux desktop (there was no display to launch it on), so the app window and the native file picker are untested there; the Linux packages install, import an ELF by typed path, analyse it and open the report, but nobody has clicked through the window. There is no ELF accuracy measurement and no YARA rules for ELF. The installers are unsigned, and the Windows installer has never been run on a real Windows machine. `docs/ACCURACY-BASELINE.md` still covers the eight-file benign corpus only.
+
 ## 0.7.0
 
 - GUI identity from the supplied visual pack, on a branch, not released. The eight workspace tabs and the utility toolbar now use the pack's 25 icons (24x24, 1.5px stroke, square caps, mitred joins), generated into `gui/src/generated/visual-assets.ts` by `gui/scripts/gen_visual_assets.py`, which also refuses a pack whose light and dark files differ in geometry. One icon in the pack was not used as delivered: `cancel` and `error` were the same circle-and-cross at two radii, so `error` keeps the pack's glyph and `cancel` is the bare cross from the same grammar (see `gui/src/assets/visual-pack/README.md`). Disclosure carets stay local, because the pack has no caret and its `expand`/`collapse` are corner arrows, not carets.
