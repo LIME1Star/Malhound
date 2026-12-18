@@ -219,10 +219,21 @@ def _decompress_member(name: str, body: bytes) -> tuple[bytes | None, str | None
             f = bz2.BZ2File(io.BytesIO(body))
         elif name.endswith(".tar"):
             return body, None
-        elif name.endswith(".zst"):
-            return None, (f"{name}: zstd compression is not supported "
-                          "(not in the standard library); contents "
-                          "were NOT analysed")
+        elif name.endswith((".zst", ".zstd")):
+            from .zstd import (ZstdError, ZstdTooLarge, ZstdUnavailable,
+                               decompress)
+            try:
+                return decompress(body, MAX_DEB_UNCOMPRESSED), None
+            except ZstdUnavailable:
+                return None, (f"{name}: zstd decompression unavailable "
+                              "(libzstd not found on this system); "
+                              "contents were NOT analysed")
+            except ZstdTooLarge:
+                return None, (f"{name}: decompressed size over "
+                              f"{MAX_DEB_UNCOMPRESSED} bytes; not analysed "
+                              "(possible decompression bomb)")
+            except ZstdError as exc:
+                return None, f"{name}: zstd decompression failed ({exc})"
         else:
             return None, f"{name}: unknown compression; not analysed"
         data = f.read(MAX_DEB_UNCOMPRESSED + 1)
@@ -421,17 +432,17 @@ def unpack_bytes(root_name: str, data: bytes, outdir: Path | None,
                     limitations.append(f"{name}: carve scan failed: {exc}")
         elif kind == "elf":
             if not _elf_ok(experimental_elf):
-                node["note"] = "ELF analysis is experimental and disabled"
+                node["note"] = "ELF analysis is turned off for this run"
                 limitations.append(
-                    f"{name}: experimental ELF support disabled")
+                    f"{name}: ELF analysis turned off for this run")
                 return node
             stats["elfs"] = stats.get("elfs", 0) + 1
             node["elf"] = {**_elf_summary(blob), "experimental": True}
         elif kind == "deb":
             if not _elf_ok(experimental_elf):
-                node["note"] = ".deb analysis is experimental and disabled"
+                node["note"] = ".deb analysis is turned off for this run"
                 limitations.append(
-                    f"{name}: experimental .deb support disabled")
+                    f"{name}: .deb analysis turned off for this run")
                 return node
             stats["archives"] += 1
             members, notes = _ar_members(blob)

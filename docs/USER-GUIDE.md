@@ -94,10 +94,10 @@ against an optional `expectations.json`. See
 Static analysis only, as for PE. Nothing is executed or loaded.
 
 What works (tested on crafted files and on real benign system ELFs, not yet on a real Linux malware sample in the repo's test suite):
-- ELF reader (EXPERIMENTAL, off by default - `MALHOUND_EXPERIMENTAL_ELF=1`): header, segments, sections, needed libraries, dynamic imports and exports, per-section entropy, anomalies (writable+executable segments, entry outside executable code, truncated tables, no section headers, UPX signature).
+- ELF reader (on by default since Dec 18, 2026; `MALHOUND_EXPERIMENTAL_ELF=0` turns it off for a run): header, segments, sections, needed libraries, dynamic imports and exports, per-section entropy, anomalies (writable+executable segments, entry outside executable code, truncated tables, no section headers, UPX signature).
 - Strings, IOC and encoded-string stages for ELF and for any unknown file type.
 - Linear disassembly of executable sections for x86, x86_64, ARM (ARM mode), AArch64 and MIPS. Other architectures are reported as "not supported", never skipped silently.
-- `.deb` packages: control metadata, file inventory, ELF summaries, install-script indicator patterns (download, chmod, /tmp paths, persistence, encoded exec). Extraction is in memory with size and entry caps; archive paths are never used as write paths; links and devices are never created.
+- `.deb` packages: control metadata, file inventory, ELF summaries, install-script indicator patterns (download, chmod, /tmp paths, persistence, encoded exec). Members compressed with gzip, xz, bzip2 or zstd are opened; zstd goes through the system `libzstd` (the library dpkg itself depends on), so the default layout of Debian 12 and Ubuntu 22.04+ packages is read, and a machine without libzstd keeps the honest "listed but not analysed" limitation. Extraction is in memory with size and entry caps; archive paths are never used as write paths; links and devices are never created.
 
 Known limits:
 - ARM Thumb code is decoded as ARM and shows as garbage or gaps. MIPS delay slots are not modelled.
@@ -114,12 +114,12 @@ otherwise they come from call targets and PLT stubs, which is a heuristic and ca
 functions that are never called directly.
 - No YARA rules exist for ELF. Capability matching uses the 18 ELF indicator rules in
   `orchestrator/malhound/rules/capa/elf/indicators.yaml` (imports, strings, stripped/UPX markers).
-- `.deb` members compressed with zstd are listed but not analysed (reported as such).
+- `.deb` members compressed with an unknown codec are listed but not analysed (reported as such).
 - Script indicators are pattern matches, not proof of intent.
 
 ### ELF rule matching
 
-With the experimental flag on, ELF files are matched against `orchestrator/malhound/rules/capa/elf/indicators.yaml` (imports,
+With Linux analysis on (the default), ELF files are matched against `orchestrator/malhound/rules/capa/elf/indicators.yaml` (imports,
 strings, stripped/UPX markers). Results are **indicators**: they show what
 a binary can do. Ordinary tools such as ssh, bash or wget also trigger
 several (network client, process creation), so read them together with

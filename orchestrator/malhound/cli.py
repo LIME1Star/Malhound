@@ -90,7 +90,8 @@ class ServeContext:
 
 def _job_static(store, ctx, payload):
     sid = payload["sample_id"]
-    run_static_analysis(store, ctx, sid)
+    run_static_analysis(store, ctx, sid,
+                        elf_opt=payload.get("experimental_elf"))
     return {"sample_id": sid,
             "status": store.get_sample(sid)["analysis_status"]}
 

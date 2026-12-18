@@ -58,15 +58,21 @@ class _Stages:
         self.left = []
 
 
-def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
+def run_static_analysis(store: Store, ctx: JobContext, sample_id: int,
+                        elf_opt: bool | None = None) -> None:
     """Every run belongs to an analysis_runs row; findings written during
     it carry that run id, so re-analysis supersedes instead of
-    duplicating (MH1-STA-003)."""
+    duplicating (MH1-STA-003).
+
+    elf_opt carries a per-request ELF switch (payload "experimental_elf"):
+    None means "use the environment/default", which is on. Without this
+    the per-request flag was ignored here while every other job honoured
+    it, so a caller that asked for ELF analysis still got the refusal."""
     run_id = store.begin_run(sample_id, "static")
     st = _Stages(store, run_id, PE_STAGES)
     status = "completed"
     try:
-        _run_static_body(store, ctx, sample_id, st)
+        _run_static_body(store, ctx, sample_id, st, elf_opt)
     except JobCanceled:
         status = "stopped"
         st.finish(crash=True)
@@ -82,7 +88,7 @@ def run_static_analysis(store: Store, ctx: JobContext, sample_id: int) -> None:
 
 
 def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
-                     st: _Stages) -> None:
+                     st: _Stages, elf_opt: bool | None = None) -> None:
     store.set_sample_status(sample_id, "analyzing_static")
     ctx.progress(0.05, "reading sample")
     data = sample_bytes(store, sample_id)
@@ -90,20 +96,25 @@ def _run_static_body(store: Store, ctx: JobContext, sample_id: int,
 
     if data[:4] == b"\x7fELF":
         from ..experimental import DECLINED, elf_enabled
-        if not elf_enabled():
+        if not elf_enabled(None if elf_opt is None
+                           else {"experimental_elf": elf_opt}):
             store.add_finding(sample_id, "structure",
                               "unsupported_format",
                               {**DECLINED, "detected": "elf"})
-            st.skip_rest("ELF input declined: experimental ELF support "
-                         "is disabled (see the structure finding)")
+            st.skip_rest("ELF input declined: Linux analysis is off for "
+                         "this run (see the structure finding)")
             return
         from .elf_analysis import run_elf_analysis
         run_elf_analysis(store, ctx, sample_id, data, st)
         store.add_finding(sample_id, "structure", "experimental_notice",
                           {"experimental": True,
-                           "note": "ELF analysis is experimental: outside "
-                                   "the v1.0 scope, not covered by release "
-                                   "gates or the hostile-input corpus"})
+                           "note": "ELF analysis is the least proven part "
+                                   "of the tool: ELF64 x86-64 first, "
+                                   "function boundaries from symbols and "
+                                   "call targets rather than a recursive "
+                                   "CFG, and no hostile-input corpus. "
+                                   "Reported as experimental quality, "
+                                   "never as PE parity"})
         return
     if data[:2] != b"MZ":
         from .elf_analysis import run_generic_analysis

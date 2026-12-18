@@ -108,7 +108,7 @@ Fixes
 Not validated yet
 - Dynamic analysis has never run against a real VirtualBox guest (verified against scripted fakes only). Real-VM validation is Phase 5 and has not been executed.
 - The installer has not been tested on a clean Windows 10/11 machine and is unsigned (SmartScreen will warn).
-- ELF/.deb inspection is experimental, off by default (MALHOUND_EXPERIMENTAL_ELF=1), outside the Windows-PE scope, with no hostile-input testing.
+- ELF/.deb inspection is on by default as of the Linux milestone below; it has no hostile-input testing and no accuracy measurement.
 
 Still open
 - Visible caps: some long lists are truncated without the UI saying so.
