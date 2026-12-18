@@ -37,7 +37,10 @@ UPDATE_INFO="gh-releases-zsync|${OWNER}|${REPO}|${TAG}|${ASSET}"
 TOOL_URL="${APPIMAGETOOL_URL:-https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage}"
 
 [ -f "$APP" ] || { echo "no such AppImage: $APP" >&2; exit 1; }
-chmod +x "$APP"
+# Everything below changes directory, so the input is pinned to an absolute
+# path first; CI passes the bundle path relative to the checkout.
+APP_ABS="$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")"
+chmod +x "$APP_ABS"
 
 umask 022
 WORK="$(mktemp -d)"
@@ -46,7 +49,7 @@ trap 'rm -rf "$WORK"' EXIT
 echo "== update information: $UPDATE_INFO"
 
 # The type-2 runtime handles --appimage-extract itself, so this needs no FUSE.
-( cd "$WORK" && "$APP" --appimage-extract >/dev/null )
+( cd "$WORK" && "$APP_ABS" --appimage-extract >/dev/null )
 [ -d "$WORK/squashfs-root" ] || { echo "extract produced no squashfs-root" >&2; exit 1; }
 [ -x "$WORK/squashfs-root/AppRun" ] || { echo "extracted AppDir has no executable AppRun" >&2; exit 1; }
 
