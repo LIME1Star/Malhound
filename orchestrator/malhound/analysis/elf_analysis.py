@@ -145,7 +145,8 @@ def _capability_matrix(elf: dict[str, Any]) -> dict[str, Any]:
                  "recovery. Indicators, not proof of use."},
         {"feature": "disassembly",
          "state": "supported" if arch_ok else "unsupported",
-         "note": ("Linear sweep of executable sections." if arch_ok else
+         "note": ("Recursive descent of executable sections for the CFG, "
+                  "plus a linear listing for the code view." if arch_ok else
                   str(arch_why or "no decoder for this architecture"))},
         {"feature": "control-flow graph", "state": "experimental",
          "note": ("Recursive descent from the entry point, declared "
