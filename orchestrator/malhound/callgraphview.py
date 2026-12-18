@@ -132,7 +132,24 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
                 "note": "no functions in this artifact; run recursive disasm"}
     by_va = {f["va"]: f for f in functions}
     entries = [f["va"] for f in functions]
-    focus = focus or entries[0]
+    callees, callers, unresolved = _calls(cfg)
+    focus_choice = "requested"
+    if focus is None:
+        focus = entries[0]
+        focus_choice = "entry"
+        if not callers.get(focus) and not callees.get(focus):
+            # An ELF artifact starts at the file's entry thunk (a push and a
+            # jmp through the GOT), which has no call edges at all, so the
+            # Call graph tab opened on one node with nothing around it on
+            # every Linux binary. Anchor on the function with the most
+            # resolved call edges instead, and say that is what happened.
+            best = max(entries,
+                       key=lambda va: (len(callers.get(va, []))
+                                       + len(callees.get(va, [])),
+                                       -int(va, 16)))
+            if callers.get(best) or callees.get(best):
+                focus = best
+                focus_choice = "most-connected"
     if focus not in by_va:
         return {"available": False,
                 "note": f"{focus} is not a function entry in this artifact"}
@@ -141,7 +158,6 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
     caller_cap = max(0, min(int(caller_cap), 40))
     callee_cap = max(0, min(int(callee_cap), 200))
 
-    callees, callers, unresolved = _calls(cfg)
     semantics = cfg.get("semantics") or {}
     sem = semantics.get("functions") or {}
     block_labels = semantics.get("blocks") or {}
@@ -235,6 +251,7 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
     out = {
         "available": True,
         "focus": focus,
+        "focus_choice": focus_choice,
         "depth": depth,
         "direction": direction,
         "nodes": nodes,

@@ -457,3 +457,37 @@ def test_dispatch_serves_one_bundle_for_summary_selection_and_detail(tmp_path):
                      {"sample_id": sid, "data_dir": d, "mode": "all"})
     assert whole["available"] is True and whole["view"]["mode"] == "all"
     assert whole["view"]["totals"]["functions_in_view"] == 30
+
+
+def test_an_entry_with_no_edges_does_not_leave_the_view_empty():
+    """An ELF artifact's first function is the file's entry thunk (a push and
+    a jmp through the GOT) with no call edges, so the Call graph tab opened
+    on one node with nothing around it on every Linux binary. The default
+    focus moves to the function with the most resolved call edges and says
+    that is what it did."""
+    functions, blocks, edges = [], [], []
+    # 0x1000: the entry thunk, no edges at all.
+    for va in ("0x1000", "0x2000", "0x3000", "0x4000"):
+        blocks.append({"start": va, "end": va})
+        functions.append({"va": va, "blocks": [va]})
+    edges.append({"from": "0x2000", "to": "0x3000", "type": "call"})
+    edges.append({"from": "0x2000", "to": "0x4000", "type": "call"})
+    cfg = {"functions": functions, "blocks": blocks, "edges": edges,
+           "semantics": {"functions": {}}}
+
+    out = select_view(cfg)
+    assert out["focus"] == "0x2000"
+    assert out["focus_choice"] == "most-connected"
+    assert len(out["nodes"]) == 3 and len(out["edges"]) == 2
+
+    # An explicit focus is never overridden.
+    asked = select_view(cfg, focus="0x1000")
+    assert asked["focus"] == "0x1000"
+    assert asked["focus_choice"] == "requested"
+
+    # When the entry does have edges, it stays the anchor.
+    cfg2 = json.loads(json.dumps(cfg))
+    cfg2["edges"].append({"from": "0x1000", "to": "0x2000", "type": "call"})
+    entry = select_view(cfg2)
+    assert entry["focus"] == "0x1000"
+    assert entry["focus_choice"] == "entry"
