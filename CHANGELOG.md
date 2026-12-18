@@ -21,7 +21,7 @@ What changed:
 - **The Call graph tab no longer opens a Linux binary on its entry thunk.** An ELF artifact's first function is the file's entry thunk, which has no call edges, so every Linux binary opened on one node. The view anchors on the function with the most resolved call edges and reports which rule it used.
 - **Tests**: 476 Python tests (was 455), the C core `ctest` suite, the serve-mode smoke test and 50 GUI tests. A new test file pins the recursive ELF pass, the pseudo-C cap and the call-graph focus rule.
 
-Not verified in this release: the desktop window has never been launched on a Linux desktop (there was no display to launch it on), so the app window and the native file picker are untested there; the Linux packages install, import an ELF by typed path, analyse it and open the report, but nobody has clicked through the window. There is no ELF accuracy measurement and no YARA rules for ELF. The installers are unsigned, and the Windows installer has never been run on a real Windows machine. `docs/ACCURACY-BASELINE.md` still covers the eight-file benign corpus only.
+Not verified in this release: the AppImage starts and renders the app window under headless X on the CI runner, with the launch screenshotted as build evidence, but nobody has clicked through that window on a real Linux desktop, so the native file picker and the interactive paths are untested there. There is no ELF accuracy measurement and no YARA rules for ELF. The installers are unsigned, and the Windows installer has never been run on a real Windows machine. `docs/ACCURACY-BASELINE.md` still covers the eight-file benign corpus only.
 
 ## 0.7.0
 
