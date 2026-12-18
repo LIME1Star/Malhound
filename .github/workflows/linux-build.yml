@@ -181,11 +181,23 @@ jobs:
           npm --prefix gui run tauri build -- \
             --bundles appimage --config src-tauri/tauri.linux.conf.json
 
-      - name: Record the AppImage
+      - name: Embed AppImage update information and emit the .zsync
+        # The AppImage catalog's check on 0.8.0 found the file carries no
+        # update information, so AppImageUpdate has nothing to update from.
+        # Tauri's bundler does not write any; this re-packs the built
+        # AppImage with appimagetool -u, which writes it into the runtime
+        # (.upd_info) and produces the .zsync delta file that is published
+        # beside the AppImage. The file name is unchanged, so the launch
+        # check and the artifact upload below cover the re-packed file.
         run: |
           APP=$(ls gui/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
-          ls -l "$APP"
-          sha256sum "$APP" | tee appimage.sha256
+          ./scripts/embed_appimage_update_info.sh "$APP"
+
+      - name: Record the AppImage and its .zsync
+        run: |
+          APP=$(ls gui/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          ls -l "$APP" "$APP.zsync"
+          sha256sum "$APP" "$APP.zsync" | tee appimage.sha256
 
       - name: Verify the AppImage launches (headless X)
         run: |
@@ -212,14 +224,25 @@ jobs:
           path: gui/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
 
-      - name: Upload the AppImage (if it built)
+      - name: Upload the AppImage and its .zsync (if it built)
         uses: actions/upload-artifact@v4
         with:
           name: malhound-linux-appimage
-          path: gui/src-tauri/target/release/bundle/appimage/*.AppImage
+          # The .zsync goes beside the AppImage: AppImageUpdate fetches it
+          # from the same release, and it is only useful published there.
+          path: |
+            gui/src-tauri/target/release/bundle/appimage/*.AppImage
+            gui/src-tauri/target/release/bundle/appimage/*.AppImage.zsync
           if-no-files-found: ignore
 
       - name: Record what was built
         run: |
           ls -l gui/src-tauri/target/release/bundle/deb || true
           ls -l gui/src-tauri/target/release/bundle/appimage || true
+          # Publishing the pair on a release is a deliberate step, not part of
+          # this job: the AppImage and the .zsync named in its update
+          # information have to go up together, or AppImageUpdate looks for a
+          # file that is not there.
+          echo "release upload: gh release upload malhound-v<version> \\"
+          echo "  gui/src-tauri/target/release/bundle/appimage/*.AppImage \\"
+          echo "  gui/src-tauri/target/release/bundle/appimage/*.AppImage.zsync"
