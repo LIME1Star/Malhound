@@ -1,3 +1,5 @@
+# Malhound
+
 <p align="center">
   <img src="docs/assets/brand/banner-dark.png" alt="MALHOUND: Malware Reverse-Engineering and Behavioral Analysis" width="820">
 </p>
