@@ -729,8 +729,19 @@ def dispatch(action: str, payload: dict[str, Any], *,
             block_fns = [f for f in functions
                          if isinstance(f, dict) and f.get("blocks")]
             only = payload.get("function_va")
+            # A whole-sample lift is capped so the view opens on a big
+            # binary instead of hanging: lifting every function of a
+            # 1.4 MB /bin/bash did not finish in two minutes. One function
+            # at a time (function_va, which the GUI sends when a function
+            # is opened) is never capped, and a capped answer says how many
+            # it lifted out of how many.
+            limit = int(payload.get("limit") or 300)
             out = {}
+            lifted_total = 0
             if block_fns:
+                lifted_total = len(block_fns)
+                if not only:
+                    block_fns = block_fns[:limit]
                 for f in block_fns:
                     st = int(f["va"], 16)
                     name = f"sub_{st:08X}"
@@ -759,13 +770,18 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 starts = sorted(
                     int(f if isinstance(f, str) else f["va"], 16)
                     for f in functions)
+                lifted_total = len(starts)
+                # One pass over the listing instead of one scan per
+                # function: the per-function filter was quadratic, which on
+                # a 200k-instruction listing is minutes of work.
+                import bisect
+                vas = [int(x["va"], 16) for x in insns]
                 by_fn: dict[str, list] = {}
                 for i, st in enumerate(starts):
-                    end = starts[i + 1] if i + 1 < len(starts) else None
-                    chunk = [x for x in insns
-                             if st <= int(x["va"], 16)
-                             and (end is None or int(x["va"], 16) < end)]
-                    by_fn[f"sub_{st:08X}"] = chunk
+                    lo = bisect.bisect_left(vas, st)
+                    hi = (bisect.bisect_left(vas, starts[i + 1])
+                          if i + 1 < len(starts) else len(insns))
+                    by_fn[f"sub_{st:08X}"] = insns[lo:hi]
                 for name, chunk in by_fn.items():
                     if only and only.lower() not in (name.lower(),
                                                      chunk[0]["va"].lower()
@@ -780,11 +796,23 @@ def dispatch(action: str, payload: dict[str, Any], *,
                     "no type recovery; all values unknown-width ints",
                     "unrecognized instructions preserved as asm comments",
                 ]
+            capped = bool(lifted_total and len(out) < lifted_total
+                          and not only)
+            if capped:
+                limitations = limitations + [
+                    f"lifted {len(out)} of {lifted_total} functions: a "
+                    f"whole-sample lift stops at {limit} so the view opens; "
+                    "open a function to lift it, or pass a larger limit"]
             store.add_finding(sid, "disasm", "pseudoc", {
                 "stage": stage,
                 "functions": list(out),
+                "lifted": len(out),
+                "total": lifted_total,
+                "capped": capped,
                 "limitations": limitations})
-            return {"available": True, "stage": stage, "pseudocode": out}
+            return {"available": True, "stage": stage, "pseudocode": out,
+                    "lifted": len(out), "total": lifted_total,
+                    "capped": capped, "limitations": limitations}
         if action == "list_jobs":
             return store.jobs()
         return {"error": f"unknown action: {action}"}
