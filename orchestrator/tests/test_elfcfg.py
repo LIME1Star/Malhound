@@ -50,17 +50,14 @@ def test_a_non_x86_machine_is_refused_with_a_reason(tmp_path):
     assert any("x86" in l for l in out["limitations"])
 
 
-def test_not_yet_wired_and_why(tmp_path):
-    """Two things the linear artifact carries are missing here, so the app
-    still uses the linear CFG. When these are ported, wire it in and delete
-    this test.
-
-    1. Symbol names: disassemble_elf attaches the declared name to a
-       function; CFGBuilder's functions carry kind and address only.
-    2. GOT/PLT call naming: elf_cfg attaches named external calls to blocks
-       ("imported: GOT slot, named relocation"); the recursive blocks do
-       not, so the pseudo-C evidence chain loses those names.
-    """
+def test_carries_the_evidence_the_linear_artifact_had(tmp_path):
+    """Switching the app to this pass must not take evidence away: the
+    declared symbol name is on the function, and a named GOT/PLT call is on
+    the instruction and listed on its block as an external call (there is no
+    block to draw an edge to when the target has no body in this file)."""
     out = recursive_disassemble_elf(_build(tmp_path))
-    assert all(f.get("name") is None for f in out["functions"])
-    assert not any(b.get("external_calls") for b in out["blocks"])
+    named = {f["va"]: f.get("name") for f in out["functions"]}
+    assert "main" in set(named.values()), named
+    calls = [(c["name"], c["source"]) for b in out["blocks"]
+             for c in b.get("external_calls") or []]
+    assert any(src == "got" for name, src in calls), calls

@@ -121,9 +121,24 @@ def _job_recursive_disasm(store, ctx, payload):
                               {**DECLINED, "detected": "elf"})
             return {**DECLINED, "functions": 0, "blocks": 0, "edges": 0}
         from .disasm import elf_cfg
-        out = elf_cfg(raw)
-        out["linear_only"] = True
-        out["experimental"] = True
+        from .elfcfg import recursive_disassemble_elf
+        rec = recursive_disassemble_elf(raw)
+        if rec.get("mode") == "recursive":
+            # Real recursive descent over the ELF image, through the same
+            # CFGBuilder the PE path uses: blocks stop where control flow
+            # stops, and data inside an executable section is not decoded as
+            # instructions.
+            out = rec
+            out["linear_only"] = False
+            out["experimental"] = True
+            out["coverage_mode"] = "recursive_descent"
+        else:
+            out = elf_cfg(raw)
+            out["linear_only"] = True
+            out["experimental"] = True
+            out["coverage_mode"] = "linear_sweep"
+            out["limitations"] = (list(out.get("limitations") or [])
+                                  + list(rec.get("limitations") or []))
     else:
         out = recursive_disassemble(raw)
     blocks = out.pop("blocks")

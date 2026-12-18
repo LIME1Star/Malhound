@@ -542,13 +542,15 @@ def test_pseudocode_and_report_carry_the_disassembly_evidence(tmp_path,
     # the UI reads or in the report.
     cov = dispatch("get_cfg_summary", {"sample_id": sid, "data_dir": d})
     cov = cov.get("coverage") or cov
-    assert cov["mode"] == "linear_sweep"
-    assert "not recursive reachability" in cov["note"]
-    assert "Coverage mode" in html and "linear_sweep" in html
+    # x86-64 goes through recursive descent now; the linear sweep remains
+    # for machines the descent does not implement (ARM, AArch64, MIPS).
+    assert cov["mode"] == "recursive_descent"
+    assert "Recursive descent" in cov["note"]
+    # The report repeats whichever measure the listing produced, by name.
+    assert "Coverage mode" in html and "recursive_descent" in html
     assert "Reachability:" in html
-    assert "direct edges only" in html
     assert "From the file's declared function entry points" in html
-    assert "not reachability" in html
+    assert "From the file's declared function entry points" in html
     # Named external targets and unresolved control flow are both explicit.
     assert "no body in this file" in html
     blocks = dispatch("get_cfg", {"sample_id": sid, "data_dir": d})

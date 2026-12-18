@@ -148,9 +148,13 @@ def _capability_matrix(elf: dict[str, Any]) -> dict[str, Any]:
          "note": ("Linear sweep of executable sections." if arch_ok else
                   str(arch_why or "no decoder for this architecture"))},
         {"feature": "control-flow graph", "state": "experimental",
-         "note": "Built from the linear sweep, not recursive: indirect "
-                 "branches have no edges and blocks outside a declared "
-                 "symbol are not attributed to a function."},
+         "note": ("Recursive descent from the entry point, declared "
+                  "function symbols and PLT stubs, then from linear-sweep "
+                  "call targets the descent did not reach. Indirect "
+                  "branches have no edges." if arch_ok else
+                  "Linear sweep only: the recursive pass implements x86 "
+                  "and x86-64, so this architecture is decoded in order "
+                  "and nothing is reached.")},
         {"feature": "reachability", "state": "experimental",
          "note": "Direct edges only, from the entry point the file "
                  "declares, reported separately from decoded bytes. A "
@@ -165,8 +169,8 @@ def _capability_matrix(elf: dict[str, Any]) -> dict[str, Any]:
                  "calls only when the computed GOT slot matches a named "
                  "relocation; everything else counted as unresolved."},
         {"feature": "pseudo-C", "state": "experimental",
-         "note": "Lifts the linear listing. Heuristic boundaries, no "
-                 "type recovery, not PE parity."},
+         "note": "Lifts the recovered functions. Heuristic boundaries, "
+                 "no type recovery, not PE parity."},
         {"feature": "behaviour labels", "state": "unsupported",
          "note": "The behaviour table is Windows API based and is not "
                  "applied to ELF."},

@@ -190,6 +190,46 @@ def recursive_disassemble_elf(data: bytes, max_blocks: int = 200_000,
                 "alignment, or code reachable only through unresolved "
                 "indirect flows. They are reported, not guessed.",
     }
+    # Carry the two attributions the linear artifact already establishes,
+    # by address, so switching the app to this pass does not take evidence
+    # away: the declared symbol name on a function, and the named GOT/PLT
+    # call on an instruction.
+    names = {}
+    for sym in syms:
+        va = _num(sym.get("addr"))
+        if va and sym.get("name"):
+            names.setdefault(va, sym["name"])
+    # PLT stubs and any other function the linear listing named carry their
+    # name over too, so a lifted call reads "getenv@plt()" rather than
+    # "sub_000046A0()".
+    for f in lin.get("functions") or []:
+        if f.get("name"):
+            names.setdefault(int(f["va"], 16), f["name"])
+    named_calls = {}
+    for ins in lin.get("_instructions") or []:
+        if ins.get("callee"):
+            named_calls[int(ins["va"], 16)] = (ins["callee"],
+                                               ins.get("callee_source",
+                                                       "direct"))
+    for fn in builder.functions.values():
+        fn["name"] = names.get(_hx(fn["va"]))
+    external = 0
+    for b in builder.blocks.values():
+        ext = []
+        for ins in b.get("instructions") or []:
+            hit = named_calls.get(int(ins["va"], 16))
+            if not hit:
+                continue
+            ins["callee"], ins["callee_source"] = hit
+            ext.append({"name": hit[0], "source": hit[1], "va": ins["va"]})
+        if ext:
+            b["external_calls"] = ext
+            external += len(ext)
+    if external:
+        builder.limitations.append(
+            f"{external} call(s) resolve to an imported name with no body in "
+            "this file; they are listed on their block as external calls "
+            "rather than drawn as edges.")
     builder._finalize_ownership()
     if len(builder.blocks) >= builder.max_blocks:
         builder.limitations.append(
@@ -201,5 +241,28 @@ def recursive_disassemble_elf(data: bytes, max_blocks: int = 200_000,
     out["edges"] = builder.edges
     out["jump_tables"] = builder.jump_tables
     out["ownership"] = builder.ownership
+    # The same two reachability measures the linear artifact reports, on this
+    # pass's own blocks, so the report keeps the rows instead of dropping
+    # them: from the file's declared entry point, and separately from the
+    # entry points it declares for its own functions.
+    from .disasm import direct_reachability
+    blist = [builder.blocks[k] for k in sorted(builder.blocks)]
+    if entry and image.executable(entry):
+        reach = direct_reachability(blist, builder.edges, [f"0x{entry:x}"])
+        reach["note"] = (
+            "Reachability over direct edges from the file's declared entry "
+            "point, measured on the blocks the recursive descent recovered. "
+            "Decoding and reaching are different measures: bytes the descent "
+            "never decoded are absent here, not merely unreached.")
+        fn_roots = [f["va"] for f in out["functions"]][:5000]
+        if fn_roots:
+            reach_fn = direct_reachability(blist, builder.edges, fn_roots)
+            reach_fn["mode"] = "direct_edges_from_declared_functions"
+            reach_fn["note"] = (
+                "Reachability over direct edges from the entry points this "
+                "file declares for its own functions. It is not reachability "
+                "from the program entry point.")
+            reach["from_declared_functions"] = reach_fn
+        out["reachability"] = reach
     out["limitations"].extend(builder.limitations)
     return out
