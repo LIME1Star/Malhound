@@ -117,7 +117,7 @@ def _eh_read(data: bytes, off: int, enc: int, is64: bool,
 
 
 def parse_eh_frame(data: bytes, sec: dict[str, Any], is64: bool,
-                   limit: int = 20000) -> dict[str, Any]:
+                   limit: int = 100000) -> dict[str, Any]:
     """Function ranges from .eh_frame, defensively bounded.
 
     A CIE/FDE walk over the section. Every read is bounds-checked, record
@@ -143,7 +143,10 @@ def parse_eh_frame(data: bytes, sec: dict[str, Any], is64: bool,
             if len(out["fdes"]) >= limit:
                 out["limitations"].append(
                     f"Stopped at the {limit}-entry cap; later FDEs are not "
-                    "listed.")
+                    "listed, so function boundaries past this point are "
+                    "missing. Ubuntu 26.04's ls (uutils coreutils, one "
+                    "11.5 MB Rust multicall binary) is the kind of file "
+                    "that reaches it.")
                 out["status"] = "partial"
                 break
             rec = pos

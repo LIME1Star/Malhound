@@ -780,3 +780,37 @@ def test_without_symbols_or_unwind_metadata_the_heuristic_is_stated():
     assert out["function_sources"].get("eh_frame", 0) == 0
     assert any("call target or a PLT stub" in x
                for x in out["limitations"])
+
+
+@pytest.mark.skipif(not _elf_toolchain(), reason="no ELF toolchain")
+def test_eh_frame_cap_is_high_enough_for_a_big_rust_binary_and_still_bounded(
+        tmp_path):
+    """The entry cap must not cut a real modern Linux binary short, and must
+    still stop a hostile one.
+
+    Ubuntu 26.04 ships uutils coreutils: /bin/ls is one 11.5 MB Rust
+    multicall binary, and its .eh_frame is the biggest unwind table the
+    product meets in normal use. The cap is above it and still bounded;
+    when a file does reach the cap the walk says so and says what that
+    costs, instead of returning a short list that looks complete.
+    """
+    import subprocess as sp
+    from malhound.elf import parse_eh_frame, parse_elf
+
+    src = tmp_path / "big.c"
+    body = "".join(f"int f{i}(int x){{return x+{i};}}\n" for i in range(400))
+    src.write_text(body + "int main(void){return f1(2);}\n")
+    exe = tmp_path / "big-elf"
+    sp.run(["gcc", "-O1", "-o", str(exe), str(src)], check=True,
+           capture_output=True)
+    data = exe.read_bytes()
+    elf = parse_elf(data)
+    sec = next(s for s in elf["sections"] if s["name"] == ".eh_frame")
+    full = parse_eh_frame(data, sec, elf["class"] == 64)
+    assert full["status"] == "ok" and len(full["fdes"]) > 100
+    assert full["limitations"] == []
+
+    capped = parse_eh_frame(data, sec, elf["class"] == 64, limit=50)
+    assert capped["status"] == "partial"
+    assert len(capped["fdes"]) == 50
+    assert any("cap" in l and "missing" in l for l in capped["limitations"])
