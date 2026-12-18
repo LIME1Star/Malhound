@@ -4,10 +4,22 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 
 import pytest
 
 from malhound.elf import parse_elf
+
+
+def _elf_toolchain() -> bool:
+    """A gcc here that emits ELF, which is what these fixtures need.
+
+    The Windows CI runner has a MinGW gcc that produces PE, so a test that
+    compiles a fixture and then parses it as ELF fails for a reason that has
+    nothing to do with the ELF reader. Those tests are Linux/macOS only; the
+    Windows job still covers every crafted-input ELF test in this file.
+    """
+    return sys.platform != "win32" and bool(shutil.which("gcc"))
 
 
 def make_elf32_arm(text=b"\x00" * 64):
@@ -322,7 +334,8 @@ def test_malformed_elf_names_the_stages_it_could_not_do(tmp_path,
     assert states["strings"] == "completed"
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_defined_function_symbols_give_real_boundaries(tmp_path):
     """A defined STT_FUNC symbol is an exact boundary the binary declares
     about itself, and it outranks a call-target guess."""
@@ -355,28 +368,75 @@ def test_defined_function_symbols_give_real_boundaries(tmp_path):
     assert helper["blocks"]
 
 
-@pytest.mark.skipif(not os.path.exists("/bin/ls") or
-                    not shutil.which("readelf"), reason="no /bin/ls/readelf")
-def test_eh_frame_matches_readelf_on_a_real_binary():
-    """The FDE walk must agree with readelf about how many unwind ranges
-    exist and where they start, not just produce plausible-looking ones."""
+@pytest.mark.skipif(not _elf_toolchain() or not shutil.which("readelf"),
+                    reason="no ELF toolchain or no readelf")
+def test_eh_frame_matches_readelf_exactly_on_a_built_binary(tmp_path):
+    """The FDE walk agrees with readelf range for range, on a binary this
+    test builds itself.
+
+    It used to compare against /bin/ls. That comparison is not portable:
+    the ubuntu-latest runner image's ls disagreed with our walk on 7 ranges
+    whose addresses (0x4f0001..0x584005) are far outside the executable
+    segment of any ls reproducible here - Ubuntu 22.04 (coreutils 8.32),
+    Ubuntu 24.04 (9.4) and Debian trixie (9.7) all match exactly. A
+    fixture keeps the check exact and deterministic; the system binary is
+    still checked below, bounded to the ranges that can be function
+    boundaries at all.
+    """
     import re
     import subprocess as sp
-    out = sp.run(["readelf", "--debug-dump=frames", "/bin/ls"],
+    src = tmp_path / "f.c"
+    src.write_text(
+        "int helper(int x){return x*3+1;}\n"
+        "int other(int x){return helper(x)-2;}\n"
+        "int main(void){return other(4);}\n")
+    exe = tmp_path / "f-elf"
+    sp.run(["gcc", "-O2", "-o", str(exe), str(src)], check=True,
+           capture_output=True)
+    data = exe.read_bytes()
+    out = sp.run(["readelf", "--debug-dump=frames", str(exe)],
                  capture_output=True, text=True).stdout
     truth = {int(a, 16): int(b, 16) - int(a, 16) for a, b in
              re.findall(r"pc=([0-9a-f]+)\.\.([0-9a-f]+)", out)}
-    if not truth:
-        pytest.skip("readelf printed no frames for this binary")
-    mine = {f["start"]: f["size"]
-            for f in parse_elf(open("/bin/ls", "rb").read())
-            ["eh_frame"]["fdes"]}
+    assert truth, "readelf printed no frames for the fixture"
+    mine = {f["start"]: f["size"] for f in parse_elf(data)["eh_frame"]["fdes"]}
     assert set(mine) == set(truth)
     assert all(mine[k] == truth[k] for k in truth)
 
 
-@pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("strip"),
-                    reason="no gcc or strip")
+@pytest.mark.skipif(not os.path.exists("/bin/ls") or
+                    not shutil.which("readelf"), reason="no /bin/ls/readelf")
+def test_eh_frame_covers_every_range_readelf_puts_in_executable_code():
+    """On whatever system binary this machine has: every unwind range
+    readelf reports inside an executable segment is one we report too, at
+    the same size. Ranges readelf prints outside executable code are not
+    boundaries anything could report, so they are not compared."""
+    import re
+    import subprocess as sp
+    data = open("/bin/ls", "rb").read()
+    elf = parse_elf(data)
+    exec_ranges = [(int(s["vaddr"], 16), int(s["vaddr"], 16) + s["memsz"])
+                   for s in elf["segments"]
+                   if s["type"] == "LOAD" and "x" in s["flags"]]
+
+    def in_code(addr: int) -> bool:
+        return any(lo <= addr < hi for lo, hi in exec_ranges)
+
+    out = sp.run(["readelf", "--debug-dump=frames", "/bin/ls"],
+                 capture_output=True, text=True).stdout
+    truth = {int(a, 16): int(b, 16) - int(a, 16) for a, b in
+             re.findall(r"pc=([0-9a-f]+)\.\.([0-9a-f]+)", out)}
+    truth = {k: v for k, v in truth.items() if in_code(k)}
+    if not truth:
+        pytest.skip("readelf printed no frames inside executable code")
+    mine = {f["start"]: f["size"] for f in elf["eh_frame"]["fdes"]}
+    missing = sorted(set(truth) - set(mine))
+    assert not missing, [hex(a) for a in missing[:10]]
+    assert all(mine[k] == truth[k] for k in truth)
+
+
+@pytest.mark.skipif(not _elf_toolchain() or not shutil.which("strip"),
+                    reason="no ELF toolchain or no strip")
 def test_stripped_binary_gets_boundaries_from_unwind_metadata(tmp_path):
     from malhound.disasm import disassemble_elf
     src = tmp_path / "s.c"
@@ -407,7 +467,8 @@ def test_stripped_binary_gets_boundaries_from_unwind_metadata(tmp_path):
                    for x in out["limitations"])
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_malformed_eh_frame_is_bounded_and_reported(tmp_path):
     from malhound.disasm import disassemble_elf
     src = tmp_path / "m.c"
@@ -431,7 +492,8 @@ def test_malformed_eh_frame_is_bounded_and_reported(tmp_path):
     assert out["functions"]
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_pseudocode_and_report_carry_the_disassembly_evidence(tmp_path,
                                                              monkeypatch):
     """The lifted code and the HTML report must repeat the names and the
@@ -492,7 +554,8 @@ def test_missing_eh_frame_is_stated_not_assumed():
     assert elf["eh_frame"]["limitations"]
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_external_calls_are_inspectable_and_never_become_nodes(tmp_path):
     """A named call with no body in the file is listed for inspection, and
     the graph never gains a node or an edge that would imply an internal
@@ -518,7 +581,8 @@ def test_external_calls_are_inspectable_and_never_become_nodes(tmp_path):
     assert "not reachability" in s["note"]
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_block_attribution_only_from_metadata(tmp_path):
     """Every block a function claims must lie inside the boundary that
     function declares, and anything left over is reported, not absorbed."""
@@ -545,7 +609,8 @@ def test_block_attribution_only_from_metadata(tmp_path):
                    for x in cfg["limitations"])
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_entry_reachability_is_a_separate_measure_from_decoding(tmp_path):
     """Reached is not decoded: a dynamically linked executable's entry point
     reaches only the startup path, and both figures are reported."""
@@ -569,7 +634,8 @@ def test_entry_reachability_is_a_separate_measure_from_decoding(tmp_path):
     assert "not reachability from the program entry point" in fn["note"]
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_shared_object_is_not_walked_as_an_executable(tmp_path):
     from malhound.disasm import elf_cfg
     src = tmp_path / "s.c"
@@ -650,7 +716,8 @@ def test_unresolved_control_flow_is_marked_not_guessed(tmp_path):
     assert "callee" not in bare
 
 
-@pytest.mark.skipif(not shutil.which("gcc"), reason="no gcc")
+@pytest.mark.skipif(not _elf_toolchain(),
+                    reason="no ELF toolchain (gcc that emits ELF)")
 def test_plt_less_binary_names_its_calls_and_counts_the_rest(tmp_path):
     from malhound.disasm import disassemble_elf, elf_cfg
     src = tmp_path / "g.c"
@@ -677,8 +744,8 @@ def test_plt_less_binary_names_its_calls_and_counts_the_rest(tmp_path):
     assert any("no body in this file" in x for x in cfg["limitations"])
 
 
-@pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("strip"),
-                    reason="no gcc or strip")
+@pytest.mark.skipif(not _elf_toolchain() or not shutil.which("strip"),
+                    reason="no ELF toolchain or no strip")
 def test_stripped_elf_falls_back_to_unwind_metadata_not_just_guesses(tmp_path):
     """Stripping removes symbols, not .eh_frame: the boundaries that remain
     come from the unwind table, and the heuristic limitation is not claimed
