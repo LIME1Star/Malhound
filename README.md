@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <b>A desktop workbench for static reverse engineering of Windows PE files, built around one question: what can this binary do, and what is the evidence?</b>
+  <b>A desktop workbench for static reverse engineering of Windows PE files, Linux ELF binaries and .deb packages, built around one question: what can this binary do, and what is the evidence?</b>
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
   <sub>Real GUI, real analysis output of an unknown PE (sha256 starts <code>eceb2f25</code>), driven by a browser script. It opens with the launch animation, runs in the default light theme and ends by switching to dark. The recording predates the 0.7.0 icon pack, so its tabs and chips are the older look; the stills further down are current. This is the web build of the GUI in headless Chrome, not the installed desktop app. An MP4 of the same recording is at <a href="docs/assets/demo.mp4">docs/assets/demo.mp4</a>. See <a href="#screenshots">Screenshots</a>.</sub>
 </p>
 
-MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws control-flow and call graphs with plain-language labels. Every label says whether it is observed, inferred or unknown, and shows the evidence behind it. Indicators (URLs, IPs, rule matches) are reported as indicators, never as proof. It is an analysis tool, not an antivirus.
+MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws control-flow and call graphs with plain-language labels (recursive descent on x86 and x86-64; a linear sweep on ARM, AArch64 and MIPS). Every label says whether it is observed, inferred or unknown, and shows the evidence behind it. Indicators (URLs, IPs, rule matches) are reported as indicators, never as proof. It is an analysis tool, not an antivirus.
 
 ## Status and limitations (read this first)
 
