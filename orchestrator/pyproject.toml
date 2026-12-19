@@ -21,6 +21,12 @@ dynamic = ["frida>=16"]
 [project.scripts]
 malhound-orchestrator = "malhound.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/LIME1Star/Malhound"
+Repository = "https://github.com/LIME1Star/Malhound"
+Issues = "https://github.com/LIME1Star/Malhound/issues"
+Changelog = "https://github.com/LIME1Star/Malhound/blob/main/CHANGELOG.md"
+
 [tool.setuptools.package-data]
 malhound = ["rules/**/*", "rules/**/**/*"]
 

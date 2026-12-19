@@ -11,8 +11,9 @@
 //! never touches the filesystem or binaries directly, and no command path
 //! executes a sample on this host.
 //!
-//! NOTE: this file has not been compile-checked on the build host (no Rust
-//! toolchain there); it is verified at packaging time (P4).
+//! The Windows and Linux build workflows compile this file on every push
+//! (.github/workflows/windows-build.yml and linux-build.yml), and their
+//! output is what the release installers are built from.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

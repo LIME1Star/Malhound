@@ -4,6 +4,9 @@
 
 - **The AppImage carries update information, with its `.zsync` beside it.** Tauri's bundler writes an AppImage with none, so AppImageUpdate had nothing to update from (the AppImage catalog's check on 0.8.0 reported exactly that). The Linux build now re-packs the bundle with `appimagetool -u` (`scripts/embed_appimage_update_info.sh`), which writes the update information into the runtime and produces the `.zsync` delta file; both are uploaded together, and the re-packed file is the one the headless launch check runs against. The update information points at `gh-releases-zsync|LIME1Star|Malhound|latest|MALHOUND_*_amd64.AppImage.zsync`, so the `.zsync` has to be published on the release next to the AppImage for updates to resolve.
 - **The README's first heading is the project name.** The AppImage catalog's checker took the first heading, `Status and limitations (read this first)`, as the application's name. The limitations section is unchanged and still near the top; it just is not the heading the README opens with.
+- **The repository no longer carries a second, stale copy of the engine.** `orchestrator/build/lib/malhound/` was a `setup.py build` output that was committed once and then drifted: 45 files of an older engine, importing nothing and imported by nothing. Removed, and `orchestrator/build/` is ignored so a local build cannot commit itself again.
+- **The Tauri shell's header no longer claims it was never compiled.** It said the file had not been compile-checked because the build host had no Rust toolchain. The Windows and Linux workflows have compiled and bundled it since 0.8.0, so the note now says that instead.
+- **The Python package declares its project URLs** (homepage, repository, issues, changelog) in `pyproject.toml`.
 
 ## 0.8.0
 
