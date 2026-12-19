@@ -27,6 +27,7 @@ from typing import Any
 class IsolationReport:
     vm_name: str
     checks: list[dict[str, Any]] = field(default_factory=list)
+    scripted: bool = False
 
     def add(self, name: str, ok: bool, detail: str) -> None:
         self.checks.append({"check": name, "ok": ok, "detail": detail})
@@ -36,9 +37,19 @@ class IsolationReport:
         return bool(self.checks) and all(c["ok"] for c in self.checks)
 
     def to_json(self) -> str:
-        return json.dumps({"vm": self.vm_name,
-                           "verified": self.verified,
-                           "checks": self.checks}, indent=1)
+        out: dict[str, Any] = {"vm": self.vm_name,
+                               "verified": self.verified,
+                               "checks": self.checks}
+        if self.scripted:
+            # A scripted provider reports a configuration it was given, not
+            # one it read from a hypervisor. Say so in the record so a run
+            # made this way can never be read as a real VM run.
+            out["scripted"] = True
+            out["scripted_note"] = (
+                "scripted provider: these isolation results come from a "
+                "test double, not from a hypervisor. No VM was contacted "
+                "and no sample was executed.")
+        return json.dumps(out, indent=1)
 
 
 @dataclass
@@ -256,4 +267,7 @@ def verify_or_refuse(provider: VirtualBoxProvider,
         raise VMVerificationError(
             "isolation verification failed: "
             + "; ".join(f"{c['check']}: {c['detail']}" for c in failed))
+    # Carried into every record the report is written to (run row, verify
+    # answer) so a scripted provider is never mistaken for a real guest.
+    report.scripted = bool(getattr(provider, "SCRIPTED", False))
     return report

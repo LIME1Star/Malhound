@@ -32,6 +32,17 @@ interface Run {
   ended_at: number | null;
   isolation_report: string | null;
 }
+
+// A run made by the scripted smoke-test provider records "scripted": true in
+// its isolation report. It must never read as a real VM run, so the row says so.
+function scriptedRun(run: Run): boolean {
+  if (!run.isolation_report) return false;
+  try {
+    return JSON.parse(run.isolation_report)?.scripted === true;
+  } catch {
+    return false;
+  }
+}
 interface VmProfile {
   name: string;
   clean_snapshot: string;
@@ -406,6 +417,14 @@ export function RuntimeWorkspace({
             >
               <span className="mono">#{r.id}</span>
               <span className={"chip " + r.status}>{r.status}</span>
+              {scriptedRun(r) && (
+                <span
+                  className="chip scripted"
+                  title="Scripted smoke-test run: the isolation checks came from a test double, not from a hypervisor. No VM was contacted and no sample was executed."
+                >
+                  scripted
+                </span>
+              )}
               <span className="rvm">{r.vm_profile}</span>
             </div>
           ))}

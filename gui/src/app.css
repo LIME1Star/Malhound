@@ -437,6 +437,7 @@ td .mono, td.mono { color: var(--info); }
 .chip.running { border-color: #579a7955; color: var(--ok); }
 .chip.stop_failed { border-color: #c28d4366; color: var(--warn); }
 .chip.stopped, .chip.completed { border-color: #6397c544; color: var(--info); }
+.chip.scripted { border-color: #c28d4366; color: var(--warn); }
 .rvm { color: var(--text-faint); font-size: 12.5px; }
 .timeline { margin-top: 12px; border-top: 1px solid var(--line);
   padding-top: 10px; }

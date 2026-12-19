@@ -5,7 +5,9 @@ can drive the frozen binary through a full dynamic run in CI, where no
 VirtualBox VM exists. They are activated only when the environment
 variable MALHOUND_SMOKE_FAKE_VM=1 is set (see cli.ServeContext); with
 the variable unset the real VirtualBox provider and Frida collector are
-always used. They never touch a hypervisor, a guest or the network.
+always used. They never touch a hypervisor, a guest or the network,
+and every isolation report they produce is marked "scripted": true so
+the run it appears on is labelled as scripted in the app.
 """
 from __future__ import annotations
 
@@ -37,7 +39,13 @@ FAKE_EVENTS: list[dict[str, Any]] = [
 
 class SmokeFakeProvider(VirtualBoxProvider):
     """Provider driven by a scripted showvminfo response describing an
-    isolated Windows guest; control calls are no-ops."""
+    isolated Windows guest; control calls are no-ops.
+
+    SCRIPTED marks every isolation report built from this provider (see
+    verify_or_refuse), so a run it produced is labelled as scripted in
+    the run record and in the app instead of reading as a real VM run."""
+
+    SCRIPTED = True
 
     def available(self) -> bool:
         return True
