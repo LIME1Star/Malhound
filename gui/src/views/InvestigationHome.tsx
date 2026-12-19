@@ -159,7 +159,7 @@ export function InvestigationHome({
             />
             <button
               className="tb-btn"
-              title="Pick the sample with the file dialog. Only paths chosen here (or under a chosen folder) can be imported (MH1-GUI-003)."
+              title="Pick the sample with the file dialog. Only paths chosen here (or under a chosen folder) can be imported."
               onClick={() => {
                 openFileDialog({ multiple: false, directory: false })
                   .then((picked) => {
