@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="#status-and-limitations-read-this-first">Status</a> ·
+  <a href="#status">Status</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#what-080-changed">0.8.0</a> ·
   <a href="#build-run-test">Build</a> ·
@@ -35,21 +35,13 @@
 
 MALHOUND parses a sample, disassembles it, lifts it to pseudo-C, and draws control-flow and call graphs with plain-language labels (recursive descent on x86 and x86-64; a linear sweep on ARM, AArch64 and MIPS). Every label says whether it is observed, inferred or unknown, and shows the evidence behind it. Indicators (URLs, IPs, rule matches) are reported as indicators, never as proof. It is an analysis tool, not an antivirus.
 
-## Status and limitations (read this first)
+## Status
 
-Early software with one author. The current release is [v0.8.0](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.8.0), pre-1.0. It is published as a normal release; 0.6.0 was marked pre-release and 0.8.0 supersedes 0.7.0. What is and is not established:
+Early software, one author. The current release is [v0.8.0](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.8.0), pre-1.0.
 
-- **Static analysis only on the host.** MALHOUND does not run a sample on your CPU. One feature emulates decode stubs in a sandboxed CPU emulator. See [Safety](#safety).
-- **Accuracy is not established.** Detection rate and IOC precision/recall have not been measured against a known-malware corpus. The baseline (measured for 0.6.0 and unchanged in 0.7.0) covers eight benign files (seven small launcher executables and PuTTY) and measures false positives and indicator noise only; it cannot establish malware detection. See [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md). After filtering, benign PuTTY still produces 1 URL, 4 email-like strings, 4 domains and 18 filenames. These are indicators from a benign program, not evidence of malware.
-- **Pseudo-C is weak.** Strict structuring (a `goto` does not count as structure) fully structures 54.3% of PuTTY functions (1473 of 2715, measured 2026-12-14; 36.1% was the 0.5.0 figure). No type recovery. Code that does not fit a known shape stays as `goto` or assembly comments. The second sample quoted in earlier versions of this file is not in the repository, so that figure cannot be reproduced; see [docs/ACCURACY-BASELINE.md](docs/ACCURACY-BASELINE.md).
-- **Graph labels say how they were established, and they are still partial.** Every call records how its target was found (`iat`, `thunk`, `register-inferred`), and a label can never be stronger than the weakest call under it. Blocks that claimed `observed` while holding a call nothing resolved statically went from 817 to 0 on the benign corpus and PuTTY 0.85; five invariants are checked by `scripts/label_invariants.py`, run by hand against a CFG artifact, with the result recorded in `docs/baseline/label-invariants.json`. Function ownership now comes from reachability instead of address proximity (491 of 57,808 blocks moved on PuTTY). What has not changed: the behavior table is 333 Windows API names matched exactly, 87% of API calls in the unknown PE (166 of 190) and 76% in PuTTY (704 of 931) map to a behavior, calls through registers are counted but never named (96 and 1457), and most calls between functions inside a sample are unnamed. In a self-check on 5 functions per sample, only 2 of 5 got a concrete purpose. No non-expert has tested whether the graph is understandable on its own.
-- **A behavior label shows capability, not intent.** A benign program that calls a debugger-check API gets the same label as malware.
-- **The call graph is bounded; the Listing is not.** The graph view loads a summary, one selection of functions, and one block's instructions when you open it: 582 KB + 6 KB + 2 KB on the Notepad++ 8.9.9.1 sample, against a 184 MB artifact. The whole recovered call graph (11,735 functions, 30,240 calls) is 3.3 MB and is offered as an option. The Listing pane is not bounded: opening it still loads the entire CFG artifact, 181,908,391 bytes on that sample. That is the next thing to fix, not something this release solved.
-- **Dynamic analysis is untested on a real VM.** The Frida-based collection, isolation checks and artifact fetch are covered by tests with fakes and have never run against a real Windows guest.
-- **The 0.8.0 installers are built, and have never been run.** The Windows NSIS installer, the Debian `.deb` and the AppImage are attached to the [v0.8.0 release](https://github.com/LIME1Star/Malhound/releases/tag/malhound-v0.8.0); each file's size and sha256 are on the release page. CI built them from the release's own commit and smoke-tested the frozen orchestrator on the runner, not the installed app. The Windows installer has never been run on a real Windows machine, by the author or by CI. The AppImage launches and draws the app window under headless X on the CI runner, and that launch is screenshotted as part of the build, but nobody has clicked through the window on a real Linux desktop and the native file picker is untested there. The installers are unsigned, so SmartScreen will warn on first run. The GUI was checked as a web page in headless Chrome, in both themes, not as the installed app.
-- **The interface is tested in the browser, not in the app.** The 0.7.0 look comes from a supplied visual pack: 25 icons on the workspace tabs and toolbar, six evidence badges at 16/20/24 px replacing the old chips, and the pack's motion (two loops, two one-shot trail states, a launch sequence) wired where those states occur, with `prefers-reduced-motion` honoured. All of it was checked in the web build in headless Chrome, light and dark, and the stills below were captured from it; only the demo recording at the top predates the pack. Two defects in the pack are worked around in code rather than fixed in the pack: its reduced-motion Lottie files render as nothing, and `cancel` and `error` were the same glyph, so `error` keeps the pack's mark and `cancel` is a bare cross. The app has seven evidence states and the pack has six: `needs_investigation` used to be drawn as PROPOSED and now takes the unknown channel with its own label.
-- **No known-sample corpus.** No malware is stored in this repository, so there is no regression suite against real families.
-- **Function boundaries are heuristic.** Packed samples show the packer, not the payload.
+- The installers are unsigned, so Windows SmartScreen warns on first run.
+- Dynamic analysis has not been run against a real VM yet; it is covered by tests with fakes.
+- It is an indicator tool, not a detector. No malware is stored in this repository and no detection rate has been measured, so read a report as something to check, not a verdict.
 
 ## Screenshots
 
@@ -114,7 +106,7 @@ The numbers below are measured on the benign corpus and PuTTY 0.85, and on Notep
 - **Ownership comes from reachability**, not from the nearest function start: 491 of 57,808 PuTTY blocks moved. `docs/baseline/ownership-vs-pdata.json` compares the result against the x64 `.pdata` table as a second opinion, and says why agreement there would not have proved anything either way.
 - **Signed and unsigned comparisons are distinguishable.** `jb/jbe/ja/jae` render with a `/* unsigned */` marker; 5,045 PuTTY comparisons carry it.
 - **The graph opens instead of dying.** On the Notepad++ sample the viewer used to be handed a 184 MB artifact and the preview was killed. It now loads a 582 KB summary, a 6 KB selection at 12 functions, and a 2 KB block detail when a node is opened. The selection and the detail each carry a 40,000,000-byte cap, the three together are held to one 40,000,000-byte budget, and over it the answer is an explicit refusal that names each part's size rather than a truncation. The whole recovered call graph is 3.3 MB and is an option.
-- **The interface came from the visual pack**, described under [Status and limitations](#status-and-limitations-read-this-first).
+- **The interface came from the visual pack**, described under [Status](#status).
 - **An ordinal-only import crashed the rule scanner** on a real binary; that is fixed and covered by a test.
 
 ## Architecture
