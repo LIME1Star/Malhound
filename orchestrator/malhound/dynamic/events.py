@@ -1,10 +1,10 @@
 """Runtime event normalization (PRD 10.2/10.3).
 
 Raw collector messages (Frida agent sends) become runtime_events rows.
-Every event carries a collection status - collected, partial or error -
-so the timeline can show instrumentation limits instead of implying
+Every event carries a collection status - collected, partial or error - so
+the timeline shows instrumentation limits instead of implying full
 visibility. Unknown or malformed messages are stored as error events,
-never dropped silently and never presented as observed behavior.
+never dropped and never reported as observed behavior.
 """
 from __future__ import annotations
 
