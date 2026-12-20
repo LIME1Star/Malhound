@@ -44,7 +44,7 @@ def test_process_enumeration_needs_proc_string_and_dir_walk(tmp_path):
     assert "process enumeration indicator" not in caps
 
 
-def test_stripped_flag_and_honest_yara_note(tmp_path):
+def test_stripped_flag_and_yara_note(tmp_path):
     caps, r = _run(tmp_path, [], b"", stripped=True)
     assert "stripped binary" in caps and r["rules_loaded"] >= 15
 
