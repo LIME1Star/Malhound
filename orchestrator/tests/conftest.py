@@ -1,8 +1,8 @@
 """Suite-wide fixtures.
 
-ELF/.deb analysis is experimental and off by default (C-11). The suite
-enables it so the ELF/.deb coverage keeps running; tests/test_experimental.py
-clears the flag to pin the default-off behaviour.
+ELF/.deb analysis is on by default since Dec 18, 2026. The suite pins the
+flag on so the ELF/.deb coverage keeps running; tests/test_experimental.py
+clears it to check the opt-out.
 """
 import os
 
