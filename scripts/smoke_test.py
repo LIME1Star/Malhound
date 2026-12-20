@@ -268,7 +268,7 @@ def main() -> int:
             assert res.get("status") == "refused"
             assert res.get("reason") == "one_shot_cannot_own_run", res
             return "one-shot mode refuses to own a run (DYN-001)"
-        step("one-shot dynamic run refused honestly", s_oneshot_refusal)
+        step("one-shot dynamic run refused with a reason", s_oneshot_refusal)
     finally:
         serve.close()
 
