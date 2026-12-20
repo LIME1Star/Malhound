@@ -1,8 +1,7 @@
 """HTML and JSON investigation reports (PRD section 14).
 
-Both formats distinguish tool-generated observations from analyst-authored
-conclusions, and list failed or unavailable analysis stages explicitly -
-a stage that failed is reported as failed, never omitted.
+Both formats separate tool-generated observations from analyst-authored
+conclusions and list failed or unavailable analysis stages explicitly.
 """
 from __future__ import annotations
 
@@ -20,7 +19,7 @@ _STAGE_ORDER = ["structure", "imports", "exports", "strings", "entropy",
 
 def stage_gap_lines(present: set[str],
                     stage_status: dict[str, dict[str, str]]) -> list[str]:
-    """Honest per-stage gap lines (MH1-STA-004). A completed_empty stage
+    """Per-stage gap lines (MH1-STA-004). A completed_empty stage
     is not a gap; failed/truncated/skipped/not_run say exactly that;
     stages with no recorded status (disasm, correlation, pre-v3 runs)
     fall back to 'has no results' when no findings exist."""
