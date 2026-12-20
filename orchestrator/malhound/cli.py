@@ -614,7 +614,7 @@ def dispatch(action: str, payload: dict[str, Any], *,
                 # A one-shot process exits when this call returns; it
                 # cannot own a collector, stop it, fetch guest
                 # artifacts or power the VM off, and its store closes
-                # under the event callback. Refuse honestly (DYN-001).
+                # under the event callback. Refuse with a reason (DYN-001).
                 return {"run_id": None, "status": "refused",
                         "reason": "one_shot_cannot_own_run",
                         "note": "dynamic runs require serve mode "
@@ -735,7 +735,7 @@ def dispatch(action: str, payload: dict[str, Any], *,
                     from .graphsem import iat_map
                     imports = iat_map(raw, parse_pe(raw).structure)
             except Exception:
-                imports = None  # optional: IAT calls stay honest comments
+                imports = None  # optional: IAT calls stay as comments
             cfg_art = store.root / "artifacts" / f"sample-{sid}-cfg.json"
             cfg = None
             if cfg_art.exists():
