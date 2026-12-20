@@ -11,7 +11,7 @@ from __future__ import annotations
 import string as _string
 from typing import Any
 
-# Markers worth XOR-hunting. Kept short on purpose: hits trigger full
+# Markers worth XOR-hunting. Kept short: hits trigger full
 # extraction around the hit, so markers only need to be distinctive.
 _MARKERS = [b"http://", b"https://", b"cmd.exe", b"powershell",
             b"Software\\", b"kernel32", b"This program",
