@@ -34,7 +34,7 @@ def test_baseline_measures_and_verifies(tmp_path):
     assert on_disk["samples"][0]["name"] == "known.exe"
 
 
-def test_baseline_reports_misses_honestly(tmp_path):
+def test_baseline_reports_misses(tmp_path):
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     make_min_pe(corpus / "plain.exe")
