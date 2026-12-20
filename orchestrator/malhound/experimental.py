@@ -1,18 +1,12 @@
 """Linux (ELF/.deb) analysis switch.
 
-MALHOUND supports Linux binaries: ELF and .deb analysis is ON by default
-since Dec 18, 2026, because that is the point of the feature - a user on
-Linux imports a Linux binary and gets an analysis, not a refusal.
+ELF and .deb analysis is on by default since Dec 18, 2026. Coverage is
+ELF64 x86-64; function boundaries come from declared symbols and call
+targets rather than a recursive CFG, and there is no hostile-input
+corpus, so the stage is reported as experimental quality.
 
-The analysis is still the least proven part of the tool: ELF64 x86-64 is
-the covered slice, function boundaries come from declared symbols and
-call targets (no recursive CFG), and it has no hostile-input corpus. That
-is reported as an experimental-quality stage in the claims audit and in
-the report; it is not a reason to hide the feature.
-
-Opt out with MALHOUND_EXPERIMENTAL_ELF=0 (or pass
-"experimental_elf": false in an action payload) to get the old refusal
-with a structured message (STA-006) instead of an analysis.
+MALHOUND_EXPERIMENTAL_ELF=0, or "experimental_elf": false in an action
+payload, restores the refusal with a structured STA-006 message.
 """
 from __future__ import annotations
 
