@@ -1,4 +1,4 @@
-"""The selective call-graph view: bounded, nearest-first, honest about gaps."""
+"""The selective call-graph view: bounded, nearest-first, gaps reported."""
 from __future__ import annotations
 
 import json
