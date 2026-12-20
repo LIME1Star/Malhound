@@ -1,13 +1,11 @@
-"""Scripted fake VM provider and collector - SMOKE-TEST HOOK ONLY.
+"""Scripted fake VM provider and collector, for the packaging smoke test.
 
-These fakes exist so the packaging smoke test (scripts/smoke_test.py)
-can drive the frozen binary through a full dynamic run in CI, where no
-VirtualBox VM exists. They are activated only when the environment
-variable MALHOUND_SMOKE_FAKE_VM=1 is set (see cli.ServeContext); with
-the variable unset the real VirtualBox provider and Frida collector are
-always used. They never touch a hypervisor, a guest or the network,
-and every isolation report they produce is marked "scripted": true so
-the run it appears on is labelled as scripted in the app.
+Lets scripts/smoke_test.py drive the frozen binary through a full dynamic
+run in CI, where no VirtualBox VM exists. Active only when
+MALHOUND_SMOKE_FAKE_VM=1; with the variable unset the real VirtualBox
+provider and Frida collector are used. They never touch a hypervisor, a
+guest or the network, and every isolation report they produce carries
+"scripted": true.
 """
 from __future__ import annotations
 
