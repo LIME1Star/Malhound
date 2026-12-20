@@ -1,6 +1,6 @@
 """Static-analysis pipeline: runs the C core, string extraction and entropy
-over a sample and records every stage as findings, including failures and
-partial results (PRD 14: do not silently omit failed stages).
+over a sample and records every stage as a finding, including failures and
+partial results (PRD 14: a failed stage is not omitted).
 """
 from __future__ import annotations
 
