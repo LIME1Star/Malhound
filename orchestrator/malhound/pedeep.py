@@ -1,15 +1,10 @@
 """Deep PE inspection on top of the C core's structure JSON (PRD 8.x).
 
-Adds the structural facts analysts ask for next:
-  - overlay detection (bytes beyond the last section, with entropy)
-  - Rich header decoding (compiler/build-tool provenance)
-  - imphash (import-hash for sample family clustering)
-  - authenticode: certificate table presence and size (a signature's
-    presence is reported, never treated as proof of trustworthiness)
-  - TLS directory and callback addresses
-  - .NET detection (CLR header directory)
-  - debug directory PDB path (RSDS) when present
-  - resource directory summary (types present, count)
+Overlay detection with entropy, Rich header decoding, imphash, the
+authenticode certificate table (presence and size only, never treated as
+proof of trustworthiness), TLS directory and callbacks, .NET detection
+from the CLR directory, the debug directory PDB path (RSDS) and a
+resource directory summary.
 """
 from __future__ import annotations
 
