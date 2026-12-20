@@ -1,14 +1,12 @@
-"""Pseudo-C lifting, stage 1 (Lime's request, after P7).
+"""Pseudo-C lifting, stage 1.
 
-Per-function straight-line lifting: moves, arithmetic, and calls become
-C-like statements; stack slots become var_NN locals; prologue/epilogue
-instructions are recognized and omitted. Stage 1 does NOT structure
-control flow - branches and everything unrecognized are preserved as
-`/* asm: ... */` comment lines, never silently dropped and never
-mistranslated. Honesty rule: a line the lifter cannot prove becomes an
-asm comment, so the pseudocode can never state something the binary
-does not. No type recovery: every value is an unknown-width integer and
-the output header says so.
+Straight-line lifting per function: moves, arithmetic and calls become
+C-like statements, stack slots become var_NN locals, prologue and
+epilogue instructions are dropped. Control flow is not structured yet:
+branches and anything unrecognised are kept as `/* asm: ... */` comments,
+so the output cannot state something the binary does not. No type
+recovery; every value is an unknown-width integer and the output header
+says so.
 """
 from __future__ import annotations
 
@@ -376,11 +374,11 @@ _CANARY_CALL = re.compile(r"^(\s*)(sub_[0-9A-F]+\(\);)$")
 
 
 def _prettify(lines: list[str]) -> list[str]:
-    """Text-level cleanup of finished pseudo-C lines. Two rewrites, both
-    conservative: a run of >= 2 pushes at the very top of the body (or
-    pops right before a return) becomes one summary comment, and the
-    stack-canary store/check triples collapse to annotated comments.
-    Nothing is dropped: the comment names every register involved."""
+    """Text-level cleanup of finished pseudo-C lines. Two conservative
+    rewrites: a run of >= 2 pushes at the very top of the body (or pops
+    right before a return) becomes one summary comment, and stack-canary
+    store/check triples collapse into annotated comments. Each comment
+    names the registers involved."""
     out = list(lines)
     # prologue push run at body start
     run = 0
@@ -1441,7 +1439,8 @@ def structure_function(name: str, fn_blocks: list[str],
 def lift_function(name: str, instructions: list[dict[str, Any]],
                   imports: dict[int, tuple[str, str]] | None = None
                   ) -> str:
-    """A whole function -> a pseudocode block with an honest header."""
+    """A whole function -> a pseudocode block, with a header stating what the
+    lifting does not do."""
     lines = [f"// {name} - stage-1 lifting: straight-line + calls only;",
              "// no type recovery (all values unknown-width ints), no"
              " control-flow structuring;",
