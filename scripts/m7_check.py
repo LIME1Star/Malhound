@@ -46,7 +46,7 @@ for f in pick[:5]:
     for k, v in q.items():
         total += 1
         ok = bool(v)
-        # honest scoring: answerable means the graph gives a concrete answer
+        # scoring: answerable means the graph gives a concrete answer
         # or states explicitly that there is none. Q5 "No recognised system
         # behavior" is scored answerable (it says unknown) but NOT useful.
         score += ok
