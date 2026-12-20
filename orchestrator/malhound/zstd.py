@@ -1,17 +1,12 @@
-"""zstd decompression through the system libzstd, with no new dependency.
+"""zstd decompression through the system libzstd (ctypes, no new dependency).
 
-Debian 12 and Ubuntu 22.04 onward build .deb members with zstd
-(control.tar.zst, data.tar.zst), so a modern package could be listed but
-never opened: the whole point of reading a .deb is its control file and
-install scripts. The Python standard library here has no zstd, so this
-module calls libzstd directly through ctypes. libzstd is present wherever
-dpkg is (dpkg depends on it); when it is missing, the caller keeps the old
-honest "not analysed" limitation instead of failing the run.
+Debian 12 and Ubuntu 22.04 onward build .deb members with zstd, and the
+stdlib has no decoder, so a modern package would list but not open.
+libzstd ships wherever dpkg does; when it is missing the caller keeps the
+"not analysed" limitation instead of failing the run.
 
-Streaming is used rather than the one-shot call so a frame that does not
-declare its content size still decodes, and so the output cap is enforced
-while decompressing (a decompression bomb is stopped mid-stream instead of
-after allocating it).
+Streaming, so a frame without a declared content size still decodes and
+the output cap stops a decompression bomb mid-stream.
 """
 from __future__ import annotations
 
