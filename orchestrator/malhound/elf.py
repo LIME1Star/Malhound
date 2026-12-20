@@ -120,8 +120,8 @@ def parse_eh_frame(data: bytes, sec: dict[str, Any], is64: bool,
     counts and lengths are capped, and any structure this parser does not
     implement (64-bit lengths, unknown encodings, augmentation it cannot
     skip) stops the walk with a stated reason and keeps what was already
-    read. It never raises and never invents an address: an FDE whose range
-    is zero or outside the file is dropped and counted.
+    read. It does not raise: an FDE whose range is zero or outside the file
+    is dropped and counted.
     """
     out: dict[str, Any] = {"status": "ok", "fdes": [],
                            "dropped": 0, "limitations": []}
