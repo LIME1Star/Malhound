@@ -40,8 +40,8 @@ def test_env_opt_out(monkeypatch, value):
 
 
 def test_static_analysis_parses_elf_by_default(no_env, tmp_path):
-    """The whole point: no flag, no environment variable, an ELF still
-    goes through the static stages."""
+    """No flag and no environment variable: an ELF still goes through the
+    static stages."""
     d = str(tmp_path / "data")
     f = tmp_path / "tiny.elf"
     f.write_bytes(MINIMAL_ELF)
