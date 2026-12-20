@@ -94,7 +94,7 @@ def key_candidates(data: bytes, region: dict[str, Any]) -> list[dict[str, Any]]:
     key sitting right against the blob), so candidates are taken within
     KEY_GAP bytes on both sides of each edge. For each one the blob is
     re-cut to start where a leading key ends, or stop where a trailing key
-    starts. A candidate is a guess to try, not a finding."""
+    starts. A candidate is tried, not reported."""
     o, n = region["offset"], region["size"]
     end = o + n
     out = []
