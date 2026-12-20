@@ -1,9 +1,9 @@
 """Capstone-backed disassembly workspace data (PRD section 9).
 
-Produces instruction listings for executable sections, candidate function
-starts (documented heuristics, always marked as candidates), direct
-cross-references, and basic blocks for control-flow exploration. Uncertainty
-is explicit: heuristic function boundaries are never presented as guaranteed.
+Instruction listings for executable sections, candidate function starts
+(documented heuristics, always marked as candidates), direct
+cross-references and basic blocks for control-flow exploration.
+Heuristic function boundaries are never presented as guaranteed.
 """
 from __future__ import annotations
 
@@ -321,7 +321,7 @@ def disassemble_elf(data: bytes, max_instructions: int = 200_000
                     ) -> dict[str, Any]:
     """Linear disassembly of executable ELF sections.
 
-    Same document shape as the PE path. Honest limits: ARM Thumb code
+    Same document shape as the PE path. Limits: ARM Thumb code
     cannot be told from ARM code without mapping symbols (stripped
     binaries have none), so ARM is decoded as ARM mode and Thumb regions
     will decode as garbage or gaps; MIPS delay slots are not modelled;
