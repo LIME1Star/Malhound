@@ -33,7 +33,7 @@ def test_list_samples_and_findings(data_env):
     assert all(f["stage"] == stage for f in filtered)
 
 
-def test_run_string_decoding_without_disasm_is_honest(data_env):
+def test_run_string_decoding_without_disasm_reports_gap(data_env):
     inv = cli.dispatch("create_investigation", {"name": "gui"})
     inv = inv["id"] if isinstance(inv, dict) else inv
     pe = make_min_pe(data_env / "s2.exe")
@@ -74,7 +74,7 @@ def test_get_cfg_absent_then_present(data_env):
     assert "blocks" in out and "edges" in out
 
 
-def test_verify_vm_honest_without_provider(data_env):
+def test_verify_vm_without_provider_reports(data_env):
     from malhound.cli import dispatch
     out = dispatch("verify_vm", {"vm_name": "win11-analysis"})
     if out["provider_available"]:
@@ -128,7 +128,7 @@ def test_investigation_overview(data_env):
     assert smp["identity"]["id"] == sid
     assert smp["identity"]["sha256"]
     assert "structure" in smp["finding_counts"]
-    # honest gaps: static ran but disasm/correlation/dynamic never did
+    # gaps: static ran but disasm/correlation/dynamic never did
     joined = " ".join(smp["gaps"])
     assert "disasm" in joined and "dynamic analysis: never run" in joined
     assert smp["run_count"] == 0
