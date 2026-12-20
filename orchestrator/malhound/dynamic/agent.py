@@ -1,14 +1,13 @@
 """Frida collector for the isolated guest (PRD 10.2).
 
-The collector runs on the HOST and attaches through a frida-server inside
-the verified guest, reachable on the contained analysis network at
-VMProfile.frida_address. It spawns the delivered sample suspended, loads
-the hook script, streams messages, and resumes execution. Hook attach
-failures and undecodable arguments are reported per-hook as partial
-events; nothing is implied as observed.
+Runs on the host and attaches through a frida-server inside the verified
+guest at VMProfile.frida_address. It spawns the delivered sample
+suspended, loads the hook script, streams messages and resumes. Hook
+attach failures and undecodable arguments are reported per hook as
+partial events.
 
-Frida is an optional dependency (pyproject extra "dynamic"). Importing it
-fails closed with a clear error - a run cannot start without it.
+Frida is the optional "dynamic" extra. Importing it fails closed with a
+clear error, so a run cannot start without it.
 """
 from __future__ import annotations
 
