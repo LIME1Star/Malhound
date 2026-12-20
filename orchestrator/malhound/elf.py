@@ -1,15 +1,11 @@
-"""ELF reader (static only, pure Python, bounds-checked).
+"""ELF reader (static, pure Python, bounds-checked).
 
-Reads headers, segments, sections, dynamic needs, dynamic symbols and
-section entropy from the file bytes. Nothing is executed or loaded.
-
-Honest limits:
-- Every read is bounds-checked; a truncated or malformed field yields an
-  anomaly and a partial result, never an exception and never a guess.
-- Stripped binaries have no symbol names for local functions; that is
-  reported, not papered over.
-- Packing is only flagged from signatures and structure (UPX magic, no
-  section headers, entropy), which are indicators, not proof.
+Headers, segments, sections, dynamic needs, dynamic symbols and section
+entropy from the file bytes; nothing is executed or loaded. A truncated
+or malformed field yields an anomaly and a partial result. Stripped
+binaries have no local symbol names, which is reported. Packing is only
+flagged from signatures and structure (UPX magic, missing section
+headers, entropy).
 """
 from __future__ import annotations
 
