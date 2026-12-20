@@ -26,7 +26,7 @@ def test_prologue_and_stack_reservation_omitted():
     assert lift_instruction(ins("0x1", "ret")) == "return;"
 
 
-def test_direct_call_lifted_indirect_call_honest():
+def test_direct_call_lifted_indirect_call_commented():
     assert lift_instruction(ins("0x1", "call", "0x40101b")) == \
         "sub_0040101B();"
     line = lift_instruction(
@@ -41,7 +41,7 @@ def test_unrecognized_never_mistranslated():
     assert "cmpxchg" in line
 
 
-def test_lift_function_header_is_honest():
+def test_lift_function_header_states_limits():
     out = lift_function("sub_00401000", [
         ins("0x401000", "push", "esi"),
         ins("0x401001", "xor", "esi, esi"),
@@ -889,7 +889,7 @@ def test_iat_call_named_from_imports():
         _insb("0x2000", "call", "qword ptr [rip + 0x10]", "ff1510000000"),
         imports={0x2016: ("KERNEL32.dll", "CreateFileA")})
     assert line == "CreateFileA();  /* KERNEL32.dll */"
-    # without the map the call stays an honest indirect-call comment
+    # without the map the call stays an indirect-call comment
     line = lift_instruction(
         _insb("0x2000", "call", "qword ptr [rip + 0x10]", "ff1510000000"))
     assert "indirect call" in line
