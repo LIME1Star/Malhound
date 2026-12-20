@@ -522,8 +522,8 @@ class CFGBuilder:
         function (decision report F3). Ownership is therefore recomputed
         once the graph is complete, by intra-procedural reachability that
         never crosses another function's entry. A block no entry reaches
-        keeps the nearest-start owner and is marked as such, so a reader can
-        tell an established owner from a guess."""
+        keeps the nearest-start owner and is marked as such, which distinguishes
+        an established owner from a guess."""
         starts = sorted(self.blocks)
         if not starts:
             return
