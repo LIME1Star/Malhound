@@ -1,16 +1,11 @@
-"""Plain-language meaning for graph nodes (0.2.5, phase G1).
+"""Plain-language labels for graph nodes (0.2.5, phase G1).
 
-Static only. Everything here is derived from bytes already in the CFG
-artifact plus the PE import table; nothing is executed.
+Static only: derived from the CFG artifact and the PE import table.
 
-Label honesty:
-  observed  the instruction is present and its target resolves to a named
-            import (or a thunk that jumps to one). The API's documented
-            meaning is attached as the behavior.
-  inferred  a structural reading (loop, decision, exit) from the CFG shape.
-  unknown   an indirect call or jump that could not be resolved. Never
-            guessed.
-A behavior says what the API is documented to do. It does not prove intent.
+observed  the instruction is there and its target resolves to a named
+          import; the API's documented meaning is attached.
+inferred  a structural reading (loop, decision, exit) from the CFG shape.
+unknown   an indirect call or jump that could not be resolved.
 """
 from __future__ import annotations
 
