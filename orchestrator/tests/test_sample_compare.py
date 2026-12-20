@@ -74,7 +74,7 @@ def test_missing_string_table_is_visible(two_samples):
     (store.root / "artifacts" / f"sample-{sb}-strings.json").unlink()
     out = compare_samples(store, [sa, sb])
     assert out["string_table_missing_for"] == [sb]
-    # shared strings now impossible; that absence is honest, not an error
+    # shared strings now impossible; that absence is expected, not an error
     assert out["shared_strings"] == []
 
 
