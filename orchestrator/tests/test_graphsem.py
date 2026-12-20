@@ -196,7 +196,7 @@ def test_register_resolved_call_keeps_the_block_inferred(monkeypatch):
         assert sb["confidence"] == "inferred"
     else:
         # the resolver did not establish the register load in this fixture;
-        # the block must then stay honest about the unresolved call
+        # the block must then still report the unresolved call
         assert sb["confidence"] != "observed"
 
 
