@@ -2,9 +2,9 @@
 
 MALHOUND does not ship, create or manage a VM. The analyst brings their
 own VirtualBox guest, prepares it (guest additions, isolation settings,
-frida-server, clean snapshot), and registers it here. A profile holds
-everything needed to verify and drive that guest EXCEPT the guest
-password, which is never persisted - it is supplied per preflight/run.
+frida-server, clean snapshot) and registers it here. A profile holds what
+is needed to verify and drive that guest except the guest password, which
+is supplied per preflight or run and never persisted.
 
 Profiles live in <data>/vm_profiles.json, one object per VM name.
 """
