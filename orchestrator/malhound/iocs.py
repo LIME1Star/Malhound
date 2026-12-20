@@ -1,10 +1,13 @@
 """IOC extraction from extracted strings.
 
-Pure regex/charset matching over string values; every IOC keeps the name of
-the file it was seen in (attribution is done by the caller via extract_iocs
-per file, then merged with merge_iocs). Matching is intentionally strict -
-a candidate that fails validation (bad IP octet, unknown TLD) is dropped,
-never reported as a weaker kind of hit. Nothing here executes anything.
+Regex and charset matching over string values; every IOC keeps the name
+of the file it was seen in. A candidate that fails validation (bad IPv4
+octet, unknown TLD) is dropped rather than downgraded to a weaker kind.
+Nothing here executes anything.
+
+Repeating atoms are bounded, so a hostile near-miss string cannot go
+quadratic; a string over the input cap is scanned to the cap and the
+truncation is recorded in `filtered`.
 """
 from __future__ import annotations
 
