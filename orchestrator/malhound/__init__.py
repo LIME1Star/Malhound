@@ -1,11 +1,9 @@
 """MALHOUND orchestration layer.
 
-Owns analysis-job management, static-analysis orchestration on top of the
-C core, disassembly, evidence normalization, behavioral correlation,
-dynamic-analysis control (isolated VM only), and report generation.
-
-The orchestrator never executes a sample: import is a pure read, and dynamic
-execution exists only behind the verified-VM gate in malhound.dynamic.
+Owns job management, static analysis on top of the C core, disassembly,
+evidence normalization, correlation, dynamic-analysis control and report
+generation. Import reads bytes only; the one path that executes a sample
+is the verified-VM gate in malhound.dynamic.
 """
 
 __version__ = "0.2.5"
