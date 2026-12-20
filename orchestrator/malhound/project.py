@@ -1,22 +1,16 @@
 """Portable project files (M5).
 
-export_project writes one JSON document holding everything an
-investigation owns: sample bytes (base64), findings, runs, runtime
-events, hypotheses WITH their evidence, annotations and address notes.
-import_project restores it into a fresh investigation in any store.
+export_project writes one JSON document: sample bytes (base64), findings,
+runs, runtime events, hypotheses with their evidence, annotations and
+address notes. import_project restores it into a fresh investigation.
 
-MH1-PER-002 (X-3): import is a single database transaction with a full
-ID remap table (investigation, sample, finding, run, event, hypothesis,
-evidence, annotation, address note); evidence ref_id values are restored
-through the remap; every value bound into SQL is a scalar (structured
-fields are JSON-encoded here); any error rolls the whole import back and
-leaves the destination store unchanged. Sample blob bytes are staged to
-temporary files and moved into place only after the transaction
-commits, so a failed import never leaves orphan blobs either.
-
-Jobs are runtime state and deliberately excluded; hypotheses keep
-their analyst-confirmed state; nothing is recomputed or "repaired" on
-import - the project file is the record, restored as-is.
+Import is a single database transaction with a full ID remap
+(investigation, sample, finding, run, event, hypothesis, evidence,
+annotation, address note); evidence ref_id values go through the remap,
+structured fields are JSON-encoded into scalar binds, and any error rolls
+the whole import back. Sample blobs are staged to temp files and moved in
+after the commit. Jobs are runtime state and excluded; hypotheses keep
+their analyst state; nothing is recomputed on import.
 """
 from __future__ import annotations
 
