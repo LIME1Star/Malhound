@@ -1,15 +1,11 @@
-"""Static-to-dynamic evidence relationships (PRD 11, P6).
+"""Static-to-dynamic evidence links (PRD 11, P6).
 
 Links runtime events from a dynamic run back to static findings of the
 same sample: a path written at runtime that also appears in static
-strings, an IP/domain contacted that static IOC extraction found, a
-registry key touched that a static string mentioned.
-
-A link means CO-OCCURRENCE ONLY: the same artifact was observed both in
-static data and at runtime. It never proves the sample wrote that string
-with that intent, and the recorded link says so. Links are findings
-(stage 'correlation', kind 'static_dynamic_link'), not hypotheses - they
-are mechanical matches, and mechanical matches are not analysis.
+strings, an IP or domain contacted that IOC extraction found, a registry
+key a static string mentioned. A link records co-occurrence only and is
+stored as a finding (stage 'correlation', kind 'static_dynamic_link'),
+not a hypothesis.
 """
 from __future__ import annotations
 
