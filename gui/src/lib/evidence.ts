@@ -27,7 +27,7 @@ export interface BadgeChoice {
   badge: EvidenceState;
   label: string;
   // True when the pack has no badge for this state and it was mapped onto
-  // the nearest honest one. The label always keeps the app's own wording.
+  // the nearest available one. The label always keeps the app's own wording.
   mapped: boolean;
 }
 
