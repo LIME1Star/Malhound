@@ -1,20 +1,19 @@
 """Dynamic run orchestration (PRD 10).
 
-Pipeline, in order, each step recorded on the run row:
-  gate (verify_or_refuse) -> restore clean snapshot -> start VM headless
-  -> deliver sample via authenticated guest control (never shared
-  folders) -> attach the Frida collector through the contained network
-  -> stream normalized events -> stop detaches the collector, pulls
-  guest artifacts (via the guest's artifact manifest) and analyzes any
-  memory dumps, then powers off.
+Pipeline, each step recorded on the run row: gate (verify_or_refuse),
+restore clean snapshot, start VM headless, deliver the sample through
+authenticated guest control (never shared folders), attach the Frida
+collector over the contained network, stream normalized events. Stop
+detaches the collector, pulls guest artifacts through the guest's artifact
+manifest, analyzes any memory dumps and powers the VM off.
 
-Any step that fails records status 'failed' with the step and reason, and
-the VM is powered off best-effort. MALHOUND never executes a sample on
-the host; the only execution path is inside the verified guest.
+A failing step records status 'failed' with the step and reason, and the
+VM is powered off best-effort. The only execution path is inside the
+verified guest.
 
-UNTESTED on a real Windows VM: this pipeline is implemented against the
-VBoxManage/frida interfaces and covered by tests with fakes; it has not
-run against a live guest yet (no VirtualBox on the build host).
+Untested on a real Windows VM: written against the VBoxManage and Frida
+interfaces and covered by tests with fakes, never run against a live guest
+(no VirtualBox on the build host).
 """
 from __future__ import annotations
 
@@ -68,7 +67,7 @@ class DynamicRunner:
         # Profiles of runs started by this runner, kept in memory so
         # stop_run can fetch guest artifacts (the guest password is
         # never persisted, so a run from a previous session cannot be
-        # fetched - recorded honestly in that case).
+        # fetched - recorded as such in that case).
         self._profiles: dict[int, VMProfile] = {}
 
     def request_run(self, sample_id: int, profile: VMProfile) -> dict[str, Any]:
@@ -199,7 +198,7 @@ class DynamicRunner:
                     "operation": "poweroff", "args": "{}",
                     "result": f"poweroff failed: {poweroff_error}",
                     "source": "orchestrator", "status": "error"})
-        # C-10: record collection gaps honestly. Any telemetry category
+        # C-10: record collection gaps. Any telemetry category
         # with zero events in this run is a limitation of the run, not
         # "nothing happened".
         from .events import CATEGORIES
