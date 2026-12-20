@@ -122,6 +122,6 @@ repo, without Python, without Node:
 | 4 | Create investigation, import a known-benign PE (e.g. the vendored PuTTY fixture), run static analysis: findings land, job completes | ... | ... |
 | 5 | Rules stage reports rules_loaded > 0 (MH-008 regression check on the installed app) | ... | ... |
 | 6 | Export HTML+JSON report; open both | ... | ... |
-| 7 | Close the app mid-analysis; reopen: interrupted job shown honestly, no stuck "running" | ... | ... |
+| 7 | Close the app mid-analysis; reopen: interrupted job shown as interrupted, no stuck "running" | ... | ... |
 | 8 | Uninstall: app dir removed, MALHOUND_DATA left intact (user data is not deleted) | ... | ... |
 | 9 | Installer filename matches version (MALHOUND_<v>_x64-setup.exe) | ... | ... |
