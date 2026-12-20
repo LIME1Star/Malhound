@@ -1,11 +1,10 @@
 """Multi-run differential (review P8).
 
 Compares two dynamic runs by their recorded event timelines: which
-(category, operation) behaviors appear in both, in only one, and how
-their argument values differ. The diff is descriptive, not a verdict:
-event volume and timing legitimately vary between runs, and a behavior
-absent from one run is not proof the sample lacks it (timing, sandbox
-evasion, collector coverage). The result says exactly that.
+(category, operation) behaviors appear in both, in one only, and how the
+argument values differ. Descriptive, not a verdict: event volume and
+timing vary between runs, and a behavior absent from one run is not
+evidence the sample lacks it.
 """
 from __future__ import annotations
 
