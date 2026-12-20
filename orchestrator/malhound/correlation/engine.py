@@ -1,17 +1,15 @@
 """Behavioral correlation engine (PRD section 11).
 
-Correlates static findings and runtime events into hypotheses. Rules:
+Correlates static findings and runtime events into hypotheses. Every
+hypothesis carries a plain-language explanation, supporting evidence
+references, contradicting or missing evidence, its source (static |
+dynamic | correlated) and a confidence description with its basis.
 
-  - every hypothesis carries a plain-language explanation, supporting
-    evidence references, contradicting or missing evidence, its source
-    (static | dynamic | correlated), and a confidence description with the
-    basis stated;
-  - an API import alone never proves behavior: import-only support is an
-    indicator and always generates a "missing" evidence entry asking for
-    runtime observation (MH1-EVD-001: indicator | corroborated | strong;
-    corroborated and strong require observed runtime arguments matching a
-    static indicator - see docs/CORRELATION-RULES.md);
-  - nothing is presented as confirmed; analysts confirm or reject.
+An import alone never proves behavior: import-only support is an
+indicator and adds a "missing" evidence entry asking for runtime
+observation. Confidence is indicator | corroborated | strong, and the
+last two require observed runtime arguments matching a static indicator
+(see docs/CORRELATION-RULES.md). Analysts confirm or reject.
 """
 from __future__ import annotations
 
@@ -197,7 +195,7 @@ def _gather_static(store: Store, sample_id: int) -> dict[str, Any]:
                     if len(v) >= 5:
                         strings.add(v.lower())
             except Exception:
-                pass  # an unreadable artifact narrows matching, honestly
+                pass  # unreadable artifact: skip it, matching narrows
     return {"dlls": dlls, "functions": funcs, "strings": strings}
 
 
