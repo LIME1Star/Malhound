@@ -1,27 +1,18 @@
 """Known-sample accuracy baseline (M6).
 
-Runs the full static pipeline over every file in a corpus directory in
-an isolated throwaway store and records what each stage actually
-produced: per-stage status, indicator counts, the pseudo-C structuring
-ratio, and - when an expectations file is present - whether each
-expected fact was found. Measurements are reported, never asserted:
-a stage that failed is recorded as failed, and an expectation that was
-not met is a miss, not a footnote.
+Runs the static pipeline over every file in a corpus directory in a
+throwaway store and records what each stage produced: per-stage status,
+indicator counts, the pseudo-C structuring ratio and, when an
+expectations file is present, whether each expected fact was found. A
+failed stage is recorded as failed and an unmet expectation as a miss.
 
-Corpus layout:
     corpus/
         sample1.exe
         sample2.dll
         expectations.json   (optional)
 
-expectations.json:
-    {
-      "sample1.exe": {
-        "must_contain_strings": ["http://bad.example/x"],
-        "must_match_iocs": {"urls": ["http://bad.example/x"]},
-        "min_structured_ratio": 0.5
-      }
-    }
+expectations.json maps a filename to must_contain_strings,
+must_match_iocs and min_structured_ratio.
 """
 from __future__ import annotations
 
