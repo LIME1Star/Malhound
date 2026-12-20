@@ -1,15 +1,10 @@
-"""A selective call-graph view: the part of the graph worth drawing.
+"""Selective call-graph view.
 
-A whole-binary CFG is not a picture anyone reads. 186,369 blocks drawn at
-once is not a graph, it is noise, and it is also 184 MB of JSON. So the
-viewer is handed a *selection*: one function, the functions that call it,
-the functions it calls, out to a small depth, with a node cap. The selection
-is computed here, on the server, from the full artifact - the artifact
-itself is unchanged.
-
-Every selection states what it left out, in counts, so a partial view can
-never be read as the whole graph. Nothing is dropped quietly: the omission
-counts travel with the nodes.
+Draws one function, the functions that call it and the functions it
+calls, out to a small depth and under a node cap, instead of the whole
+binary graph (186,369 blocks, 184 MB of JSON on a real sample). The
+selection is computed from the full artifact, which is not modified, and
+each selection carries the count of what it left out.
 """
 from __future__ import annotations
 
@@ -64,11 +59,9 @@ API_NAMES_PER_FUNCTION = 8
 
 
 def _derive(node_blocks: list[str], labels: dict[str, Any]) -> dict[str, Any]:
-    """What this function itself shows, from its own block labels.
-
-    Only facts the analyzer already recorded: block counts, decision and loop
-    heads, and the APIs its own blocks call. Nothing is inferred here that
-    was not in the artifact.
+    """What one function shows, from its own block labels: block counts,
+    decision and loop heads, and the APIs its blocks call. All of it comes
+    from the artifact; nothing is added here.
     """
     decisions = loops = returns = 0
     apis: dict[str, list[str]] = {}
@@ -107,7 +100,7 @@ def _derive(node_blocks: list[str], labels: dict[str, Any]) -> dict[str, Any]:
 
 
 def _behaviour_score(blocks: list[str], labels: dict[str, Any]) -> tuple[int, int]:
-    """How worth drawing a function is: behaviors first, then its own calls."""
+    """Sort key for the function list: behavior-bearing first, then by call count."""
     d = _derive(blocks, labels)
     return (1 if d["categories"] else 0, len(d["apis"]))
 
