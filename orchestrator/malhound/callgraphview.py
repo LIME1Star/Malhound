@@ -112,12 +112,9 @@ def select_view(cfg: dict[str, Any], focus: str | None = None,
                 callee_cap: int = 6) -> dict[str, Any]:
     """A readable path anchored on `focus`, with its gaps stated in counts.
 
-    The shape is deliberate: callers above the function, the function, the
-    callees it makes sense to look at below. Callees that carry a recorded
-    behavior are drawn before plain ones, because a graph of functions that
-    do nothing identifiable is not a picture worth opening. Everything not
-    drawn is counted, and the count says how many of the undrawn callees had
-    no recorded behavior at all.
+    Callers are drawn above the function, callees below, and callees with a
+    recorded behavior before plain ones. Everything not drawn is counted, and
+    the count says how many of the undrawn callees had no recorded behavior.
     """
     functions = cfg.get("functions") or []
     if not functions:
@@ -410,8 +407,8 @@ def bundle_view(cfg: dict[str, Any], focus: str | None = None,
 
     Each piece can be small on its own and still add up past the cap. This is
     the place that sum is checked: if the three together exceed `cap`, the
-    answer is an explicit refusal that names the parts and their sizes, so a
-    reader can shrink the selection rather than wonder why the view is empty.
+    answer is a refusal that names the parts and their sizes, so the caller
+    knows which part to shrink.
 
     `mode="all"` is the Entire graph choice: the selection is every recovered
     function and every resolved direct call, and it is measured under the same
