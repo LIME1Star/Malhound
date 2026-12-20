@@ -1,11 +1,10 @@
 """Memory-dump analysis (PRD 10.4, P5).
 
 Static analysis of raw memory dumps: carved PE images, ASCII/UTF-16
-strings, XOR-recovered strings, and IOC extraction. A dump is DATA here -
-nothing in it is ever executed, emulated, or mapped. This is the
-analysis half of runtime artifact collection; the collection half runs
-inside the analyst's VM (dynamic/agent.py, guest_fetch in vm.py) and is
-untested on a real guest until a preflight passes.
+strings, XOR-recovered strings and IOC extraction. A dump is data here;
+nothing in it is executed, emulated or mapped. This is the analysis half
+of runtime artifact collection; the collection half runs inside the
+analyst's VM (dynamic/agent.py, guest_fetch in vm.py).
 """
 from __future__ import annotations
 
