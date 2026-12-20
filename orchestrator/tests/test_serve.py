@@ -90,7 +90,7 @@ def test_oneshot_static_marks_job_completed(store, tmp_path, monkeypatch):
     assert job["progress"] == 1.0
 
 
-def test_oneshot_cancel_job_is_honest(store, monkeypatch):
+def test_oneshot_cancel_job_reports_state(store, monkeypatch):
     monkeypatch.setenv("MALHOUND_DATA", str(store.root))
     res = dispatch("cancel_job", {"job_id": 1})
     assert res["canceled"] is False
@@ -140,7 +140,7 @@ def test_reap_once_at_process_start_not_per_dispatch(store, monkeypatch):
 
 def test_oneshot_dynamic_run_refused(store, tmp_path, monkeypatch):
     """MH1-DYN-001: a one-shot process cannot own a run; it must refuse
-    honestly instead of losing every event (X-1)."""
+    instead of losing every event (X-1)."""
     monkeypatch.setenv("MALHOUND_DATA", str(store.root))
     pe = make_min_pe(tmp_path / "s.exe")
     inv = store.create_investigation("c")
