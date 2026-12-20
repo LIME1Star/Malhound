@@ -1,20 +1,13 @@
-"""Unicorn-based micro-emulation for simple decode stubs (PRD depth track).
+"""Unicorn micro-emulation for simple decode stubs.
 
-Purpose: recover strings and buffers that only exist after a self-decoding
-loop runs - the common case in packed malware where a stub XOR-decodes the
-payload in place. This is STATIC emulation inside the orchestrator process:
-the sample's instructions run in Unicorn's CPU emulator, never on the host
-CPU. It is not dynamic analysis and does not replace the isolated-VM path.
+Recovers strings and buffers that only exist after a self-decoding loop
+runs. Static emulation inside the orchestrator process: the sample's
+instructions run in Unicorn, never on the host CPU. Not dynamic analysis
+and not a replacement for the isolated VM.
 
-Hard limits, always on:
-  - instruction-count cap per run (default 200k)
-  - wall-clock cap (default 5s)
-  - no host syscalls, no host memory access: only mapped image + stack
-  - API calls and unknown memory references stop the emulation and are
-    reported, not simulated silently
-
-Recovered buffers are reported with the emulated range and the method;
-emulation coverage is stated honestly.
+Caps, always on: 200k instructions, 5 s wall clock, no host syscalls or
+host memory access (mapped image and stack only). API calls and unknown
+memory references stop the emulation and are reported.
 """
 from __future__ import annotations
 
