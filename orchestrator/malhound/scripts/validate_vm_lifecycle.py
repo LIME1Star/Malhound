@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """VM lifecycle validation for MALHOUND dynamic analysis (PRD 10).
 
-Runs the full VM lifecycle against a REAL VirtualBox host with a Windows
+Runs the full VM lifecycle against a real VirtualBox host with a Windows
 guest, step by step, and reports each step's outcome with evidence:
 
   provider available -> isolation gate -> restore clean snapshot ->
@@ -9,21 +9,17 @@ guest, step by step, and reports each step's outcome with evidence:
   additions exec of a harmless echo) -> guest copy probe -> optional
   Frida reachability probe -> poweroff -> restore clean snapshot.
 
-It executes nothing malicious: the only guest execution is `cmd.exe /c
-echo` via the operator's own VM credentials, plus a small text file copy.
-The point is proving the lifecycle MALHOUND's DynamicRunner depends on
-actually works on the operator's analysis host, before any real sample
-is ever delivered.
+The only guest execution is `cmd.exe /c echo` through the operator's own
+VM credentials, plus a small text file copy. Run it before delivering a
+real sample: it proves the lifecycle DynamicRunner depends on works on the
+analysis host.
 
-Honest status: this script cannot be validated end-to-end on the build
-host that produced it (no VirtualBox there). Its step sequencing and
-failure reporting are covered by unit tests with a fake provider; the
-real-host run is the operator's to perform.
+Status: cannot be validated end-to-end on the build host that produced it
+(no VirtualBox there). Step sequencing and failure reporting are covered by
+unit tests with a fake provider; the real-host run is the operator's.
 
 Usage:
-  python -m malhound.scripts.validate_vm_lifecycle --vm win10-analysis \
-      --snapshot clean --guest-user analyst [--guest-password-file PATH] \
-      [--allow-contained-network] [--frida-address 192.168.56.10:27042]
+  python -m malhound.scripts.validate_vm_lifecycle --vm win10-analysis       --snapshot clean --guest-user analyst [--guest-password-file PATH]       [--allow-contained-network] [--frida-address 192.168.56.10:27042]
 """
 from __future__ import annotations
 
