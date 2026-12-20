@@ -7,7 +7,7 @@ analysis is bring-your-own-VM - MALHOUND never ships or requires its own
 VM; the analyst points it at their own isolated VirtualBox guest and the
 isolation gate decides.
 
-Honest-status rule for every line: `done` means tested here and on the
+Status rule for every line: `done` means tested here and on the
 real target environment; `implemented, untested on a real VM` (or real
 Windows, real sample) means the code is written and covered by tests
 with fakes/fixtures but has never met the real thing. Nothing is called
@@ -107,7 +107,7 @@ report export exists.
 
 ## M6 - Known-sample accuracy baseline
 
-The honesty rules are the product's spine: indicators are never proof,
+These rules hold the product together: indicators are never proof,
 failed stages are shown, hypotheses stay proposed until confirmed.
 What is missing is the measured baseline.
 
