@@ -637,7 +637,7 @@ def elf_cfg(data: bytes, max_instructions: int = 200_000) -> dict[str, Any]:
             "in this file; they are listed on their block as external "
             "calls rather than drawn as edges.")
     # Control flow that is not resolved statically gets no edge and is
-    # marked on the block, so a reader can tell "no edge" apart from "edge
+    # marked on the block, so "no edge" is distinguishable from "edge
     # we could not work out" without opening the evidence panel.
     out_from = {e["from"] for e in edges}
     unresolved = 0
