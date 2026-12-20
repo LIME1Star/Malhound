@@ -1,19 +1,17 @@
-"""Recursive-descent disassembly with a real control-flow graph.
+"""Recursive-descent disassembly with a control-flow graph.
 
-Complements malhound.disasm (linear sweep). Recursive descent follows the
-control flow from known roots (entry point, exports, call targets), builds
-basic blocks with typed edges, resolves switch jump tables where the table
-bytes are readable in the image, and separates reached code from unreached
-bytes instead of guessing that everything is code.
+Complements malhound.disasm (linear sweep). Descent follows control flow
+from known roots (entry point, exports, call targets), builds basic blocks
+with typed edges, resolves switch jump tables where the table bytes are
+readable in the image, and reports unreached bytes as data/unanalyzed
+rather than disassembling them as code.
 
 Model:
-  - Function: start VA + set of block start VAs. Functions found from calls
-    are candidates (heuristic, labeled as such).
+  - Function: start VA plus the set of block start VAs. Functions found
+    from calls are heuristic candidates.
   - Block: consecutive instructions ending in a control transfer or at a
     known boundary. Edges: fallthrough | jump | cond_true | cond_false |
     call | call_return | indirect.
-  - Unreached bytes are reported as data/unanalyzed with the reason, never
-    silently disassembled as code.
 """
 from __future__ import annotations
 
@@ -732,7 +730,7 @@ def recursive_disassemble(data: bytes,
                  if f.get("kind") in ("call_target", "prologue")}
         # Byte-pattern prologue scan: a linear sweep desyncs on zero padding,
         # so also look for the two common frame prologues directly in the
-        # section bytes. Same honesty label: heuristic candidate start.
+        # section bytes. Labelled the same way: heuristic candidate start.
         for r in image.regions:
             if not r["exec"]:
                 continue
