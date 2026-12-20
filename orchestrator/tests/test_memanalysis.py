@@ -37,7 +37,7 @@ def test_analyze_dump_extracts_iocs_and_strings():
     assert "203.0.113.9" in out["iocs"]["ipv4"]
     assert any("evil.example" in u for u in out["iocs"]["urls"])
     assert len(out["pe_candidates"]) == 1
-    assert out["limitations"]  # honest limits always present
+    assert out["limitations"]  # limits always present
 
 
 def test_analyze_dump_empty_categories_not_omitted():
