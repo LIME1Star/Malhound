@@ -1,36 +1,15 @@
 """Recursive-descent CFG for ELF x86 / x86-64.
 
-NOT WIRED IN YET. It works and it is tested (orchestrator/tests/
-test_elfcfg.py), but the linear artifact the app uses today still carries two
-things this does not: the declared symbol name on each function, and the
-named GOT/PLT call on each block. Losing those would take evidence out of the
-pseudo-C and the report, so the app keeps the linear CFG until they are
-ported. On /usr/bin/ls this pass finds 252 functions, 3,543 blocks and 6,149
-edges in 0.5 s and reaches 81% of executable bytes, where the linear sweep
-"reaches" 100% by counting data inside executable sections as code.
+Not wired into the app yet. The linear artifact still carries the
+declared symbol name on each function and the named GOT/PLT call on each
+block, and losing those would take evidence out of the pseudo-C and the
+report. Seeds: the declared entry point, declared function symbols, PLT
+stubs, then direct call targets the linear sweep found (labelled as
+heuristic starts). Reuses the PE CFGBuilder; only seeding differs. Non-x86
+keeps the linear sweep rather than decoding as the wrong architecture.
 
-
-
-The ELF path used to stop at a linear sweep: every executable byte decoded
-in order, blocks cut at branch targets, functions guessed from call targets.
-That is enough to show something, but it cannot tell code from data inside
-an executable section, and a jump table's bytes decode as plausible
-instructions.
-
-This reuses the PE path's own CFGBuilder - the same descent, block splitting,
-edge bookkeeping and ownership pass - over an ELF image instead of a PE one.
-Only the seeding differs, because ELF has no .pdata:
-
-- the entry point the file declares,
-- declared function symbols (.symtab, or .dynsym in a stripped binary),
-- PLT stubs, which are real callable entry points named by the relocation
-  table,
-- and then, as a labelled second pass, the direct call targets the linear
-  sweep found that the descent did not reach (heuristic candidate starts,
-  never presented as guaranteed boundaries).
-
-Non-x86 machines are not attempted here: the caller keeps the linear sweep
-and says so, rather than decoding ARM or MIPS as the wrong architecture.
+On /usr/bin/ls: 252 functions, 3,543 blocks, 6,149 edges in 0.5 s, 81% of
+executable bytes reached.
 """
 from __future__ import annotations
 
@@ -143,8 +122,8 @@ def recursive_disassemble_elf(data: bytes, max_blocks: int = 200_000,
     builder.descend(roots)
 
     # Second pass: direct call targets the linear sweep saw that the descent
-    # never reached. Same honesty label as the PE path: heuristic candidate
-    # starts, never guaranteed boundaries.
+    # never reached. Labelled the same way as the PE path: heuristic candidate
+    # starts, not guaranteed boundaries.
     from .disasm import disassemble_elf
     lin = disassemble_elf(data, 200_000)
     seed_kinds = ("call_target", "symbol", "plt_stub", "eh_frame",
