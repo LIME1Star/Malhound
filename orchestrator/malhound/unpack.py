@@ -1,14 +1,11 @@
-"""Recursive inert unpacking: find zip/PE payloads in PE resources and
-overlays, extract them, and run the same static pipeline on every level.
+"""Recursive inert unpacking: zip and PE payloads inside PE resources and
+overlays, extracted and run through the same static pipeline per level.
 
-Hard rules:
-- Extraction is byte copying. Carved files are written to disk only so an
-  analyst can inspect them; nothing is ever executed, emulated or loaded.
-- Zip passwords are never assumed. A candidate password counts only when the
-  zip's own CRC check passes on extraction (zipfile raises otherwise); the
-  report says which password was verified, per entry.
-- Budgets (depth, file count, sizes) are hard caps; hitting one is reported
-  as a limitation, never silently truncated.
+Extraction is byte copying; carved files are written only so an analyst
+can inspect them and are never executed, emulated or loaded. A zip
+password counts only when the zip's own CRC check passes, and the report
+names the verified password per entry. Depth, file-count and size caps
+are reported as limitations when hit.
 """
 from __future__ import annotations
 
