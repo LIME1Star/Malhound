@@ -1,19 +1,17 @@
 """Embedded-blob detection and static trial decryption.
 
-Two honest, bounded steps:
+Windowed entropy finds high-entropy regions inside a section (a whole
+section average hides a small encrypted blob in a large .rdata), and short
+byte runs next to a region are listed as key candidates. Both are
+indicators: compressed and random data look the same.
 
-1. Windowed entropy finds high-entropy regions INSIDE a section (a whole
-   section average hides a small encrypted blob in a large .rdata). Short
-   byte runs next to a region are listed as key candidates. Both are
-   indicators: compressed or random data looks the same.
-
-2. Trial decryption: for each region and nearby key candidate, try RC4,
-   repeating-key XOR and their two-step combinations. A result is accepted
-   only if the output stops looking random AND looks like something known
-   (x86/x64 shellcode stub, PE, or mostly text). The result is labeled
-   "recovered by trial decryption (static)": the loader's real key handling
-   was not traced and nothing was executed. Decrypted bytes are never
-   written to the report; only a hash, a size and extracted indicators.
+Trial decryption tries RC4, repeating-key XOR and their two-step
+combinations for each region and nearby key candidate. A result is kept
+only when the output stops looking random and looks like something known
+(shellcode stub, PE, mostly text), and it is labelled as recovered by
+static trial decryption: the loader's key handling was not traced.
+Decrypted bytes are not written to the report, only a hash, a size and
+extracted indicators.
 """
 from __future__ import annotations
 
