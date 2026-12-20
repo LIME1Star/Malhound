@@ -1,18 +1,14 @@
 """Static rule engines.
 
-Two engines, one goal: explicit, reviewable evidence over guesswork.
+yaralite: a self-contained YARA subset, no external dependencies. Text
+strings with nocase/wide/ascii/fullword, hex strings with ?? wildcards
+and [n]/[n-m] gaps, regex strings, and conditions with all/any/N of them,
+of ($a,$b) and ($prefix*), and/or/not, parentheses, filesize,
+uint8/16/32(offset), at and in. Unsupported constructs fail at parse time
+rather than matching wrongly.
 
-1. `yaralite` — a self-contained YARA-subset engine (no external deps).
-   Supports: text strings with `nocase` `wide` `ascii` `fullword`,
-   hex strings with `??` wildcards and `[n]`/`[n-m]` gaps, regex strings,
-   and conditions with `all/any/N of them`, `of ($a,$b)` / `($prefix*)`,
-   `and`/`or`/`not`, parentheses, `filesize`, `uint8/16/32(offset)`,
-   and `at` / `in` string offsets.
-   It is NOT full YARA: unsupported constructs fail loudly at parse time
-   so a rule author never gets a silent wrong answer.
-
-2. `capalite` — capability rules in YAML: boolean trees over features
-   (imports, strings, sections, PE characteristics) mapping to ATT&CK.
+capalite: capability rules in YAML, boolean trees over imports, strings,
+sections and PE characteristics, mapped to ATT&CK.
 """
 from __future__ import annotations
 
