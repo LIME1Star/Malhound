@@ -1,20 +1,10 @@
-"""Claims audit (M6 complement): provenance coverage per sample.
+"""Claims audit: coverage and provenance per sample.
 
-Other tools assert; MALHOUND measures. For every sample in an
-investigation the audit answers three questions with data, not
-adjectives:
-
-1. Coverage: which expected analysis stages actually produced
-   findings, which failed, which never ran.
-2. Provenance: how much of what is recorded about the sample is
-   tool-generated static observation, tool-generated runtime evidence,
-   or analyst-authored conclusion.
-3. Claims state: hypotheses by proposed / confirmed / rejected /
-   needs_investigation - confirmed claims are the analyst's, and the
-   audit says so.
-
-No score is computed from absence: a stage that never ran lowers
-coverage, it is never assumed to have passed.
+For each sample it records which analysis stages produced findings and
+which failed or never ran, how much of what is stored came from static
+analysis, from runtime evidence, or from the analyst, and the state of
+each hypothesis. A stage that never ran counts against coverage; it is
+never assumed to have passed.
 """
 from __future__ import annotations
 
