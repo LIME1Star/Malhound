@@ -1,12 +1,10 @@
 """Encoded-string recovery (PRD 8.3 extension): single-byte XOR and stack
 strings.
 
-Honesty rules:
-  - recovered strings are labeled with the decoding method and key;
-  - a decoded string is still a string in the file: recovery shows what is
-    present, never that it was used at runtime;
-  - multi-byte/rolling XOR and runtime-generated strings are out of scope
-    and stated as a limitation.
+Recovered strings carry the decoding method and key. A decoded string is
+still a string in the file: recovery shows what is present, not that it
+was used at runtime. Multi-byte and rolling XOR, and strings generated at
+runtime, are out of scope and stated as a limitation.
 """
 from __future__ import annotations
 
