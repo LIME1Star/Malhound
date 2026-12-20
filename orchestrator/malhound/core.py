@@ -1,10 +1,9 @@
 """ctypes binding to libmalhoundcore (the C17 PE-parsing core).
 
-The core is the only component that parses raw PE bytes. This module loads
-the shared library and returns parsed JSON as Python dicts. Loading rules,
-in order: MH_CORE_LIB env var, the packaged layout next to a frozen
-executable (core/<name> then <name> beside the exe), then the repo's
-core-c/build directory.
+The core is the only component that parses raw PE bytes. This module
+loads the shared library and returns parsed JSON as dicts. Load order:
+MH_CORE_LIB, the packaged layout next to a frozen executable (core/<name>
+then <name> beside the exe), then the repo's core-c/build directory.
 """
 from __future__ import annotations
 
