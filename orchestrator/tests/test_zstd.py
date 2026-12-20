@@ -118,7 +118,7 @@ def test_deb_with_zstd_members_is_analysed(tmp_path):
     assert not any("zstd" in l for l in out["limitations"])
 
 
-def test_missing_libzstd_keeps_the_honest_limitation(monkeypatch):
+def test_missing_libzstd_keeps_the_limitation(monkeypatch):
     """If libzstd cannot load, the .deb still lists its members and says
     the contents were not analysed - it never pretends or crashes."""
     from malhound import unpack
