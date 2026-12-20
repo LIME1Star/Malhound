@@ -741,7 +741,7 @@ class Store:
 
         Job workers live and die with their process; when the app closes
         mid-job, the rows would otherwise show as live work forever. On
-        open they become 'interrupted' with an honest detail, never
+        open they become 'interrupted' with the reason recorded, never
         silently deleted. Returns how many were reaped."""
         cur = self.db.execute(
             "UPDATE jobs SET status='interrupted', ended_at=?, "
