@@ -1,18 +1,13 @@
 """Analysis-VM isolation verification and execution gating (PRD 10.1).
 
-A VMProfile describes the expected isolation configuration. A VMProvider
-(this version: VirtualBox via VBoxManage, with the interface kept explicit
-so other hypervisors can slot in) reports the actual configuration. Launch
-is allowed only when every check verifies; anything unverifiable refuses.
+A VMProfile describes the expected isolation configuration; a VMProvider
+(VirtualBox via VBoxManage, with the interface kept explicit so other
+hypervisors can slot in) reports the actual one. Launch is allowed only
+when every check verifies; anything unverifiable refuses.
 
-Checks:
-  - VM exists and is a Windows guest configured for analysis
-  - a clean snapshot exists to restore to
-  - shared folders: none
-  - shared clipboard / drag-and-drop: disabled
-  - networking: none, or host-only/internal contained network when the
-    analyst explicitly configured one
-  - no host-guest filesystem access channel
+Checks: the VM exists and is a Windows guest, a clean snapshot exists,
+no shared folders, clipboard and drag-and-drop off, networking off or
+host-only/internal, and no host-guest filesystem channel.
 """
 from __future__ import annotations
 
