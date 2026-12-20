@@ -1,7 +1,7 @@
 """Static pipeline for ELF and for files of unknown type.
 
-Same honesty rules as the PE pipeline: every stage is recorded, failures
-and declined stages are findings, and nothing is claimed from absence.
+Same recording rules as the PE pipeline: every stage is recorded, failures
+and declined stages become findings, and nothing is concluded from absence.
 """
 from __future__ import annotations
 
