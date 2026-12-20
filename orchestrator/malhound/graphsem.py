@@ -648,7 +648,7 @@ def resolve_register_calls(functions, bmap, edges, iat) -> dict[str, dict]:
     that register exactly once, the write loads an import slot, and the
     write dominates the call. Returns {call_va: {slot, reg, def_va}}.
 
-    Strict on purpose. Any other write to the register family in the
+    Any other write to the register family in the
     function (including a pop outside a returning block, string and
     exchange instructions) cancels the resolution, so a register that
     could hold something else at the call is never named."""
@@ -1018,7 +1018,7 @@ def annotate(data: bytes, structure: dict[str, Any],
             # which calls the title rests on, so the basis is auditable
             entry["basis"] = [c.get("call_va") for c in basis]
         if unresolved_vas:
-            # Carried on the label itself, so a reader sees the gap on the
+            # On the label itself, so the gap shows on the
             # node without opening anything: the title keeps the block's
             # structural role and the status line states the uncertainty.
             n = len(unresolved_vas)
