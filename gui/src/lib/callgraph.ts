@@ -2,7 +2,7 @@
 // call graph from CFG call edges, rolls behaviors up through callees, and
 // extracts a bounded neighbourhood around one function.
 //
-// Honesty rules:
+// Rules:
 //  - an edge exists only where a direct call to another function's entry
 //    was found; indirect/register calls are counted per function as
 //    `unresolved` and never turned into edges;
